@@ -13,7 +13,7 @@ Inspirations: Proxmox Virtual Environment and Cockpit's Machines add-on.
 **Status: early development (stage 1 done; packages for Fedora, Debian
 and Ubuntu: see [docs/INSTALL.md](docs/INSTALL.md); stage 2 done:
 administrators and users, each user seeing only the VMs assigned to them,
-to use or to manage; stage 3 done: groups, templates, VMs from templates, pools; stage 4 parts 1–2 done: guest information, ways in).** The service runs,
+to use or to manage; stage 3 done: groups, templates, VMs from templates, pools; stage 4 done: guest information, ways in, Entanglement's version from its /about.json).** The service runs,
 logs in administrators, and creates, starts, stops, reboots, pauses,
 resumes and deletes VMs; ISO images can be uploaded from the browser; each
 running VM has a console in the browser (noVNC); a VM's CPUs, memory,

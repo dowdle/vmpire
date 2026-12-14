@@ -97,7 +97,7 @@ user manages the VMs they create and may upload ISO images.
    what it finds: a link to Entanglement's page, the `ssh` command, and
    a `.rdp` file to download. Guests on user-mode (passt) networking
    cannot be reached from the host; the page says so.
-3. **Entanglement "about".** entanglement-web answers `/about.json`
+3. **Entanglement "about"** (done, Entanglement 0.2.1). entanglement-web answers `/about.json`
    (name and version, no login) so VMpire can tell it apart from any
    other web server on 8443, and show its version.
 
