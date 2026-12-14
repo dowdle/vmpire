@@ -5,4 +5,5 @@
   <h1>{{ name }}</h1>
   {{ status|safe }}
   {{ hw|safe }}
+  {% if let Some(a) = access %}{{ a|safe }}{% endif %}
 {% endblock %}

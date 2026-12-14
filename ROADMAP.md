@@ -51,7 +51,7 @@ user manages the VMs they create and may upload ISO images.
    a password, remove); a My account page (change your own password);
    vmpire-admin learns levels. The last administrator cannot be removed
    or demoted. Until part 2, users see no VMs.
-2. **VM access.** Assignments (uses / manages) kept by VM UUID; every
+2. **VM access** (done). Assignments (uses / manages) kept by VM UUID; every
    page, action and console checks them; the VM list shows only a user's
    VMs; an Access section on each VM's page (administrators assign either
    role, managers assign users); VMs a user creates are theirs to manage;

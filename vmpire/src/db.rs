@@ -24,6 +24,15 @@ const SCHEMA: &[&str] = &[
     );",
     // version 2: users may be given the right to create VMs
     "ALTER TABLE users ADD COLUMN can_create INTEGER NOT NULL DEFAULT 0;",
+    // version 3: who may use or manage each VM (by libvirt UUID)
+    "CREATE TABLE vm_access (
+        vm_uuid TEXT NOT NULL,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        role TEXT NOT NULL,
+        granted_at INTEGER NOT NULL,
+        PRIMARY KEY (vm_uuid, user_id)
+    );
+    CREATE INDEX vm_access_user ON vm_access(user_id);",
 ];
 
 /// Opens (creating if needed) the database and brings its schema up to date.

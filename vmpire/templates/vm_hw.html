@@ -44,7 +44,7 @@
         <tr>
           <td><code>{{ k.target }}</code> <span class="muted">{{ k.bus }}</span></td>
           <td>{% if k.cdrom %}CD/DVD{% else %}disk{% endif %}</td>
-          <td>{% if let Some(s) = k.source %}<code>{{ s }}</code>{% else %}<span class="muted">empty</span>{% endif %}</td>
+          <td>{% if let Some(s) = k.source %}<code>{% if manage %}{{ s }}{% else %}{{ k.file_name() }}{% endif %}</code>{% else %}<span class="muted">empty</span>{% endif %}</td>
           <td class="num">{{ k.capacity_label() }}</td>
           <td class="num">{% if !k.cdrom %}{{ k.used_label() }}{% endif %}</td>
           <td class="actions">

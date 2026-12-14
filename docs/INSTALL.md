@@ -44,6 +44,17 @@ accounts on the **Users** page; `vmpire-admin` can too (`list`,
 removed or made a user. (Run as root, vmpire-admin works
 as the `vmpire` user, so the database stays the service's.)
 
+### Users and what they can do
+
+- **Administrators** see and manage every VM, the ISO images and the
+  accounts.
+- **Users** see only the VMs assigned to them. On each VM a user either
+  *uses* it (console, start, shut down, reboot, pause, force off) or
+  *manages* it (also its hardware and CD, deleting it, and choosing who
+  uses it). Assign users in the **Access** section of a VM's page.
+- A user an administrator lets **create VMs** manages the VMs they
+  create and may upload ISO images.
+
 ## 3. Start the service
 
     sudo systemctl enable --now vmpired

@@ -45,6 +45,7 @@ pub fn router(state: S) -> Router {
         .route("/vms/{uuid}/hw", get(vm_hw))
         .route("/vms/{uuid}/hw/{op}", post(vm_edit))
         .route("/vms/{uuid}/delete", post(vm_delete))
+        .route("/vms/{uuid}/access/{op}", post(vm_access_op))
         .route("/vms/{uuid}/{action}", post(vm_action))
         .route("/vms/{uuid}/console", get(console_page))
         .route("/vms/{uuid}/console/ws", get(console_ws))
@@ -237,6 +238,11 @@ fn vm_manager(st: &S, s: &Session, uuid: &str) -> Result<(), Response> {
     if vm_role(st, s, uuid)?.manages() { Ok(()) } else { Err(denied()) }
 }
 
+fn render_error_page(msg: &str) -> Response {
+    let esc = msg.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    Html(format!("<div class=\"notice error\">{esc}</div>")).into_response()
+}
+
 fn hx_redirect(to: &str) -> Response {
     ([("hx-redirect", to.to_string())], "").into_response()
 }
@@ -261,6 +267,7 @@ fn buttons(vm: &VmSummary) -> Vec<Button> {
 struct Row {
     vm: VmSummary,
     buttons: Vec<Button>,
+    role: Option<Role>,
 }
 
 #[derive(Template)]
@@ -287,8 +294,10 @@ async fn table(st: &S, user: &User, error: Option<String>) -> VmTable {
             let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
             let rows = vms
                 .into_iter()
-                .filter(|vm| access::role(&db, user, &vm.uuid).is_some())
-                .map(|vm| Row { buttons: buttons(&vm), vm })
+                .filter_map(|vm| {
+                    let role = access::role(&db, user, &vm.uuid)?;
+                    Some(Row { buttons: buttons(&vm), vm, role: Some(role) })
+                })
                 .collect();
             VmTable { rows, error, admin: user.is_admin() }
         }
@@ -329,6 +338,61 @@ struct VmPage {
     name: String,
     status: VmStatus,
     hw: VmHw,
+    /// Who uses and manages the VM (for its managers).
+    access: Option<VmAccess>,
+}
+
+#[derive(Template)]
+#[template(path = "vm_access.html")]
+struct VmAccess {
+    uuid: String,
+    admin: bool,
+    list: Vec<access::Assignment>,
+    /// Users who could be assigned (not administrators, not already there).
+    candidates: Vec<String>,
+    roles: [Role; 2],
+    notice: Option<String>,
+    error: Option<String>,
+}
+
+fn vm_access(st: &S, user: &User, uuid: &str, notice: Option<String>, error: Option<String>) -> VmAccess {
+    let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+    let list = access::for_vm(&db, uuid).unwrap_or_default();
+    let candidates = accounts::list_users(&db)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|u| !u.is_admin() && !list.iter().any(|a| a.user.id == u.id))
+        .map(|u| u.username)
+        .collect();
+    VmAccess { uuid: uuid.to_string(), admin: user.is_admin(), list, candidates, roles: Role::ALL, notice, error }
+}
+
+async fn vm_access_op(
+    State(st): State<S>,
+    Auth(s): Auth,
+    Path((uuid, op)): Path<(String, String)>,
+    Form(f): Form<std::collections::HashMap<String, String>>,
+) -> Response {
+    if let Err(r) = vm_manager(&st, &s, &uuid) {
+        return r;
+    }
+    let name = f.get("name").map(|v| v.trim().to_string()).unwrap_or_default();
+    let r = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        match op.as_str() {
+            "grant" => match f.get("role").and_then(|r| Role::parse(r)) {
+                Some(role) => access::grant(&db, &s.user, &uuid, &name, role).map(|_| format!("{name} {} this VM now.", role.label().trim_end_matches(" it"))),
+                None => Err(anyhow::anyhow!("unknown role")),
+            },
+            "revoke" => access::revoke(&db, &s.user, &uuid, &name).map(|_| format!("{name} no longer has access to this VM.")),
+            _ => Err(anyhow::anyhow!("unknown change")),
+        }
+    };
+    let (notice, error) = match r {
+        Ok(m) => (Some(m), None),
+        Err(e) => (None, Some(format!("{e:#}"))),
+    };
+    render(vm_access(&st, &s.user, &uuid, notice, error))
 }
 
 #[derive(Template)]
@@ -378,12 +442,13 @@ async fn vm_page(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) -
         Ok(r) => r,
         Err(r) => return r,
     };
+    let access = role.manages().then(|| vm_access(&st, &s.user, &uuid, None, None));
     let hw = match hw(&st, role, uuid, None, None).await {
         Ok(h) => h,
         Err(_) => return Redirect::to("/vms").into_response(),
     };
     let status = VmStatus { buttons: buttons(&hw.d.summary), vm: hw.d.summary.clone(), error: None, manage: role.manages() };
-    render(VmPage { c: chrome(&st, s, "vms").await, name: hw.d.summary.name.clone(), status, hw })
+    render(VmPage { c: chrome(&st, s, "vms").await, name: hw.d.summary.name.clone(), status, hw, access })
 }
 
 #[derive(Deserialize)]
@@ -524,6 +589,12 @@ async fn vm_delete(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>,
         Ok((name, rep))
     })
     .await;
+    if r.is_ok() {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        if let Err(e) = access::forget_vm(&db, &uuid) {
+            eprintln!("vmpired: could not remove the assignments of VM {uuid}: {e:#}");
+        }
+    }
     match r {
         Ok((name, rep)) => {
             if !rep.kept.is_empty() {
@@ -667,7 +738,14 @@ async fn new_vm(State(st): State<S>, Auth(s): Auth, Form(input): Form<NewVmInput
     })
     .await;
     match r {
-        Ok(uuid) => hx_redirect(&format!("/vms/{uuid}")),
+        Ok(uuid) => {
+            let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+            if let Err(e) = access::creator(&db, &s.user, &uuid) {
+                eprintln!("vmpired: {} created VM {uuid} but could not be made its manager: {e:#}", s.user.username);
+                return render_error_page(&format!("The VM was created, but VMpire could not record you as its manager ({e:#}). Ask an administrator to assign it to you."));
+            }
+            hx_redirect(&format!("/vms/{uuid}"))
+        }
         Err(e) => render(new_vm_form(&st, Some(input), Some(format!("{e:#}"))).await),
     }
 }
@@ -785,6 +863,8 @@ async fn iso_delete(State(st): State<S>, Auth(s): Auth, Form(f): Form<IsoDeleteF
 #[derive(Template)]
 #[template(path = "user_list.html")]
 struct UserList {
+    /// (user id, VM UUID, VM name, manages)
+    vms: Vec<(i64, String, String, bool)>,
     users: Vec<User>,
     me_id: i64,
     levels: [Level; 2],
@@ -800,20 +880,39 @@ struct UsersPage {
     levels: [Level; 2],
 }
 
-fn user_list(st: &S, me_id: i64, notice: Option<String>, error: Option<String>) -> UserList {
+impl UserList {
+    /// A user's VMs: (UUID, name, manages), by name.
+    fn vms_of(&self, id: &i64) -> Vec<(String, String, bool)> {
+        self.vms.iter().filter(|v| v.0 == *id).map(|v| (v.1.clone(), v.2.clone(), v.3)).collect()
+    }
+}
+
+async fn user_list(st: &S, me_id: i64, notice: Option<String>, error: Option<String>) -> UserList {
+    let hv = st.hv.clone();
+    let all = blocking(move || hv.list()).await.unwrap_or_default();
     let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
     let (users, error) = match accounts::list_users(&db) {
         Ok(u) => (u, error),
         Err(e) => (vec![], Some(format!("{e:#}"))),
     };
-    UserList { users, me_id, levels: Level::ALL, error, notice }
+    let mut vms = Vec::new();
+    for u in users.iter().filter(|u| !u.is_admin()) {
+        for (uuid, role) in access::for_user(&db, u.id).unwrap_or_default() {
+            // (assignments of VMs deleted outside VMpire are not shown)
+            if let Some(vm) = all.iter().find(|v| v.uuid.eq_ignore_ascii_case(&uuid)) {
+                vms.push((u.id, vm.uuid.clone(), vm.name.clone(), role.manages()));
+            }
+        }
+    }
+    vms.sort_by(|a, b| a.2.to_lowercase().cmp(&b.2.to_lowercase()));
+    UserList { vms, users, me_id, levels: Level::ALL, error, notice }
 }
 
 async fn users_page(State(st): State<S>, Auth(s): Auth) -> Response {
     if !s.user.is_admin() {
         return denied();
     }
-    let list = user_list(&st, s.user.id, None, None);
+    let list = user_list(&st, s.user.id, None, None).await;
     render(UsersPage { c: chrome(&st, s, "users").await, list, levels: Level::ALL })
 }
 
@@ -880,7 +979,7 @@ async fn users_op(
         Ok(m) => (Some(m), None),
         Err(e) => (None, Some(format!("{e:#}"))),
     };
-    render(user_list(&st, s.user.id, notice, error))
+    render(user_list(&st, s.user.id, notice, error).await)
 }
 
 #[derive(Template)]
