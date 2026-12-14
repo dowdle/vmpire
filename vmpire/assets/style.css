@@ -106,3 +106,14 @@ body.console { display: flex; flex-direction: column; height: 100vh; overflow: h
 .consolebar .btn { background: transparent; color: var(--brand-ink); border-color: rgba(255,255,255,.4); }
 .consolebar .toggle { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 #screen { flex: 1; min-height: 0; }
+
+.notice.info { color: #5a4a12; border-color: #ecd9a0; background: #fdf8e8; }
+form.inline { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-top: 10px; }
+form.inline label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+form.inline label.check { display: flex; align-items: center; gap: 8px; color: var(--ink); font-size: 15px; }
+form.inline input:not([type=checkbox]), form.inline select, form.mini input, form.mini select { font: inherit; color: var(--ink); padding: 6px 9px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+form.inline input[type=number] { width: 110px; }
+form.mini { display: inline-flex; gap: 6px; align-items: center; }
+form.mini input, form.mini select { padding: 3px 7px; font-size: 13px; }
+form.mini input.num { width: 80px; text-align: right; }
+.formrow { display: flex; gap: 40px; flex-wrap: wrap; margin-top: 8px; }

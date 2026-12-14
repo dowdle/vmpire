@@ -3,6 +3,7 @@
 pub mod accounts;
 pub mod config;
 pub mod db;
+pub mod edit;
 pub mod hv;
 pub mod spec;
 pub mod web;

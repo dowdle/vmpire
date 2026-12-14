@@ -27,7 +27,7 @@ Parts:
 3. **Console** (done). noVNC (from the system's novnc package) in the browser;
    `vmpired` relays the WebSocket to the VM's display from libvirt
    (`virDomainOpenGraphicsFD`), no VNC port on the network.
-4. **Editing hardware.** CPUs and memory; add, remove and grow disks;
+4. **Editing hardware** (done). CPUs and memory; add, remove and grow disks;
    change or eject the CD; network interfaces; boot order; autostart.
 5. **Packaging.** systemd service, RPM and .deb, firewall notes, a short
    guide.

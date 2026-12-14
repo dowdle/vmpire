@@ -1,6 +1,7 @@
 //! The web interface: axum routes, askama pages, htmx partials.
 
 use crate::accounts::{self, Session};
+use crate::edit::Edit;
 use crate::hv::{Action, Hypervisor, IsoFile, VmDetails, VmSummary};
 use crate::spec::{Firmware, Net, OsKind, VmSpec};
 use askama::Template;
@@ -40,6 +41,8 @@ pub fn router(state: S) -> Router {
         .route("/vms/new", get(new_vm_page).post(new_vm))
         .route("/vms/{uuid}", get(vm_page))
         .route("/vms/{uuid}/status", get(vm_status))
+        .route("/vms/{uuid}/hw", get(vm_hw))
+        .route("/vms/{uuid}/hw/{op}", post(vm_edit))
         .route("/vms/{uuid}/delete", post(vm_delete))
         .route("/vms/{uuid}/{action}", post(vm_action))
         .route("/vms/{uuid}/console", get(console_page))
@@ -276,8 +279,19 @@ struct VmStatus {
 #[template(path = "vm.html")]
 struct VmPage {
     c: Chrome,
-    d: VmDetails,
+    name: String,
     status: VmStatus,
+    hw: VmHw,
+}
+
+#[derive(Template)]
+#[template(path = "vm_hw.html")]
+struct VmHw {
+    d: VmDetails,
+    isos: Vec<(String, String)>,
+    nets: Vec<(String, String)>,
+    notice: Option<String>,
+    error: Option<String>,
 }
 
 async fn status(st: &S, uuid: String, error: Option<String>) -> Result<VmStatus, Response> {
@@ -288,19 +302,105 @@ async fn status(st: &S, uuid: String, error: Option<String>) -> Result<VmStatus,
     }
 }
 
-async fn vm_page(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) -> Response {
-    let hv = st.hv.clone();
-    let u = uuid.clone();
-    let d = match blocking(move || hv.details(&u)).await {
-        Ok(d) => d,
-        Err(_) => return Redirect::to("/vms").into_response(),
-    };
-    let status = VmStatus { buttons: buttons(&d.summary), vm: d.summary.clone(), error: None };
-    render(VmPage { c: chrome(&st, s, "vms").await, d, status })
+fn net_choices(networks: &[String]) -> Vec<(String, String)> {
+    let mut nets: Vec<(String, String)> =
+        networks.iter().map(|n| (format!("net:{n}"), format!("Virtual network: {n}"))).collect();
+    nets.push(("user".into(), "User-mode (passt): outgoing access only, no setup".into()));
+    nets
 }
 
-async fn vm_status(State(st): State<S>, _a: Auth, Path(uuid): Path<String>) -> Response {
+async fn hw(st: &S, uuid: String, notice: Option<String>, error: Option<String>) -> Result<VmHw, Response> {
+    let hv = st.hv.clone();
+    let r = blocking(move || Ok((hv.details(&uuid)?, hv.isos().unwrap_or_default(), hv.networks().unwrap_or_default()))).await;
+    match r {
+        Ok((d, isos, networks)) => Ok(VmHw {
+            d,
+            isos: isos.iter().map(|f| (f.name.clone(), f.name.clone())).collect(),
+            nets: net_choices(&networks),
+            notice,
+            error,
+        }),
+        Err(_) => Err(hx_redirect("/vms")),
+    }
+}
+
+async fn vm_page(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) -> Response {
+    let hw = match hw(&st, uuid, None, None).await {
+        Ok(h) => h,
+        Err(_) => return Redirect::to("/vms").into_response(),
+    };
+    let status = VmStatus { buttons: buttons(&hw.d.summary), vm: hw.d.summary.clone(), error: None };
+    render(VmPage { c: chrome(&st, s, "vms").await, name: hw.d.summary.name.clone(), status, hw })
+}
+
+#[derive(Deserialize)]
+struct StatusQuery {
+    was: Option<String>,
+}
+
+/// The status bar; when the state changed since the page last looked, the
+/// hardware section is told to refresh too.
+async fn vm_status(State(st): State<S>, _a: Auth, Path(uuid): Path<String>, Query(q): Query<StatusQuery>) -> Response {
     match status(&st, uuid, None).await {
+        Ok(t) => {
+            let changed = q.was.as_deref().is_some_and(|w| w != t.vm.state.slug());
+            let mut r = render(t);
+            if changed {
+                r.headers_mut().insert("hx-trigger", HeaderValue::from_static("vm-changed"));
+            }
+            r
+        }
+        Err(r) => r,
+    }
+}
+
+async fn vm_hw(State(st): State<S>, _a: Auth, Path(uuid): Path<String>) -> Response {
+    match hw(&st, uuid, None, None).await {
+        Ok(t) => render(t),
+        Err(r) => r,
+    }
+}
+
+async fn vm_edit(
+    State(st): State<S>,
+    _a: Auth,
+    Path((uuid, op)): Path<(String, String)>,
+    Form(f): Form<std::collections::HashMap<String, String>>,
+) -> Response {
+    let hv = st.hv.clone();
+    let u = uuid.clone();
+    let r = blocking(move || {
+        let get = |k: &str| f.get(k).map(|v| v.trim().to_string()).unwrap_or_default();
+        let num = |k: &str| -> anyhow::Result<u64> { get(k).parse().map_err(|_| anyhow::anyhow!("{k} must be a whole number")) };
+        let edit = match op.as_str() {
+            "cpu-mem" => {
+                let gib: f64 = get("memory_gib").parse().map_err(|_| anyhow::anyhow!("memory must be a number of GiB"))?;
+                Edit::CpuMemory { vcpus: num("vcpus")? as u32, memory_mib: (gib * 1024.0).round() as u64 }
+            }
+            "autostart" => Edit::Autostart(get("on") == "yes"),
+            "disk-add" => Edit::AddDisk { gib: num("gib")? },
+            "disk-grow" => Edit::GrowDisk { target: get("target"), gib: num("gib")? },
+            "disk-remove" => Edit::RemoveDisk { target: get("target"), delete_image: true },
+            "cd" => {
+                let iso = get("iso");
+                Edit::Cd { target: get("target"), iso: if iso.is_empty() { None } else { Some(hv.iso_path(&iso)?) } }
+            }
+            "nic-add" => {
+                let n = get("net");
+                Edit::AddNic { net: if n == "user" { Net::User } else { Net::Network(n.strip_prefix("net:").unwrap_or(&n).to_string()) } }
+            }
+            "nic-remove" => Edit::RemoveNic { mac: get("mac") },
+            "boot" => Edit::BootCdFirst(get("first") == "cd"),
+            _ => anyhow::bail!("unknown change"),
+        };
+        hv.edit(&u, edit)
+    })
+    .await;
+    let (notice, error) = match r {
+        Ok(m) => (Some(m), None),
+        Err(e) => (None, Some(format!("{e:#}"))),
+    };
+    match hw(&st, uuid, notice, error).await {
         Ok(t) => render(t),
         Err(r) => r,
     }
@@ -326,7 +426,11 @@ async fn vm_action(
     let error = r.err().map(|e| format!("{} failed: {e:#}", action.label()));
     if q.view.as_deref() == Some("status") {
         match status(&st, uuid, error).await {
-            Ok(t) => render(t),
+            Ok(t) => {
+                let mut r = render(t);
+                r.headers_mut().insert("hx-trigger", HeaderValue::from_static("vm-changed"));
+                r
+            }
             Err(r) => r,
         }
     } else {

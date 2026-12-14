@@ -55,6 +55,19 @@ impl VmState {
         }
     }
 
+    /// A short name without spaces (for URLs).
+    pub fn slug(self) -> &'static str {
+        match self {
+            VmState::Running => "running",
+            VmState::Paused => "paused",
+            VmState::ShutOff => "off",
+            VmState::ShuttingDown => "stopping",
+            VmState::Crashed => "crashed",
+            VmState::Suspended => "suspended",
+            VmState::Other => "unknown",
+        }
+    }
+
     /// CSS class for the state badge.
     pub fn class(self) -> &'static str {
         match self {
@@ -160,7 +173,7 @@ impl Action {
     }
 }
 
-fn err(e: virt::error::Error) -> anyhow::Error {
+pub(crate) fn err(e: virt::error::Error) -> anyhow::Error {
     anyhow!("{}", e.message())
 }
 
@@ -245,6 +258,17 @@ pub struct DiskInfo {
     /// Size in bytes, when the file is in a storage pool libvirt knows.
     pub capacity: Option<u64>,
     pub allocation: Option<u64>,
+    pub boot_order: Option<u32>,
+}
+
+impl DiskInfo {
+    /// The file name of the source (for the CD's ISO).
+    pub fn file_name(&self) -> String {
+        self.source.as_deref().and_then(|s| s.rsplit('/').next()).unwrap_or("").to_string()
+    }
+    pub fn grow_min(&self) -> u64 {
+        self.capacity.map(|c| c / (1024 * 1024 * 1024) + 1).unwrap_or(1)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -264,6 +288,29 @@ pub struct VmDetails {
     pub tpm: bool,
     pub disks: Vec<DiskInfo>,
     pub nics: Vec<NicInfo>,
+    /// CPUs and memory in the stored definition (a running VM keeps the
+    /// values it started with until it is started again).
+    pub config_vcpus: u32,
+    pub config_memory_mib: u64,
+    /// The CD boots before the disk.
+    pub cd_first: bool,
+}
+
+impl VmDetails {
+    pub fn pending(&self) -> bool {
+        self.summary.state.is_active()
+            && (self.config_vcpus != self.summary.vcpus || self.config_memory_mib != self.summary.memory_mib)
+    }
+    pub fn config_memory_gib(&self) -> String {
+        let g = self.config_memory_mib as f64 / 1024.0;
+        if (g - g.round()).abs() < 1e-9 { format!("{}", g as u64) } else { format!("{g}") }
+    }
+    pub fn config_memory(&self) -> String {
+        size_label(self.config_memory_mib * 1024 * 1024)
+    }
+    pub fn has_cd(&self) -> bool {
+        self.disks.iter().any(|d| d.cdrom)
+    }
 }
 
 /// What deleting a VM did with its disks.
@@ -327,7 +374,7 @@ impl Hypervisor {
         })
     }
 
-    fn pool(c: &Connect, name: &str) -> Result<StoragePool> {
+    pub(crate) fn pool(c: &Connect, name: &str) -> Result<StoragePool> {
         c.lookup_storage_pool_by_name(name).map_err(|_| anyhow!("storage pool {name} is missing"))
     }
 
@@ -477,6 +524,11 @@ impl Hypervisor {
                                 source,
                                 capacity,
                                 allocation,
+                                boot_order: n
+                                    .children()
+                                    .find(|x| x.has_tag_name("boot"))
+                                    .and_then(|b| b.attribute("order"))
+                                    .and_then(|o| o.parse().ok()),
                             });
                         }
                         "interface" => {
@@ -499,7 +551,17 @@ impl Hypervisor {
                     }
                 }
             }
-            Ok(VmDetails { summary: sum, os: vmos, firmware, machine, tpm, disks, nics })
+            let el = |name: &str| root.children().find(|n| n.tag_name().name() == name && n.tag_name().namespace().is_none());
+            let config_vcpus = el("vcpu").and_then(|n| n.text()).and_then(|t| t.trim().parse().ok()).unwrap_or(sum.vcpus);
+            let config_memory_mib = el("memory")
+                .and_then(|n| n.text())
+                .and_then(|t| t.trim().parse::<u64>().ok())
+                .map(|kib| kib / 1024)
+                .unwrap_or(sum.memory_mib);
+            let first_cd = disks.iter().filter(|d| d.cdrom).filter_map(|d| d.boot_order).min();
+            let first_disk = disks.iter().filter(|d| !d.cdrom).filter_map(|d| d.boot_order).min();
+            let cd_first = matches!((first_cd, first_disk), (Some(a), Some(b)) if a < b) || (first_cd.is_some() && first_disk.is_none());
+            Ok(VmDetails { summary: sum, os: vmos, firmware, machine, tpm, disks, nics, config_vcpus, config_memory_mib, cd_first })
         })
     }
 
@@ -570,7 +632,7 @@ impl Hypervisor {
     }
 }
 
-fn summary(d: &Domain) -> Result<VmSummary> {
+pub(crate) fn summary(d: &Domain) -> Result<VmSummary> {
     let info = d.info().map_err(err)?;
     let (state, _) = d.state().map_err(err)?;
     Ok(VmSummary {

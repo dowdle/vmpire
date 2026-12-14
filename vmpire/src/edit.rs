@@ -1,0 +1,354 @@
+//! Changing a VM's hardware. Settings stored in libvirt's definition are
+//! edited by replacing only the XML elements concerned (the rest of the
+//! definition stays as libvirt wrote it); where QEMU can apply a change to
+//! a running VM (CD media, growing a disk, adding devices), it is applied
+//! live too.
+
+use crate::hv::{Hypervisor, IMAGES_POOL, err, summary};
+use crate::spec::esc;
+use anyhow::{Context, Result, anyhow, bail};
+use roxmltree::{Document, Node};
+use virt::connect::Connect;
+use virt::domain::Domain;
+use virt::storage_vol::StorageVol;
+use virt::sys;
+
+#[derive(Debug, Clone)]
+pub enum Edit {
+    CpuMemory { vcpus: u32, memory_mib: u64 },
+    Autostart(bool),
+    AddDisk { gib: u64 },
+    GrowDisk { target: String, gib: u64 },
+    RemoveDisk { target: String, delete_image: bool },
+    /// Insert an ISO (its path) or, with None, eject.
+    Cd { target: String, iso: Option<String> },
+    AddNic { net: crate::spec::Net },
+    RemoveNic { mac: String },
+    /// Boot from the CD first instead of the first disk.
+    BootCdFirst(bool),
+}
+
+const GIB: u64 = 1024 * 1024 * 1024;
+
+/// libvirt's own elements (VMpire's metadata has a namespace).
+fn is(n: &Node, name: &str) -> bool {
+    n.is_element() && n.tag_name().name() == name && n.tag_name().namespace().is_none()
+}
+
+fn child<'a, 'i>(n: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
+    n.children().find(|c| is(c, name))
+}
+
+fn devices<'a, 'i>(doc: &'a Document<'i>) -> Result<Node<'a, 'i>> {
+    child(doc.root_element(), "devices").ok_or_else(|| anyhow!("the VM has no devices section"))
+}
+
+fn disk_target(n: Node) -> Option<String> {
+    child(n, "target").and_then(|t| t.attribute("dev")).map(String::from)
+}
+
+fn find_disk<'a, 'i>(doc: &'a Document<'i>, target: &str) -> Result<Node<'a, 'i>> {
+    devices(doc)?
+        .children()
+        .find(|n| is(n, "disk") && disk_target(*n).as_deref() == Some(target))
+        .ok_or_else(|| anyhow!("no disk {target}"))
+}
+
+/// Applies (byte range, replacement) pairs to a text.
+fn splice(text: &str, mut edits: Vec<(std::ops::Range<usize>, String)>) -> String {
+    edits.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
+    let mut s = text.to_string();
+    for (r, new) in edits {
+        s.replace_range(r, &new);
+    }
+    s
+}
+
+/// The next free device name for a bus: vda, vdb… or sda, sdb…
+fn next_target(doc: &Document, bus: &str) -> Result<String> {
+    let prefix = if bus == "virtio" { "vd" } else { "sd" };
+    let used: Vec<String> = doc
+        .descendants()
+        .filter(|n| is(n, "disk"))
+        .filter_map(disk_target)
+        .collect();
+    for c in 'a'..='z' {
+        let t = format!("{prefix}{c}");
+        if !used.contains(&t) {
+            return Ok(t);
+        }
+    }
+    bail!("no free device names left on the {bus} bus")
+}
+
+impl Hypervisor {
+    pub fn edit(&self, uuid: &str, edit: Edit) -> Result<String> {
+        self.with(|c| {
+            let d = c.lookup_domain_by_uuid_string(uuid).map_err(|_| anyhow!("no such VM"))?;
+            let running = summary(&d)?.state.is_active();
+            let xml = d.xml_desc(sys::VIR_DOMAIN_XML_INACTIVE).map_err(err)?;
+            let doc = Document::parse(&xml)?;
+            let later = if running { " It takes effect when the VM is next started." } else { "" };
+            let both = sys::VIR_DOMAIN_DEVICE_MODIFY_CONFIG | if running { sys::VIR_DOMAIN_DEVICE_MODIFY_LIVE } else { 0 };
+            match edit {
+                Edit::CpuMemory { vcpus, memory_mib } => {
+                    if !(1..=256).contains(&vcpus) {
+                        bail!("CPUs must be between 1 and 256");
+                    }
+                    if !(128..=4 * 1024 * 1024).contains(&memory_mib) {
+                        bail!("memory must be between 128 MiB and 4 TiB");
+                    }
+                    let root = doc.root_element();
+                    let mut edits = Vec::new();
+                    let vcpu = child(root, "vcpu").ok_or_else(|| anyhow!("no vcpu element"))?;
+                    edits.push((vcpu.range(), format!("<vcpu placement='static'>{vcpus}</vcpu>")));
+                    let kib = memory_mib * 1024;
+                    let mem = child(root, "memory").ok_or_else(|| anyhow!("no memory element"))?;
+                    edits.push((mem.range(), format!("<memory unit='KiB'>{kib}</memory>")));
+                    if let Some(cur) = child(root, "currentMemory") {
+                        edits.push((cur.range(), format!("<currentMemory unit='KiB'>{kib}</currentMemory>")));
+                    }
+                    define(c, &splice(&xml, edits))?;
+                    Ok(format!("Set {vcpus} CPUs and {} of memory.{later}", crate::hv::size_label(memory_mib * 1024 * 1024)))
+                }
+                Edit::Autostart(on) => {
+                    d.set_autostart(on).map_err(err)?;
+                    Ok(if on { "The VM will start when the host starts." } else { "The VM will not start with the host." }.into())
+                }
+                Edit::AddDisk { gib } => {
+                    if !(1..=64 * 1024).contains(&gib) {
+                        bail!("the disk must be between 1 GiB and 64 TiB");
+                    }
+                    let name = summary(&d)?.name;
+                    // same bus as the VM's first disk
+                    let bus = devices(&doc)?
+                        .children()
+                        .find(|n| is(n, "disk") && n.attribute("device") == Some("disk"))
+                        .and_then(|n| child(n, "target"))
+                        .and_then(|t| t.attribute("bus"))
+                        .unwrap_or("virtio")
+                        .to_string();
+                    let target = next_target(&doc, &bus)?;
+                    let pool = Hypervisor::pool(c, IMAGES_POOL)?;
+                    let vol_name = (2..100)
+                        .map(|i| format!("{name}-disk{i}.qcow2"))
+                        .find(|v| pool.lookup_storage_vol_by_name(v).is_err())
+                        .ok_or_else(|| anyhow!("too many disks"))?;
+                    let vol = StorageVol::create_xml(
+                        &pool,
+                        &format!(
+                            "<volume><name>{}</name><capacity unit='GiB'>{gib}</capacity><allocation>0</allocation>\
+                             <target><format type='qcow2'/></target></volume>",
+                            esc(&vol_name)
+                        ),
+                        0,
+                    )
+                    .map_err(err)
+                    .context("cannot create the disk image")?;
+                    let path = vol.path().map_err(err)?;
+                    let dev = format!(
+                        "<disk type='file' device='disk'><driver name='qemu' type='qcow2' discard='unmap'/>\
+                         <source file='{}'/><target dev='{target}' bus='{bus}'/></disk>",
+                        esc(&path)
+                    );
+                    // SATA cannot be added to a running VM; virtio usually can.
+                    let live = running && bus == "virtio";
+                    let flags = sys::VIR_DOMAIN_DEVICE_MODIFY_CONFIG | if live { sys::VIR_DOMAIN_DEVICE_MODIFY_LIVE } else { 0 };
+                    match d.attach_device_flags(&dev, flags) {
+                        Ok(()) => {}
+                        Err(e) if live => {
+                            // hot-plug refused (no free slot, say): add it for the next start
+                            d.attach_device_flags(&dev, sys::VIR_DOMAIN_DEVICE_MODIFY_CONFIG).map_err(|e2| {
+                                let _ = vol.delete(0);
+                                anyhow!("{} ({})", e2.message(), e.message())
+                            })?;
+                            return Ok(format!("Added a {gib} GiB disk ({target}). It appears when the VM is next started."));
+                        }
+                        Err(e) => {
+                            let _ = vol.delete(0);
+                            return Err(err(e));
+                        }
+                    }
+                    let when = if running && !live { later } else { "" };
+                    Ok(format!("Added a {gib} GiB disk ({target}).{when}"))
+                }
+                Edit::GrowDisk { target, gib } => {
+                    let disk = find_disk(&doc, &target)?;
+                    let path = child(disk, "source")
+                        .and_then(|s| s.attribute("file"))
+                        .ok_or_else(|| anyhow!("{target} is not a disk image file"))?
+                        .to_string();
+                    let bytes = gib * GIB;
+                    let vol = c.lookup_storage_vol_by_path(&path).ok();
+                    let now = match &vol {
+                        Some(v) => v.info().map_err(err)?.capacity,
+                        None => 0,
+                    };
+                    if vol.is_some() && bytes <= now {
+                        bail!("{target} is already {}; disks can only grow", crate::hv::size_label(now));
+                    }
+                    if running {
+                        d.block_resize(&target, bytes, sys::VIR_DOMAIN_BLOCK_RESIZE_BYTES).map_err(err)?;
+                    } else {
+                        let v = vol.ok_or_else(|| anyhow!("{path} is not in a storage pool libvirt knows"))?;
+                        v.resize(bytes, 0).map_err(err)?;
+                    }
+                    Ok(format!("{target} is now {gib} GiB. Grow the partition and file system inside the VM to use it."))
+                }
+                Edit::RemoveDisk { target, delete_image } => {
+                    if running {
+                        bail!("shut the VM down before removing a disk");
+                    }
+                    let disk = find_disk(&doc, &target)?;
+                    if disk.attribute("device") == Some("cdrom") {
+                        bail!("{target} is a CD drive; eject it instead");
+                    }
+                    let path = child(disk, "source").and_then(|s| s.attribute("file")).map(String::from);
+                    d.detach_device_flags(&xml[disk.range()], sys::VIR_DOMAIN_DEVICE_MODIFY_CONFIG).map_err(err)?;
+                    let mut msg = format!("Removed {target}.");
+                    if let (true, Some(p)) = (delete_image, path) {
+                        let ours = Hypervisor::pool(c, IMAGES_POOL)
+                            .ok()
+                            .and_then(|pool| c.lookup_storage_vol_by_path(&p).ok().map(|v| (pool, v)))
+                            .filter(|(pool, v)| {
+                                v.lookup_storage_pool().ok().and_then(|vp| vp.name().ok()) == pool.name().ok()
+                            });
+                        match ours {
+                            Some((_, v)) => {
+                                v.delete(0).map_err(err).context("removed the disk but could not delete its image")?;
+                                msg += &format!(" Deleted {p}.");
+                            }
+                            None => msg += &format!(" Kept {p} (not in VMpire's storage)."),
+                        }
+                    }
+                    Ok(msg)
+                }
+                Edit::Cd { target, iso } => {
+                    let disk = find_disk(&doc, &target)?;
+                    if disk.attribute("device") != Some("cdrom") {
+                        bail!("{target} is not a CD drive");
+                    }
+                    let bus = child(disk, "target").and_then(|t| t.attribute("bus")).unwrap_or("sata");
+                    let boot = child(disk, "boot").map(|b| xml[b.range()].to_string()).unwrap_or_default();
+                    let source = iso.as_ref().map(|p| format!("<source file='{}'/>", esc(p))).unwrap_or_default();
+                    let dev = format!(
+                        "<disk type='file' device='cdrom'><driver name='qemu' type='raw'/>{source}\
+                         <target dev='{target}' bus='{bus}'/><readonly/>{boot}</disk>"
+                    );
+                    d.update_device_flags(&dev, both).map_err(err)?;
+                    Ok(match iso {
+                        Some(p) => format!("Inserted {}.", p.rsplit('/').next().unwrap_or(&p)),
+                        None => "Ejected the CD.".into(),
+                    })
+                }
+                Edit::AddNic { net } => {
+                    // the same model as the VM's other cards, else by its disk bus
+                    let devs = devices(&doc)?;
+                    let model = devs
+                        .children()
+                        .find(|n| is(n, "interface"))
+                        .and_then(|n| child(n, "model"))
+                        .and_then(|m| m.attribute("type"))
+                        .map(String::from)
+                        .unwrap_or_else(|| {
+                            let virtio = devs.descendants().any(|n| is(&n, "target") && n.attribute("bus") == Some("virtio"));
+                            if virtio { "virtio".into() } else { "e1000e".into() }
+                        });
+                    let dev = match &net {
+                        crate::spec::Net::Network(n) => format!(
+                            "<interface type='network'><source network='{}'/><model type='{model}'/></interface>",
+                            esc(n)
+                        ),
+                        crate::spec::Net::User => {
+                            format!("<interface type='user'><backend type='passt'/><model type='{model}'/></interface>")
+                        }
+                        crate::spec::Net::None => bail!("choose a network"),
+                    };
+                    match d.attach_device_flags(&dev, both) {
+                        Ok(()) => Ok("Added a network card.".into()),
+                        Err(e) if running => {
+                            d.attach_device_flags(&dev, sys::VIR_DOMAIN_DEVICE_MODIFY_CONFIG)
+                                .map_err(|e2| anyhow!("{} ({})", e2.message(), e.message()))?;
+                            Ok("Added a network card. It appears when the VM is next started.".into())
+                        }
+                        Err(e) => Err(err(e)),
+                    }
+                }
+                Edit::RemoveNic { mac } => {
+                    let nic = devices(&doc)?
+                        .children()
+                        .find(|n| is(n, "interface") && child(*n, "mac").and_then(|m| m.attribute("address")) == Some(mac.as_str()))
+                        .ok_or_else(|| anyhow!("no network card {mac}"))?;
+                    // type and MAC are enough for libvirt to find the card (the
+                    // running VM's description carries details it won't match)
+                    let kind = nic.attribute("type").unwrap_or("network");
+                    let dev = format!("<interface type='{}'><mac address='{}'/></interface>", esc(kind), esc(&mac));
+                    d.detach_device_flags(&dev, sys::VIR_DOMAIN_DEVICE_MODIFY_CONFIG).map_err(err)?;
+                    if running {
+                        if let Err(e) = d.detach_device_flags(&dev, sys::VIR_DOMAIN_DEVICE_MODIFY_LIVE) {
+                            return Ok(format!(
+                                "Removed the network card {mac}; the running VM keeps it until it is next started ({}).",
+                                e.message()
+                            ));
+                        }
+                    }
+                    Ok(format!("Removed the network card {mac}."))
+                }
+                Edit::BootCdFirst(cd_first) => {
+                    let devs = devices(&doc)?;
+                    let first_disk = devs.children().find(|n| is(n, "disk") && n.attribute("device") == Some("disk"));
+                    let cd = devs.children().find(|n| is(n, "disk") && n.attribute("device") == Some("cdrom"));
+                    if cd_first && cd.is_none() {
+                        bail!("the VM has no CD drive");
+                    }
+                    let mut edits = Vec::new();
+                    // per-device boot order replaces any <os><boot dev=…/> entries
+                    if let Some(os) = child(doc.root_element(), "os") {
+                        for b in os.children().filter(|n| is(n, "boot")) {
+                            edits.push((b.range(), String::new()));
+                        }
+                    }
+                    for n in devs.children().filter(|n| is(n, "disk") || is(n, "interface") || is(n, "hostdev")) {
+                        if let Some(b) = child(n, "boot") {
+                            edits.push((b.range(), String::new()));
+                        }
+                    }
+                    let mut order = vec![];
+                    if cd_first {
+                        order.extend(cd);
+                        order.extend(first_disk);
+                    } else {
+                        order.extend(first_disk);
+                        order.extend(cd);
+                    }
+                    for (i, n) in order.into_iter().enumerate() {
+                        // insert just before the element's closing tag
+                        let r = n.range();
+                        let end = xml[..r.end].rfind("</").unwrap_or(r.end);
+                        edits.push((end..end, format!("<boot order='{}'/>", i + 1)));
+                    }
+                    define(c, &splice(&xml, edits))?;
+                    let what = if cd_first { "the CD" } else { "the disk" };
+                    Ok(format!("The VM boots from {what} first.{later}"))
+                }
+            }
+        })
+    }
+}
+
+fn define(c: &Connect, xml: &str) -> Result<Domain> {
+    c.define_domain_xml(xml).map_err(err).context("libvirt refused the change")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splicing() {
+        assert_eq!(splice("abcdef", vec![(1..2, "X".into()), (4..4, "Y".into())]), "aXcdYef");
+        let doc = Document::parse("<domain><devices><disk><target dev='vda' bus='virtio'/></disk></devices></domain>").unwrap();
+        assert_eq!(next_target(&doc, "virtio").unwrap(), "vdb");
+        assert_eq!(next_target(&doc, "sata").unwrap(), "sda");
+    }
+}

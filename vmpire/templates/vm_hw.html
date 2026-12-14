@@ -1,0 +1,94 @@
+<div id="vm-hw" hx-get="/vms/{{ d.summary.uuid }}/hw" hx-trigger="vm-changed from:body" hx-swap="outerHTML">
+  {% if let Some(n) = notice %}<div class="notice ok">{{ n }}</div>{% endif %}
+  {% if let Some(e) = error %}<div class="notice error">{{ e }}</div>{% endif %}
+  {% let u = d.summary.uuid.as_str() %}
+  {% let off = !d.summary.state.is_active() %}
+  <section class="panel">
+    <h2>Overview</h2>
+    <dl class="facts">
+      <dt>Operating system</dt><dd>{{ d.os }}</dd>
+      <dt>Firmware</dt><dd>{{ d.firmware }}</dd>
+      <dt>Machine</dt><dd><code>{{ d.machine }}</code></dd>
+      <dt>TPM</dt><dd>{% if d.tpm %}yes{% else %}no{% endif %}</dd>
+      <dt>UUID</dt><dd><code>{{ d.summary.uuid }}</code></dd>
+    </dl>
+  </section>
+
+  <section class="panel">
+    <h2>CPUs and memory</h2>
+    {% if d.pending() %}<div class="notice info">Running with {{ d.summary.vcpus }} CPUs and {{ d.summary.memory() }} until it is next started.</div>{% endif %}
+    <form class="inline" hx-post="/vms/{{ u }}/hw/cpu-mem" hx-target="#vm-hw" hx-swap="outerHTML" hx-disabled-elt="find button">
+      <label>CPUs <input name="vcpus" type="number" min="1" max="256" value="{{ d.config_vcpus }}" required></label>
+      <label>Memory (GiB) <input name="memory_gib" type="number" min="0.25" step="0.25" value="{{ d.config_memory_gib() }}" required></label>
+      <button class="btn" type="submit">Save</button>
+    </form>
+    <form class="inline" hx-post="/vms/{{ u }}/hw/autostart" hx-target="#vm-hw" hx-swap="outerHTML" hx-trigger="change">
+      <label class="check"><input type="checkbox" name="on" value="yes"{% if d.summary.autostart %} checked{% endif %}> Start this VM when the host starts</label>
+    </form>
+  </section>
+
+  <section class="panel">
+    <h2>Disks and CD</h2>
+    <table class="list">
+      <thead><tr><th>Device</th><th>Kind</th><th>File</th><th class="num">Size</th><th class="num">Used</th><th></th></tr></thead>
+      <tbody>
+      {% for k in d.disks %}
+        <tr>
+          <td><code>{{ k.target }}</code> <span class="muted">{{ k.bus }}</span></td>
+          <td>{% if k.cdrom %}CD/DVD{% else %}disk{% endif %}</td>
+          <td>{% if let Some(s) = k.source %}<code>{{ s }}</code>{% else %}<span class="muted">empty</span>{% endif %}</td>
+          <td class="num">{{ k.capacity_label() }}</td>
+          <td class="num">{% if !k.cdrom %}{{ k.used_label() }}{% endif %}</td>
+          <td class="actions">
+          {% if k.cdrom %}
+            <form class="mini" hx-post="/vms/{{ u }}/hw/cd" hx-target="#vm-hw" hx-swap="outerHTML">
+              <input type="hidden" name="target" value="{{ k.target }}">
+              <select name="iso" aria-label="ISO image">{% for i in isos %}<option value="{{ i.0 }}"{% if i.0 == k.file_name() %} selected{% endif %}>{{ i.1 }}</option>{% endfor %}</select>
+              <button class="btn small" type="submit">Insert</button>
+              {% if k.source.is_some() %}<button class="btn small" type="submit" name="iso" value="">Eject</button>{% endif %}
+            </form>
+          {% else %}
+            <form class="mini" hx-post="/vms/{{ u }}/hw/disk-grow" hx-target="#vm-hw" hx-swap="outerHTML">
+              <input type="hidden" name="target" value="{{ k.target }}">
+              <input name="gib" type="number" min="{{ k.grow_min() }}" value="{{ k.grow_min() }}" aria-label="New size in GiB" class="num">
+              <button class="btn small" type="submit">Grow to GiB</button>
+            </form>
+            {% if off %}<button class="btn small danger" hx-post="/vms/{{ u }}/hw/disk-remove" hx-vals='{"target": "{{ k.target }}"}' hx-target="#vm-hw" hx-swap="outerHTML" hx-confirm="Remove {{ k.target }} from this VM? Its image file is deleted too if it is in VMpire's storage.">Remove</button>{% endif %}
+          {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <div class="formrow">
+      <form class="inline" hx-post="/vms/{{ u }}/hw/disk-add" hx-target="#vm-hw" hx-swap="outerHTML" hx-disabled-elt="find button">
+        <label>New disk (GiB) <input name="gib" type="number" min="1" value="20" required></label>
+        <button class="btn" type="submit">Add disk</button>
+      </form>
+      {% if d.has_cd() %}
+      <form class="inline" hx-post="/vms/{{ u }}/hw/boot" hx-target="#vm-hw" hx-swap="outerHTML">
+        <label>Boot from
+          <select name="first"><option value="disk"{% if !d.cd_first %} selected{% endif %}>the disk first</option><option value="cd"{% if d.cd_first %} selected{% endif %}>the CD first</option></select></label>
+        <button class="btn" type="submit">Save</button>
+      </form>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Network</h2>
+    {% if d.nics.is_empty() %}<p class="muted">No network cards.</p>{% else %}
+    <table class="list">
+      <thead><tr><th>Type</th><th>Connected to</th><th>Model</th><th>MAC address</th><th></th></tr></thead>
+      <tbody>{% for n in d.nics %}<tr><td>{{ n.kind }}</td><td>{{ n.source }}</td><td>{{ n.model }}</td><td><code>{{ n.mac }}</code></td>
+        <td class="actions"><button class="btn small danger" hx-post="/vms/{{ u }}/hw/nic-remove" hx-vals='{"mac": "{{ n.mac }}"}' hx-target="#vm-hw" hx-swap="outerHTML" hx-confirm="Remove the network card {{ n.mac }}?">Remove</button></td></tr>{% endfor %}</tbody>
+    </table>{% endif %}
+    <div class="formrow">
+      <form class="inline" hx-post="/vms/{{ u }}/hw/nic-add" hx-target="#vm-hw" hx-swap="outerHTML" hx-disabled-elt="find button">
+        <label>Add a network card
+          <select name="net">{% for n in nets %}<option value="{{ n.0 }}">{{ n.1 }}</option>{% endfor %}</select></label>
+        <button class="btn" type="submit">Add</button>
+      </form>
+    </div>
+  </section>
+</div>

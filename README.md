@@ -10,10 +10,12 @@ graphical environment installed.
 
 Inspirations: Proxmox Virtual Environment and Cockpit's Machines add-on.
 
-**Status: early development (stage 1, parts 1–3 done).** The service runs,
+**Status: early development (stage 1, parts 1–4 done).** The service runs,
 logs in administrators, and creates, starts, stops, reboots, pauses,
 resumes and deletes VMs; ISO images can be uploaded from the browser; each
-running VM has a console in the browser (noVNC). See [ROADMAP.md](ROADMAP.md) for the order of the work.
+running VM has a console in the browser (noVNC); a VM's CPUs, memory,
+disks, CD, network cards, boot order and autostart can be changed from its
+page (live where QEMU allows it, otherwise at its next start). See [ROADMAP.md](ROADMAP.md) for the order of the work.
 
 ## Goals
 
