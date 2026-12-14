@@ -49,6 +49,7 @@ pub fn router(state: S) -> Router {
         .route("/vms/{uuid}/access/{op}", post(vm_access_op))
         .route("/vms/{uuid}/template", post(vm_make_template))
         .route("/templates", get(templates_page))
+        .route("/vms/new-from-template", post(new_vm_from_template))
         .route("/templates/delete", post(template_delete))
         .route("/vms/{uuid}/{action}", post(vm_action))
         .route("/vms/{uuid}/console", get(console_page))
@@ -446,9 +447,9 @@ struct VmHw {
 
 async fn status(st: &S, user: &User, role: Role, uuid: String, error: Option<String>) -> Result<VmStatus, Response> {
     let hv = st.hv.clone();
-    let can_template = may_template(user, role);
-    match blocking(move || hv.get(&uuid)).await {
-        Ok(vm) => Ok(VmStatus { buttons: buttons(&vm), vm, error, manage: role.manages(), can_template }),
+    let may = may_template(user, role);
+    match blocking(move || Ok((hv.get(&uuid)?, may && hv.vm_template(&uuid).is_none()))).await {
+        Ok((vm, can_template)) => Ok(VmStatus { buttons: buttons(&vm), vm, error, manage: role.manages(), can_template }),
         Err(_) => Err(hx_redirect("/vms")),
     }
 }
@@ -491,7 +492,7 @@ async fn vm_page(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) -
         vm: hw.d.summary.clone(),
         error: None,
         manage: role.manages(),
-        can_template: may_template(&s.user, role),
+        can_template: may_template(&s.user, role) && hw.d.template.is_none(),
     };
     render(VmPage { c: chrome(&st, s, "vms").await, name: hw.d.summary.name.clone(), status, hw, access })
 }
@@ -565,6 +566,7 @@ async fn vm_edit(
             }
             "nic-remove" => Edit::RemoveNic { mac: get("mac") },
             "boot" => Edit::BootCdFirst(get("first") == "cd"),
+            "reset" => return hv.reset_to_template(&u),
             _ => anyhow::bail!("unknown change"),
         };
         hv.edit(&u, edit)
@@ -686,7 +688,81 @@ struct NewVmForm {
 #[template(path = "new_vm.html")]
 struct NewVmPage {
     c: Chrome,
+    from: Option<FromTemplateForm>,
     form: NewVmForm,
+}
+
+#[derive(Template)]
+#[template(path = "new_vm_from.html")]
+struct FromTemplateForm {
+    error: Option<String>,
+    name: String,
+    template: String,
+    start: bool,
+    templates: Vec<(String, String)>,
+}
+
+#[derive(Deserialize, Clone, Default)]
+struct FromTemplateInput {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    template: String,
+    start: Option<String>,
+}
+
+/// The "From a template" form, or None when there are no templates.
+async fn from_template_form(st: &S, i: FromTemplateInput, error: Option<String>) -> Option<FromTemplateForm> {
+    let all = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::templates::list(&db).unwrap_or_default()
+    };
+    if all.is_empty() {
+        return None;
+    }
+    let hv = st.hv.clone();
+    let infos = blocking(move || Ok(all.into_iter().map(|t| hv.template_info(t)).collect::<Vec<_>>())).await.unwrap_or_default();
+    let templates = infos
+        .iter()
+        .map(|i| {
+            (i.t.name.clone(), format!("{} ({}, {} CPUs, {}, {})", i.t.name, i.t.os_label(), i.vcpus, i.memory(), i.disk_summary()))
+        })
+        .collect();
+    Some(FromTemplateForm { error, name: i.name, template: i.template, start: i.start.is_some(), templates })
+}
+
+#[derive(Deserialize)]
+struct NewVmQuery {
+    template: Option<String>,
+}
+
+async fn new_vm_from_template(State(st): State<S>, Auth(s): Auth, Form(input): Form<FromTemplateInput>) -> Response {
+    if !s.user.may_create() {
+        return denied();
+    }
+    let (st2, i) = (st.clone(), input.clone());
+    let r = blocking(move || {
+        let t = {
+            let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
+            crate::templates::get(&db, &i.template)?
+        };
+        st2.hv.create_from_template(&t, i.name.trim(), i.start.is_some())
+    })
+    .await;
+    match r {
+        Ok(uuid) => {
+            let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+            if let Err(e) = access::creator(&db, &s.user, &uuid) {
+                eprintln!("vmpired: {} created VM {uuid} but could not be made its manager: {e:#}", s.user.username);
+                return render_error_page(&format!("The VM was created, but VMpire could not record you as its manager ({e:#}). Ask an administrator to assign it to you."));
+            }
+            hx_redirect(&format!("/vms/{uuid}"))
+        }
+        Err(e) => match from_template_form(&st, input, Some(format!("{e:#}"))).await {
+            Some(f) => render(f),
+            None => render_error_page(&format!("{e:#}")),
+        },
+    }
 }
 
 #[derive(Deserialize, Clone)]
@@ -743,12 +819,13 @@ async fn new_vm_form(st: &S, input: Option<NewVmInput>, error: Option<String>) -
     }
 }
 
-async fn new_vm_page(State(st): State<S>, Auth(s): Auth) -> Response {
+async fn new_vm_page(State(st): State<S>, Auth(s): Auth, Query(q): Query<NewVmQuery>) -> Response {
     if !s.user.may_create() {
         return denied();
     }
+    let from = from_template_form(&st, FromTemplateInput { template: q.template.unwrap_or_default(), start: Some("yes".into()), ..Default::default() }, None).await;
     let form = new_vm_form(&st, None, None).await;
-    render(NewVmPage { c: chrome(&st, s, "vms").await, form })
+    render(NewVmPage { c: chrome(&st, s, "vms").await, from, form })
 }
 
 async fn new_vm(State(st): State<S>, Auth(s): Auth, Form(input): Form<NewVmInput>) -> Response {

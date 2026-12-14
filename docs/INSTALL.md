@@ -131,6 +131,17 @@ A template keeps the VM's hardware (CPUs, memory, firmware, TPM, disk and
 network card models); each VM made from it gets its own UUID, MAC
 addresses, UEFI variables and TPM.
 
+### VMs from templates
+
+On the **New VM** page, *From a template* (or **New VM** on the Templates
+page) makes a VM in a moment: each of its disks is a qcow2 overlay on the
+template's base image, holding only what the VM changes. The VM's page
+says which template it was made from, and **Reset to template** (for
+those who manage it, while it is shut off) throws those changes away;
+its size, any disks added later, UEFI variables and TPM are kept. A
+template cannot be deleted while VMs use it, and a VM made from a
+template cannot itself become one.
+
 ## VMs that existed before VMpire
 
 VMpire lists and manages every VM libvirt has on the system connection,

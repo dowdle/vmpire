@@ -295,6 +295,8 @@ pub struct VmDetails {
     pub config_memory_mib: u64,
     /// The CD boots before the disk.
     pub cd_first: bool,
+    /// The template the VM was made from.
+    pub template: Option<String>,
 }
 
 impl VmDetails {
@@ -570,7 +572,8 @@ impl Hypervisor {
             let first_cd = disks.iter().filter(|d| d.cdrom).filter_map(|d| d.boot_order).min();
             let first_disk = disks.iter().filter(|d| !d.cdrom).filter_map(|d| d.boot_order).min();
             let cd_first = matches!((first_cd, first_disk), (Some(a), Some(b)) if a < b) || (first_cd.is_some() && first_disk.is_none());
-            Ok(VmDetails { summary: sum, os: vmos, firmware, machine, tpm, disks, nics, config_vcpus, config_memory_mib, cd_first })
+            let template = crate::templates::made_from(&xml);
+            Ok(VmDetails { summary: sum, os: vmos, firmware, machine, tpm, disks, nics, config_vcpus, config_memory_mib, cd_first, template })
         })
     }
 

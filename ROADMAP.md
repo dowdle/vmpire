@@ -71,7 +71,7 @@ user manages the VMs they create and may upload ISO images.
    lists them (with their hardware and size) and deletes unused ones.
    Guests should be generalized first (Windows: sysprep; Linux:
    virt-sysprep or clearing machine-id): the guide says how.
-3. **VMs from templates.** The New VM form can start from a template:
+3. **VMs from templates** (done). The New VM form can start from a template:
    the VM gets the template's hardware and a qcow2 overlay on its base
    (a linked clone, made in a moment), fresh UEFI variables, TPM and MAC
    addresses. A VM made this way can be **reset** to the template

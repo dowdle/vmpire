@@ -12,8 +12,9 @@
       <td class="nowrap">{{ i.disk_summary() }}</td>
       <td class="num">{{ i.stored() }}</td>
       <td>{{ i.t.source_vm }}<br><span class="muted nowrap">{{ i.t.created() }}{% if let Some(b) = i.t.created_by %} by {{ b }}{% endif %}</span></td>
-      <td>{% if i.used_by.is_empty() %}<span class="muted">no VMs</span>{% else %}{{ i.used_by.len() }} VM{% if i.used_by.len() != 1 %}s{% endif %}{% endif %}</td>
-      <td class="actions">{% if i.t.deletable_by(user) && i.used_by.is_empty() %}<button class="btn small danger" hx-post="/templates/delete" hx-vals='{"name": "{{ i.t.name }}"}' hx-target="#template-list" hx-confirm="Delete the template {{ i.t.name }} and its base images? This cannot be undone.">Delete</button>{% endif %}</td>
+      <td>{% if i.used_by.is_empty() %}<span class="muted">no VMs</span>{% else %}{{ i.used_by.join(", ") }}{% endif %}</td>
+      <td class="actions"><a class="btn small" href="/vms/new?template={{ i.t.name|urlencode }}">New VM</a>
+        {% if i.t.deletable_by(user) && i.used_by.is_empty() %}<button class="btn small danger" hx-post="/templates/delete" hx-vals='{"name": "{{ i.t.name }}"}' hx-target="#template-list" hx-confirm="Delete the template {{ i.t.name }} and its base images? This cannot be undone.">Delete</button>{% endif %}</td>
     </tr>
   {% endfor %}
   </tbody>

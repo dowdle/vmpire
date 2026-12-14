@@ -1,0 +1,15 @@
+<form class="panel form" id="from-template" hx-post="/vms/new-from-template" hx-target="this" hx-swap="outerHTML" hx-disabled-elt="find button">
+  <h2>From a template</h2>
+  {% if let Some(e) = error %}<div class="notice error">{{ e }}</div>{% endif %}
+  <div class="row2">
+    <label>Name <input name="name" value="{{ name }}" required pattern="[A-Za-z0-9._\-]{1,64}">
+      <small>Letters, digits and . _ - only.</small></label>
+    <label>Template
+      <select name="template">{% for t in templates %}<option value="{{ t.0 }}"{% if t.0 == template %} selected{% endif %}>{{ t.1 }}</option>{% endfor %}</select>
+      <small>See the <a href="/templates">Templates</a> page.</small></label>
+  </div>
+  <label class="check"><input type="checkbox" name="start" value="yes"{% if start %} checked{% endif %}> Start it after creating</label>
+  <div><button class="btn primary" type="submit">Create VM from template</button></div>
+  <small class="muted">Ready in a moment: the VM shares the template's disks and stores only its own changes.</small>
+</form>
+<h2 class="or">Or install a new one</h2>

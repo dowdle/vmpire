@@ -326,7 +326,8 @@ impl Hypervisor {
         TemplateInfo { t, vcpus, memory_mib, firmware, tpm, disks, used_by }
     }
 
-    /// Images in VMpire's pool whose backing file is one of `bases`.
+    /// The VMs (or, for an image no VM uses, the image's file name) whose
+    /// disks are overlays on one of `bases`.
     pub fn overlays_on(&self, bases: &[String]) -> Result<Vec<String>> {
         self.with(|c| {
             let pool = Self::pool(c, IMAGES_POOL)?;
@@ -341,11 +342,153 @@ impl Hypervisor {
                     .and_then(|b| b.children().find(|n| n.has_tag_name("path")))
                     .and_then(|p| p.text());
                 if backing.is_some_and(|b| bases.iter().any(|base| base == b)) {
-                    out.push(v.name().map_err(err)?);
+                    out.push((v.path().map_err(err)?, v.name().map_err(err)?));
                 }
             }
-            Ok(out)
+            if out.is_empty() {
+                return Ok(vec![]);
+            }
+            let mut names = Vec::new();
+            for d in c.list_all_domains(0).map_err(err)? {
+                let Ok(x) = d.xml_desc(sys::VIR_DOMAIN_XML_INACTIVE) else { continue };
+                let Ok(files) = vm_disks(&x) else { continue };
+                if out.iter().any(|(p, _)| files.iter().any(|f| &f.1 == p)) {
+                    let n = d.name().map_err(err)?;
+                    out.retain(|(p, _)| !files.iter().any(|f| &f.1 == p));
+                    names.push(n);
+                }
+            }
+            names.sort();
+            names.extend(out.into_iter().map(|o| o.1));
+            Ok(names)
         })
+    }
+
+    /// Makes a VM from a template: an overlay image on each base (the VM
+    /// keeps only its own changes) and the template's hardware, with a new
+    /// UUID, MAC addresses, UEFI variables and TPM. Returns the UUID.
+    pub fn create_from_template(&self, t: &Template, name: &str, start: bool) -> Result<String> {
+        if !valid_vm_name(name) {
+            bail!("VM names may use letters, digits and . _ - (up to 64, not starting with . or -)");
+        }
+        self.with(|c| {
+            if c.lookup_domain_by_name(name).is_ok() {
+                bail!("there is already a VM named {name}");
+            }
+            let pool = Self::pool(c, IMAGES_POOL)?;
+            let disks = vm_disks(&t.domain_xml)?;
+            let mut made: Vec<StorageVol> = Vec::new();
+            let cleanup = |made: Vec<StorageVol>| {
+                for m in made {
+                    let _ = m.delete(0);
+                }
+            };
+            let mut overlays = Vec::new();
+            for (i, (target, base)) in disks.iter().enumerate() {
+                let file = if i == 0 { format!("{name}.qcow2") } else { format!("{name}-{target}.qcow2") };
+                let r = (|| -> Result<String> {
+                    if pool.lookup_storage_vol_by_name(&file).is_ok() {
+                        bail!("a disk image named {file} already exists");
+                    }
+                    let bv = c.lookup_storage_vol_by_path(base).map_err(|_| anyhow!("the template's image {base} is missing"))?;
+                    let cap = bv.info().map_err(err)?.capacity;
+                    let v = StorageVol::create_xml(&pool, &overlay_xml(&file, cap, base), 0)
+                        .map_err(err)
+                        .with_context(|| format!("cannot create the disk image {file}"))?;
+                    let p = v.path().map_err(err)?;
+                    made.push(v);
+                    Ok(p)
+                })();
+                match r {
+                    Ok(p) => overlays.push((target.clone(), p)),
+                    Err(e) => {
+                        cleanup(made);
+                        return Err(e);
+                    }
+                }
+            }
+            let xml = match vm_xml(&t.domain_xml, name, &t.name, &overlays) {
+                Ok(x) => x,
+                Err(e) => {
+                    cleanup(made);
+                    return Err(e);
+                }
+            };
+            let dom = match c.define_domain_xml(&xml) {
+                Ok(d) => d,
+                Err(e) => {
+                    cleanup(made);
+                    return Err(err(e)).context("libvirt refused the VM definition");
+                }
+            };
+            let uuid = dom.uuid_string().map_err(err)?;
+            if start {
+                dom.create().map_err(err).context("the VM was created but did not start")?;
+            }
+            Ok(uuid)
+        })
+    }
+
+    /// Throws away a shut-off VM's changes to its template: each overlay
+    /// disk is made again, empty, on its base (keeping its size). Disks
+    /// added later, UEFI variables and the TPM are kept.
+    pub fn reset_to_template(&self, uuid: &str) -> Result<String> {
+        self.with(|c| {
+            let d = c.lookup_domain_by_uuid_string(uuid).map_err(|_| anyhow!("no such VM"))?;
+            let sum = summary(&d)?;
+            if sum.state.is_active() {
+                bail!("{} is {}; shut it down first", sum.name, sum.state.label());
+            }
+            let xml = d.xml_desc(sys::VIR_DOMAIN_XML_INACTIVE).map_err(err)?;
+            let mut todo = Vec::new();
+            for (target, file) in vm_disks(&xml)? {
+                let Ok(v) = c.lookup_storage_vol_by_path(&file) else { continue };
+                let vx = v.xml_desc(0).map_err(err)?;
+                let doc = Document::parse(&vx)?;
+                let Some(base) = doc
+                    .descendants()
+                    .find(|n| n.has_tag_name("backingStore"))
+                    .and_then(|b| b.children().find(|n| n.has_tag_name("path")))
+                    .and_then(|p| p.text())
+                    .map(String::from)
+                else {
+                    continue;
+                };
+                let from_template = c
+                    .lookup_storage_vol_by_path(&base)
+                    .and_then(|b| b.lookup_storage_pool())
+                    .and_then(|p| p.name())
+                    .is_ok_and(|n| n == TEMPLATES_POOL);
+                if from_template {
+                    todo.push((target, v, base));
+                }
+            }
+            if todo.is_empty() {
+                bail!("{} was not made from a template", sum.name);
+            }
+            let mut done = Vec::new();
+            for (target, v, base) in todo {
+                let pool = v.lookup_storage_pool().map_err(err)?;
+                let name = v.name().map_err(err)?;
+                let cap = v.info().map_err(err)?.capacity;
+                v.delete(0).map_err(err).with_context(|| format!("cannot delete {name}"))?;
+                StorageVol::create_xml(&pool, &overlay_xml(&name, cap, &base), 0)
+                    .map_err(err)
+                    .with_context(|| format!("{target} was emptied but could not be made again; the VM cannot start until it is"))?;
+                done.push(target);
+            }
+            Ok(format!("Reset {} to its template ({}).", sum.name, done.join(", ")))
+        })
+    }
+
+    /// The template a VM was made from, if any.
+    pub fn vm_template(&self, uuid: &str) -> Option<String> {
+        self.with(|c| {
+            let d = c.lookup_domain_by_uuid_string(uuid).map_err(err)?;
+            Ok(made_from(&d.xml_desc(sys::VIR_DOMAIN_XML_INACTIVE).map_err(err)?))
+        })
+        .ok()
+        .flatten()
     }
 
     /// Deletes a template's base images (none may be in use).
@@ -364,6 +507,52 @@ impl Hypervisor {
         }
         Ok(())
     }
+}
+
+/// A qcow2 overlay image on `base`.
+fn overlay_xml(name: &str, capacity: u64, base: &str) -> String {
+    format!(
+        "<volume><name>{}</name><capacity unit='bytes'>{capacity}</capacity><allocation>0</allocation>\
+         <target><format type='qcow2'/></target>\
+         <backingStore><path>{}</path><format type='qcow2'/></backingStore></volume>",
+        esc(name),
+        esc(base)
+    )
+}
+
+/// A template's definition made into a VM's: its name, the overlays as
+/// disks, and the template it came from in VMpire's metadata.
+pub fn vm_xml(template_xml: &str, name: &str, template: &str, overlays: &[(String, String)]) -> Result<String> {
+    let doc = Document::parse(template_xml)?;
+    let root = doc.root_element();
+    let mut edits = Vec::new();
+    if let Some(n) = child(root, "name") {
+        edits.push((n.range(), format!("<name>{}</name>", esc(name))));
+    }
+    for n in devices(&doc)?.children().filter(|n| is(n, "disk") && n.attribute("device") == Some("disk")) {
+        let target = disk_target(n).unwrap_or_default();
+        let o = overlays.iter().find(|o| o.0 == target).ok_or_else(|| anyhow!("no image for {target}"))?;
+        let s = child(n, "source").ok_or_else(|| anyhow!("{target} has no source"))?;
+        edits.push((s.range(), format!("<source file='{}'/>", esc(&o.1))));
+    }
+    // <vmpire:template> after <vmpire:os>, with the same prefix
+    let ns = Some("https://github.com/dowdle/vmpire");
+    if let Some(os) = doc.descendants().find(|n| n.tag_name().name() == "os" && n.tag_name().namespace() == ns) {
+        let text = &template_xml[os.range()];
+        let prefix = text[1..].split(':').next().filter(|p| !p.contains('>') && !p.contains(' ')).unwrap_or("vmpire");
+        let at = os.range().end;
+        edits.push((at..at, format!("<{prefix}:template>{}</{prefix}:template>", esc(template))));
+    }
+    Ok(splice(template_xml, edits))
+}
+
+/// The template a VM was made from, from VMpire's metadata.
+pub fn made_from(domain_xml: &str) -> Option<String> {
+    let doc = Document::parse(domain_xml).ok()?;
+    doc.descendants()
+        .find(|n| n.tag_name().name() == "template" && n.tag_name().namespace() == Some("https://github.com/dowdle/vmpire"))
+        .and_then(|n| n.text())
+        .map(String::from)
 }
 
 #[cfg(test)]
@@ -402,5 +591,11 @@ mod tests {
         Document::parse(&x).unwrap();
         assert!(template_xml(VM, "base", &bases[..1]).is_err(), "every disk needs a base");
         assert_eq!(vm_disks(VM).unwrap().len(), 2);
+        let ov = vec![("vda".to_string(), "/i/new1.qcow2".to_string()), ("vdb".to_string(), "/i/new1-vdb.qcow2".to_string())];
+        let v = vm_xml(&x, "new1", "base", &ov).unwrap();
+        assert!(v.contains("<name>new1</name>") && v.contains("/i/new1.qcow2") && v.contains("/i/new1-vdb.qcow2"));
+        assert!(!v.contains("/t/base-"));
+        assert_eq!(made_from(&v).as_deref(), Some("base"));
+        assert_eq!(made_from(VM), None);
     }
 }

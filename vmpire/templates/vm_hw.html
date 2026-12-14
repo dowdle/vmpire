@@ -11,7 +11,14 @@
       <dt>Machine</dt><dd><code>{{ d.machine }}</code></dd>
       <dt>TPM</dt><dd>{% if d.tpm %}yes{% else %}no{% endif %}</dd>
       <dt>UUID</dt><dd><code>{{ d.summary.uuid }}</code></dd>
+      {% if let Some(t) = d.template %}<dt>Made from</dt><dd>the template <strong>{{ t }}</strong></dd>{% endif %}
     </dl>
+    {% if d.template.is_some() && manage %}
+    <form class="inline" hx-post="/vms/{{ u }}/hw/reset" hx-target="#vm-hw" hx-swap="outerHTML" hx-disabled-elt="find button" hx-confirm="Reset {{ d.summary.name }} to its template? Everything changed on its template disks since it was made is lost.">
+      <button class="btn danger" type="submit"{% if !off %} disabled title="Shut the VM down first"{% endif %}>Reset to template</button>
+      <small class="muted">Throws away all changes to its template disks; disks added later are kept.</small>
+    </form>
+    {% endif %}
   </section>
 
   <section class="panel">
