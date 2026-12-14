@@ -5,6 +5,7 @@
   <div class="brand">VM<span>pire</span></div>
   <nav>
     <a href="/vms"{% if c.nav == "vms" %} class="here"{% endif %}>Virtual machines</a>
+    {% if c.admin %}<a href="/pools"{% if c.nav == "pools" %} class="here"{% endif %}>Pools</a>{% endif %}
     {% if c.may_create %}<a href="/templates"{% if c.nav == "templates" %} class="here"{% endif %}>Templates</a>{% endif %}
     {% if c.may_upload %}<a href="/isos"{% if c.nav == "isos" %} class="here"{% endif %}>ISO images</a>{% endif %}
     {% if c.admin %}<a href="/users"{% if c.nav == "users" %} class="here"{% endif %}>Users</a>

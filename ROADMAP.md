@@ -76,7 +76,7 @@ user manages the VMs they create and may upload ISO images.
    (a linked clone, made in a moment), fresh UEFI variables, TPM and MAC
    addresses. A VM made this way can be **reset** to the template
    (its overlay replaced). A template stays while VMs use it.
-4. **Pools.** Administrators create a pool from a template: N VMs named
+4. **Pools** (done). Administrators create a pool from a template: N VMs named
    `PREFIX-01`... in one go. A pool is assigned to users and groups (a
    role on the pool is a role on each of its VMs), and single pool VMs
    can be assigned too. The pool's page grows or shrinks it, starts or

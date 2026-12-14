@@ -63,6 +63,32 @@ const SCHEMA: &[&str] = &[
         created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
         created_at INTEGER NOT NULL
     );",
+    // version 6: pools (numbered VMs from one template, assigned together)
+    "CREATE TABLE pools (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        template_id INTEGER NOT NULL REFERENCES templates(id),
+        created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at INTEGER NOT NULL
+    );
+    CREATE TABLE pool_vms (
+        pool_id INTEGER NOT NULL REFERENCES pools(id) ON DELETE CASCADE,
+        number INTEGER NOT NULL,
+        vm_uuid TEXT NOT NULL UNIQUE,
+        PRIMARY KEY (pool_id, number)
+    );
+    CREATE TABLE pool_access (
+        pool_id INTEGER NOT NULL REFERENCES pools(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        role TEXT NOT NULL,
+        PRIMARY KEY (pool_id, user_id)
+    );
+    CREATE TABLE pool_group_access (
+        pool_id INTEGER NOT NULL REFERENCES pools(id) ON DELETE CASCADE,
+        group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+        role TEXT NOT NULL,
+        PRIMARY KEY (pool_id, group_id)
+    );",
 ];
 
 /// Opens (creating if needed) the database and brings its schema up to date.

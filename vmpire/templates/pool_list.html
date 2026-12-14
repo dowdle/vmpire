@@ -1,0 +1,30 @@
+{% if let Some(e) = error %}<div class="notice error">{{ e }}</div>{% endif %}
+{% if let Some(n) = notice %}<div class="notice ok">{{ n }}</div>{% endif %}
+{% if pools.is_empty() %}<p class="empty">No pools yet.</p>{% else %}
+<table class="list">
+  <thead><tr><th>Pool</th><th>Template</th><th class="num">VMs</th><th class="num">Running</th><th>Assigned to</th><th>Since</th></tr></thead>
+  <tbody>{% for p in pools %}
+    <tr>
+      <td><a href="/pools/{{ p.name|urlencode }}"><strong>{{ p.name }}</strong></a></td>
+      <td>{{ p.template }}</td>
+      <td class="num">{{ p.vms }}</td>
+      <td class="num">{{ p.running }}</td>
+      <td>{% if p.assigned.is_empty() %}<span class="muted">nobody</span>{% else %}{% for a in p.assigned %}{% if !loop.first %}, {% endif %}{% if a.is_group() %}<span class="tag">group</span> {% endif %}{{ a.name }}{% if a.role.manages() %} <span class="muted">(manages)</span>{% endif %}{% endfor %}{% endif %}</td>
+      <td class="muted nowrap">{{ p.created }}</td>
+    </tr>
+  {% endfor %}</tbody>
+</table>
+{% endif %}
+<section class="panel">
+  <h2>New pool</h2>
+  {% if templates.is_empty() %}<p class="muted">Pools are made from a template; make one first (see <a href="/templates">Templates</a>).</p>{% else %}
+  <form class="form" hx-post="/pools/new" hx-target="#pool-list" hx-disabled-elt="find button">
+    <div class="row3">
+      <label>Name <input name="name" required maxlength="60" pattern="[A-Za-z0-9_][A-Za-z0-9._\-]*"><small>VMs are named NAME-01, NAME-02, …</small></label>
+      <label>Template <select name="template">{% for t in templates %}<option>{{ t }}</option>{% endfor %}</select></label>
+      <label>VMs <input name="count" type="number" min="1" max="200" value="5" required></label>
+    </div>
+    <label class="check"><input type="checkbox" name="start" value="yes"> Start them after creating</label>
+    <div><button class="btn primary" type="submit">Create pool</button></div>
+  </form>{% endif %}
+</section>

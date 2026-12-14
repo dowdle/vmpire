@@ -1,0 +1,64 @@
+<div id="pool">
+  {% let p = pool.name.as_str() %}
+  {% if let Some(n) = notice %}<div class="notice ok">{{ n }}</div>{% endif %}
+  {% if let Some(e) = error %}<div class="notice error">{{ e }}</div>{% endif %}
+  <p class="muted">Made from the template <strong>{{ pool.template }}</strong> on {{ pool.created() }}. {{ rows.len() }} VMs, {{ self.running() }} running.</p>
+  <div class="bulk">
+    <button class="btn" hx-post="/pools/{{ p|urlencode }}/start" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="this">Start all</button>
+    <button class="btn" hx-post="/pools/{{ p|urlencode }}/shutdown" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="this">Shut down all</button>
+    <button class="btn danger" hx-post="/pools/{{ p|urlencode }}/force-off" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="this" hx-confirm="Force off every VM in {{ p }}? Unsaved work in them is lost.">Force off all</button>
+    <button class="btn danger" hx-post="/pools/{{ p|urlencode }}/reset" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="this" hx-confirm="Reset every shut-off VM in {{ p }} to the template? Everything changed on their template disks is lost.">Reset all to template</button>
+    <button class="btn" hx-get="/pools/{{ p|urlencode }}" hx-select="#pool" hx-target="#pool" hx-swap="outerHTML">Refresh</button>
+  </div>
+  <table class="list">
+    <thead><tr><th class="num">No.</th><th>VM</th><th>State</th><th>CPUs</th><th>Memory</th><th></th></tr></thead>
+    <tbody>{% for r in rows %}
+      <tr>
+        <td class="num muted">{{ r.number }}</td>
+        {% if let Some(vm) = r.vm %}
+        <td><a href="/vms/{{ r.uuid }}"><strong>{{ r.name }}</strong></a></td>
+        <td><span class="badge {{ vm.state.class() }}">{{ vm.state.label() }}</span></td>
+        <td>{{ vm.vcpus }}</td><td>{{ vm.memory() }}</td>
+        <td class="actions">{% if vm.state.is_active() %}<a class="btn small" href="/vms/{{ r.uuid }}/console" target="_blank" rel="noopener">Console</a>{% endif %}</td>
+        {% else %}
+        <td><strong>{{ r.name }}</strong></td><td colspan="4" class="muted">missing: no longer defined in libvirt</td>
+        {% endif %}
+      </tr>
+    {% endfor %}</tbody>
+  </table>
+  <section class="panel">
+    <h2>Size</h2>
+    <form class="inline" hx-post="/pools/{{ p|urlencode }}/size" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="find button" hx-confirm="Change the number of VMs in {{ p }}? Shrinking deletes the highest-numbered VMs and their disks.">
+      <label>VMs <input name="count" type="number" min="0" max="200" value="{{ rows.len() }}" required></label>
+      <label class="check"><input type="checkbox" name="start" value="yes"> Start new ones</label>
+      <button class="btn" type="submit">Set</button>
+    </form>
+    <p class="muted">Growing adds VMs with the lowest free numbers; shrinking deletes the highest-numbered ones, which must be shut off.</p>
+  </section>
+  <section class="panel">
+    <h2>Access</h2>
+    <p class="muted">A role on the pool is that role on each of its VMs. Single VMs can also be assigned on their own pages.</p>
+    {% if list.is_empty() %}<p class="empty">Nobody is assigned to this pool.</p>{% else %}
+    <table class="list">
+      <thead><tr><th>User or group</th><th>Role</th><th></th></tr></thead>
+      <tbody>{% for a in list %}
+        <tr><td>{% if a.is_group() %}<span class="tag">group</span> {% endif %}<strong>{{ a.name }}</strong></td><td>{% if a.role.manages() %}manage{% else %}use{% endif %} the VMs</td>
+          <td class="actions"><button class="btn small danger" hx-post="/pools/{{ p|urlencode }}/revoke" hx-vals='{"who": "{{ a.target() }}"}' hx-target="#pool" hx-swap="outerHTML" hx-confirm="Take {% if a.is_group() %}the group {% endif %}{{ a.name }}'s access to this pool away?">Remove</button></td></tr>
+      {% endfor %}</tbody>
+    </table>{% endif %}
+    {% if !users.is_empty() || !groups.is_empty() %}
+    <form class="inline" hx-post="/pools/{{ p|urlencode }}/grant" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="find button">
+      <label>User or group
+        <select name="who">
+          {% if !users.is_empty() %}<optgroup label="Users">{% for u in users %}<option value="user:{{ u }}">{{ u }}</option>{% endfor %}</optgroup>{% endif %}
+          {% if !groups.is_empty() %}<optgroup label="Groups">{% for g in groups %}<option value="group:{{ g }}">{{ g }} (group)</option>{% endfor %}</optgroup>{% endif %}
+        </select></label>
+      <label>Role <select name="role">{% for r in roles %}<option value="{{ r.as_str() }}">{% if r.manages() %}manage the VMs{% else %}use the VMs{% endif %}</option>{% endfor %}</select></label>
+      <button class="btn" type="submit">Assign</button>
+    </form>{% endif %}
+  </section>
+  <form class="danger-zone" hx-post="/pools/{{ p|urlencode }}/delete" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="find button" hx-confirm="Delete the pool {{ p }}, all {{ rows.len() }} of its VMs and their disks? This cannot be undone.">
+      <span>Delete the pool with all its VMs and their disks (they must be shut off).</span>
+      <button class="btn danger" type="submit">Delete pool</button>
+  </form>
+</div>

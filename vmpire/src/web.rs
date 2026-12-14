@@ -50,6 +50,10 @@ pub fn router(state: S) -> Router {
         .route("/vms/{uuid}/template", post(vm_make_template))
         .route("/templates", get(templates_page))
         .route("/vms/new-from-template", post(new_vm_from_template))
+        .route("/pools", get(pools_page))
+        .route("/pools/new", post(pool_new))
+        .route("/pools/{name}", get(pool_page))
+        .route("/pools/{name}/{op}", post(pool_op))
         .route("/templates/delete", post(template_delete))
         .route("/vms/{uuid}/{action}", post(vm_action))
         .route("/vms/{uuid}/console", get(console_page))
@@ -370,6 +374,8 @@ struct VmAccess {
     roles: [Role; 2],
     notice: Option<String>,
     error: Option<String>,
+    /// The pool the VM is in, and its number there.
+    pool: Option<(String, u32)>,
 }
 
 fn vm_access(st: &S, user: &User, uuid: &str, notice: Option<String>, error: Option<String>) -> VmAccess {
@@ -388,7 +394,8 @@ fn vm_access(st: &S, user: &User, uuid: &str, notice: Option<String>, error: Opt
         .filter(|g| !there(access::Kind::Group, &g.name))
         .map(|g| g.name)
         .collect();
-    VmAccess { uuid: uuid.to_string(), admin: user.is_admin(), list, users, groups, roles: Role::ALL, notice, error }
+    let pool = crate::pools::of_vm(&db, uuid).unwrap_or_default();
+    VmAccess { uuid: uuid.to_string(), admin: user.is_admin(), list, users, groups, roles: Role::ALL, notice, error, pool }
 }
 
 async fn vm_access_op(
@@ -979,6 +986,13 @@ async fn template_delete(State(st): State<S>, Auth(s): Auth, Form(f): Form<Templ
         if !t.deletable_by(&user) {
             anyhow::bail!("only administrators and the template's maker delete it");
         }
+        let pools = {
+            let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
+            crate::pools::using_template(&db, t.id)?
+        };
+        if !pools.is_empty() {
+            anyhow::bail!("{} is used by the pool {}", t.name, pools.join(", "));
+        }
         st2.hv.delete_template_images(&t)?;
         let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
         crate::templates::remove(&db, &t.name)?;
@@ -990,6 +1004,380 @@ async fn template_delete(State(st): State<S>, Auth(s): Auth, Form(f): Form<Templ
         Err(e) => (None, Some(format!("{e:#}"))),
     };
     render(template_list(&st, s.user, notice, error).await)
+}
+
+// ---- pools ----
+
+struct PoolRow {
+    number: u32,
+    name: String,
+    uuid: String,
+    /// None: the VM is gone from libvirt.
+    vm: Option<VmSummary>,
+}
+
+struct PoolSummary {
+    name: String,
+    template: String,
+    vms: usize,
+    running: usize,
+    assigned: Vec<access::Assignment>,
+    created: String,
+}
+
+#[derive(Template)]
+#[template(path = "pool_list.html")]
+struct PoolList {
+    pools: Vec<PoolSummary>,
+    templates: Vec<String>,
+    error: Option<String>,
+    notice: Option<String>,
+}
+
+#[derive(Template)]
+#[template(path = "pools.html")]
+struct PoolsPage {
+    c: Chrome,
+    list: PoolList,
+}
+
+#[derive(Template)]
+#[template(path = "pool_body.html")]
+struct PoolBody {
+    pool: crate::pools::Pool,
+    rows: Vec<PoolRow>,
+    list: Vec<access::Assignment>,
+    users: Vec<String>,
+    groups: Vec<String>,
+    roles: [Role; 2],
+    notice: Option<String>,
+    error: Option<String>,
+}
+
+impl PoolBody {
+    fn running(&self) -> usize {
+        self.rows.iter().filter(|r| r.vm.as_ref().is_some_and(|v| v.state.is_active())).count()
+    }
+}
+
+#[derive(Template)]
+#[template(path = "pool.html")]
+struct PoolPage {
+    c: Chrome,
+    body: PoolBody,
+}
+
+fn rows_of(hv: &Hypervisor, p: &crate::pools::Pool) -> Vec<PoolRow> {
+    p.vms
+        .iter()
+        .map(|(n, u)| {
+            let vm = hv.get(u).ok();
+            PoolRow { number: *n, name: vm.as_ref().map(|v| v.name.clone()).unwrap_or_else(|| p.vm_name(*n)), uuid: u.clone(), vm }
+        })
+        .collect()
+}
+
+async fn pool_list(st: &S, notice: Option<String>, error: Option<String>) -> PoolList {
+    let (pools, templates, error) = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        let t = crate::templates::list(&db).unwrap_or_default().into_iter().map(|t| t.name).collect();
+        match crate::pools::list(&db) {
+            Ok(p) => {
+                let p: Vec<_> = p.into_iter().map(|p| { let a = crate::pools::access(&db, p.id).unwrap_or_default(); (p, a) }).collect();
+                (p, t, error)
+            }
+            Err(e) => (vec![], t, Some(format!("{e:#}"))),
+        }
+    };
+    let hv = st.hv.clone();
+    let pools = blocking(move || {
+        Ok(pools
+            .into_iter()
+            .map(|(p, assigned)| {
+                let rows = rows_of(&hv, &p);
+                PoolSummary {
+                    running: rows.iter().filter(|r| r.vm.as_ref().is_some_and(|v| v.state.is_active())).count(),
+                    vms: rows.len(),
+                    created: p.created(),
+                    name: p.name,
+                    template: p.template,
+                    assigned,
+                }
+            })
+            .collect())
+    })
+    .await
+    .unwrap_or_default();
+    PoolList { pools, templates, error, notice }
+}
+
+#[derive(Deserialize)]
+struct PoolsQuery {
+    deleted: Option<String>,
+}
+
+async fn pools_page(State(st): State<S>, Auth(s): Auth, Query(q): Query<PoolsQuery>) -> Response {
+    if !s.user.is_admin() {
+        return denied();
+    }
+    let list = pool_list(&st, q.deleted.map(|n| format!("Deleted the pool {n} and its VMs.")), None).await;
+    render(PoolsPage { c: chrome(&st, s, "pools").await, list })
+}
+
+/// Makes VMs for the pool with the lowest free numbers until it has
+/// `count`. Returns how many were made and the first failure.
+fn grow_pool(st: &S, pool: &str, count: u32, start: bool) -> (u32, Option<anyhow::Error>) {
+    let r = (|| -> anyhow::Result<(crate::pools::Pool, crate::templates::Template)> {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        let p = crate::pools::get(&db, pool)?;
+        let t = crate::templates::get(&db, &p.template)?;
+        Ok((p, t))
+    })();
+    let (p, t) = match r {
+        Ok(x) => x,
+        Err(e) => return (0, Some(e)),
+    };
+    if count > crate::pools::MAX_VMS {
+        return (0, Some(anyhow::anyhow!("a pool holds at most {} VMs", crate::pools::MAX_VMS)));
+    }
+    let want = (count as usize).saturating_sub(p.vms.len());
+    let mut made = 0;
+    for n in p.free_numbers(want) {
+        let r = st.hv.create_from_template(&t, &p.vm_name(n), start).and_then(|uuid| {
+            let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+            crate::pools::add_vm(&db, p.id, n, &uuid)
+        });
+        match r {
+            Ok(()) => made += 1,
+            Err(e) => return (made, Some(e.context(format!("cannot make {}", p.vm_name(n))))),
+        }
+    }
+    (made, None)
+}
+
+#[derive(Deserialize)]
+struct PoolNewForm {
+    name: String,
+    template: String,
+    count: u32,
+    start: Option<String>,
+}
+
+async fn pool_new(State(st): State<S>, Auth(s): Auth, Form(f): Form<PoolNewForm>) -> Response {
+    if !s.user.is_admin() {
+        return denied();
+    }
+    let (st2, uid) = (st.clone(), s.user.id);
+    let r = blocking(move || {
+        let name = f.name.trim().to_string();
+        if !(1..=crate::pools::MAX_VMS).contains(&f.count) {
+            anyhow::bail!("a pool holds 1 to {} VMs", crate::pools::MAX_VMS);
+        }
+        {
+            let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
+            let t = crate::templates::get(&db, &f.template)?;
+            crate::pools::create(&db, &name, t.id, uid)?;
+        }
+        let (made, err) = grow_pool(&st2, &name, f.count, f.start.is_some());
+        Ok((name, made, f.count, err))
+    })
+    .await;
+    match r {
+        Ok((name, _, _, None)) => hx_redirect(&format!("/pools/{}", urlencode(&name))),
+        Ok((name, made, want, Some(e))) => {
+            render(pool_list(&st, None, Some(format!("Made the pool {name} with {made} of {want} VMs: {e:#}"))).await)
+        }
+        Err(e) => render(pool_list(&st, None, Some(format!("{e:#}"))).await),
+    }
+}
+
+async fn pool_body(st: &S, name: &str, notice: Option<String>, error: Option<String>) -> Result<PoolBody, Response> {
+    let r = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::pools::get(&db, name).map(|p| {
+            let list = crate::pools::access(&db, p.id).unwrap_or_default();
+            let there = |kind: access::Kind, n: &str| list.iter().any(|a| a.kind == kind && a.name.eq_ignore_ascii_case(n));
+            let users = accounts::list_users(&db)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|u| !u.is_admin() && !there(access::Kind::User, &u.username))
+                .map(|u| u.username)
+                .collect();
+            let groups = crate::groups::list_groups(&db)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|g| !there(access::Kind::Group, &g.name))
+                .map(|g| g.name)
+                .collect();
+            (p, list, users, groups)
+        })
+    };
+    let (pool, list, users, groups) = match r {
+        Ok(x) => x,
+        Err(e) => return Err((StatusCode::NOT_FOUND, format!("{e:#}")).into_response()),
+    };
+    let hv = st.hv.clone();
+    let p2 = pool.clone();
+    let rows = blocking(move || Ok(rows_of(&hv, &p2))).await.unwrap_or_default();
+    Ok(PoolBody { pool, rows, list, users, groups, roles: Role::ALL, notice, error })
+}
+
+async fn pool_page(State(st): State<S>, Auth(s): Auth, Path(name): Path<String>) -> Response {
+    if !s.user.is_admin() {
+        return denied();
+    }
+    match pool_body(&st, &name, None, None).await {
+        Ok(body) => render(PoolPage { c: chrome(&st, s, "pools").await, body }),
+        Err(r) => r,
+    }
+}
+
+/// Runs `action` on each VM of the pool that can take it.
+fn vms(n: usize) -> String {
+    if n == 1 { "1 VM".to_string() } else { format!("{n} VMs") }
+}
+
+fn pool_act(st: &S, p: &crate::pools::Pool, action: Action) -> anyhow::Result<String> {
+    let (mut done, mut skipped, mut failed) = (0, 0, Vec::new());
+    for (_, u) in &p.vms {
+        match st.hv.get(u) {
+            Ok(vm) if vm.can(&action) => match st.hv.act(u, action) {
+                Ok(()) => done += 1,
+                Err(e) => failed.push(format!("{}: {e:#}", vm.name)),
+            },
+            _ => skipped += 1,
+        }
+    }
+    if !failed.is_empty() {
+        anyhow::bail!("{} failed for {}", action.label(), failed.join("; "));
+    }
+    let what = match action {
+        Action::Start => "Started",
+        Action::Shutdown => "Asked to shut down:",
+        Action::ForceOff => "Forced off",
+        _ => action.label(),
+    };
+    Ok(if skipped == 0 { format!("{what} {}.", vms(done)) } else { format!("{what} {} ({} skipped: not in a state for it).", vms(done), vms(skipped)) })
+}
+
+/// The pool's VMs that are not shut off, by name.
+fn not_off(st: &S, vms: &[(u32, String)]) -> Vec<String> {
+    vms.iter().filter_map(|(_, u)| st.hv.get(u).ok()).filter(|v| v.state.is_active()).map(|v| v.name).collect()
+}
+
+/// Deletes pool VMs (with their disks) and forgets them.
+fn delete_pool_vms(st: &S, vms: &[(u32, String)]) -> anyhow::Result<()> {
+    for (_, u) in vms {
+        if st.hv.get(u).is_ok() {
+            st.hv.delete_vm(u, true)?;
+        }
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        access::forget_vm(&db, u)?;
+    }
+    Ok(())
+}
+
+async fn pool_op(
+    State(st): State<S>,
+    Auth(s): Auth,
+    Path((name, op)): Path<(String, String)>,
+    Form(f): Form<std::collections::HashMap<String, String>>,
+) -> Response {
+    if !s.user.is_admin() {
+        return denied();
+    }
+    let st2 = st.clone();
+    let n2 = name.clone();
+    let r = blocking(move || -> anyhow::Result<(String, bool)> {
+        let st = st2;
+        let get = |k: &str| f.get(k).map(|v| v.trim().to_string()).unwrap_or_default();
+        let p = {
+            let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+            crate::pools::get(&db, &n2)?
+        };
+        let msg = match op.as_str() {
+            "start" => pool_act(&st, &p, Action::Start)?,
+            "shutdown" => pool_act(&st, &p, Action::Shutdown)?,
+            "force-off" => pool_act(&st, &p, Action::ForceOff)?,
+            "reset" => {
+                let busy = not_off(&st, &p.vms);
+                let mut n = 0;
+                for (_, u) in &p.vms {
+                    if st.hv.get(u).is_ok_and(|v| !v.state.is_active()) {
+                        st.hv.reset_to_template(u)?;
+                        n += 1;
+                    }
+                }
+                if busy.is_empty() {
+                    format!("Reset {} to the template {}.", vms(n), p.template)
+                } else {
+                    format!("Reset {} to the template {}; skipped {} (not shut off).", vms(n), p.template, busy.join(", "))
+                }
+            }
+            "size" => {
+                let count: u32 = get("count").parse().map_err(|_| anyhow::anyhow!("the number of VMs must be a whole number"))?;
+                let have = p.vms.len() as u32;
+                if count > have {
+                    let (made, err) = grow_pool(&st, &p.name, count, get("start") == "yes");
+                    if let Some(e) = err {
+                        return Err(e.context(format!("made {made} of {}", vms((count - have) as usize))));
+                    }
+                    format!("Added {}; the pool has {count} now.", vms(made as usize))
+                } else if count < have {
+                    // the highest numbers go
+                    let gone: Vec<_> = p.vms.iter().rev().take((have - count) as usize).cloned().collect();
+                    let busy = not_off(&st, &gone);
+                    if !busy.is_empty() {
+                        anyhow::bail!("shut down {} first: shrinking deletes them", busy.join(", "));
+                    }
+                    delete_pool_vms(&st, &gone)?;
+                    format!("Deleted {} and their disks; the pool has {count} now.", vms((have - count) as usize))
+                } else {
+                    format!("The pool has {count} VMs already.")
+                }
+            }
+            "grant" | "revoke" => {
+                let who = get("who");
+                let (kind, target) = who
+                    .split_once(':')
+                    .and_then(|(k, n)| access::Kind::parse(k).map(|k| (k, n.to_string())))
+                    .ok_or_else(|| anyhow::anyhow!("choose a user or group"))?;
+                let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+                let group = kind == access::Kind::Group;
+                if op == "grant" {
+                    let role = Role::parse(&get("role")).ok_or_else(|| anyhow::anyhow!("choose a role"))?;
+                    let n = crate::pools::grant(&db, p.id, kind, &target, role)?;
+                    let verb = if role.manages() { "manage" } else { "use" };
+                    if group { format!("Members of {n} {verb} this pool's VMs now.") } else { format!("{n} can {verb} this pool's VMs now.") }
+                } else {
+                    let n = crate::pools::revoke(&db, p.id, kind, &target)?;
+                    if group { format!("The group {n} no longer has access to this pool.") } else { format!("{n} no longer has access to this pool.") }
+                }
+            }
+            "delete" => {
+                let busy = not_off(&st, &p.vms);
+                if !busy.is_empty() {
+                    anyhow::bail!("shut down {} first", busy.join(", "));
+                }
+                delete_pool_vms(&st, &p.vms)?;
+                let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+                crate::pools::remove(&db, p.id)?;
+                return Ok((p.name, true));
+            }
+            _ => anyhow::bail!("unknown change"),
+        };
+        Ok((msg, false))
+    })
+    .await;
+    let (notice, error) = match r {
+        Ok((pool, true)) => return hx_redirect(&format!("/pools?deleted={}", urlencode(&pool))),
+        Ok((m, false)) => (Some(m), None),
+        Err(e) => (None, Some(format!("{e:#}"))),
+    };
+    match pool_body(&st, &name, notice, error).await {
+        Ok(b) => render(b),
+        Err(r) => r,
+    }
 }
 
 // ---- ISO images ----

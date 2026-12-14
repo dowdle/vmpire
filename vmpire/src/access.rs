@@ -59,7 +59,14 @@ pub fn role(db: &Connection, user: &User, uuid: &str) -> Option<Role> {
             "SELECT role FROM vm_access WHERE vm_uuid = ?1 AND user_id = ?2
              UNION ALL
              SELECT ga.role FROM vm_group_access ga JOIN group_members gm ON gm.group_id = ga.group_id
-             WHERE ga.vm_uuid = ?1 AND gm.user_id = ?2",
+             WHERE ga.vm_uuid = ?1 AND gm.user_id = ?2
+             UNION ALL
+             SELECT pa.role FROM pool_access pa JOIN pool_vms pv ON pv.pool_id = pa.pool_id
+             WHERE pv.vm_uuid = ?1 AND pa.user_id = ?2
+             UNION ALL
+             SELECT pg.role FROM pool_group_access pg JOIN pool_vms pv ON pv.pool_id = pg.pool_id
+             JOIN group_members gm ON gm.group_id = pg.group_id
+             WHERE pv.vm_uuid = ?1 AND gm.user_id = ?2",
         )
         .ok()?;
     let roles = st.query_map(params![k, user.id], |r| r.get::<_, String>(0)).ok()?;
@@ -135,22 +142,38 @@ pub fn for_vm(db: &Connection, uuid: &str) -> Result<Vec<Assignment>> {
 
 /// A user's own assignments: (VM UUID, role).
 pub fn for_user(db: &Connection, user_id: i64) -> Result<Vec<(String, Role)>> {
-    collect(db, "SELECT vm_uuid, role FROM vm_access WHERE user_id = ?1", user_id)
+    collect(
+        db,
+        "SELECT vm_uuid, role FROM vm_access WHERE user_id = ?1
+         UNION ALL
+         SELECT pv.vm_uuid, pa.role FROM pool_access pa JOIN pool_vms pv ON pv.pool_id = pa.pool_id WHERE pa.user_id = ?1",
+        user_id,
+    )
 }
 
 /// A group's assignments: (VM UUID, role).
 pub fn for_group(db: &Connection, group_id: i64) -> Result<Vec<(String, Role)>> {
-    collect(db, "SELECT vm_uuid, role FROM vm_group_access WHERE group_id = ?1", group_id)
+    collect(
+        db,
+        "SELECT vm_uuid, role FROM vm_group_access WHERE group_id = ?1
+         UNION ALL
+         SELECT pv.vm_uuid, pg.role FROM pool_group_access pg JOIN pool_vms pv ON pv.pool_id = pg.pool_id WHERE pg.group_id = ?1",
+        group_id,
+    )
 }
 
 fn collect(db: &Connection, sql: &str, id: i64) -> Result<Vec<(String, Role)>> {
     let mut st = db.prepare(sql)?;
     let rows = st.query_map(params![id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
-    let mut out = Vec::new();
+    // (a VM can come both directly and through a pool: the stronger role)
+    let mut out: Vec<(String, Role)> = Vec::new();
     for r in rows {
         let (u, role) = r?;
         if let Some(role) = Role::parse(&role) {
-            out.push((u, role));
+            match out.iter_mut().find(|o| o.0 == u) {
+                Some(o) => o.1 = o.1.max(role),
+                None => out.push((u, role)),
+            }
         }
     }
     Ok(out)
@@ -251,6 +274,7 @@ pub fn creator(db: &Connection, user: &User, uuid: &str) -> Result<()> {
 pub fn forget_vm(db: &Connection, uuid: &str) -> Result<()> {
     db.execute("DELETE FROM vm_access WHERE vm_uuid = ?1", params![key(uuid)])?;
     db.execute("DELETE FROM vm_group_access WHERE vm_uuid = ?1", params![key(uuid)])?;
+    crate::pools::forget_vm(db, uuid)?;
     Ok(())
 }
 

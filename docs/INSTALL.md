@@ -142,6 +142,24 @@ its size, any disks added later, UEFI variables and TPM are kept. A
 template cannot be deleted while VMs use it, and a VM made from a
 template cannot itself become one.
 
+## Pools
+
+A **pool** (the **Pools** page, administrators only) is a set of numbered
+VMs made from one template in one step: a pool named `lab` with 10 VMs
+has `lab-01` to `lab-10`. Give users or groups a role on the pool and
+they have it on every VM in it (a class gets the group `lab` with *use*,
+for example); single pool VMs can still be assigned on their own pages.
+The pool's page:
+
+- starts, shuts down or forces off all its VMs, and resets the shut-off
+  ones to the template;
+- sets its size: growing adds VMs with the lowest free numbers (filling
+  gaps), shrinking deletes the highest-numbered ones with their disks
+  (they must be shut off);
+- deletes the pool with all its VMs and their disks (all shut off).
+
+A template cannot be deleted while a pool uses it.
+
 ## VMs that existed before VMpire
 
 VMpire lists and manages every VM libvirt has on the system connection,

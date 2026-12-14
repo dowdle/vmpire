@@ -1,0 +1,7 @@
+{% extends "page.html" %}
+{% block title %}{{ body.pool.name }} · Pools · VMpire{% endblock %}
+{% block content %}
+  <p class="crumbs"><a href="/pools">Pools</a> /</p>
+  <h1>{{ body.pool.name }}</h1>
+  {{ body|safe }}
+{% endblock %}
