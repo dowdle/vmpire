@@ -1,6 +1,7 @@
 //! The web interface: axum routes, askama pages, htmx partials.
 
-use crate::accounts::{self, Session};
+use crate::access::{self, Role};
+use crate::accounts::{self, Level, Session, User};
 use crate::edit::Edit;
 use crate::hv::{Action, Hypervisor, IsoFile, VmDetails, VmSummary};
 use crate::spec::{Firmware, Net, OsKind, VmSpec};
@@ -48,6 +49,10 @@ pub fn router(state: S) -> Router {
         .route("/vms/{uuid}/console", get(console_page))
         .route("/vms/{uuid}/console/ws", get(console_ws))
         .route("/novnc/{*path}", get(novnc_file))
+        .route("/users", get(users_page))
+        .route("/users/{op}", post(users_op))
+        .route("/account", get(account_page))
+        .route("/account/password", post(account_password))
         .route("/isos", get(isos_page))
         .route("/isos/upload", post(iso_upload).layer(DefaultBodyLimit::disable()))
         .route("/isos/delete", post(iso_delete))
@@ -193,12 +198,43 @@ pub struct Chrome {
     pub csrf: String,
     pub host: String,
     pub nav: &'static str,
+    pub admin: bool,
+    pub may_create: bool,
+    pub may_upload: bool,
 }
 
 async fn chrome(st: &S, s: Session, nav: &'static str) -> Chrome {
     let hv = st.hv.clone();
     let host = blocking(move || hv.host_name()).await.unwrap_or_else(|_| "this host".into());
-    Chrome { username: s.user.username, csrf: s.csrf, host, nav }
+    Chrome {
+        admin: s.user.is_admin(),
+        may_create: s.user.may_create(),
+        may_upload: s.user.may_upload(),
+        username: s.user.username,
+        csrf: s.csrf,
+        host,
+        nav,
+    }
+}
+
+// ---- permissions ----
+
+fn denied() -> Response {
+    (StatusCode::FORBIDDEN, Html(DENIED)).into_response()
+}
+
+const DENIED: &str = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Not allowed · VMpire</title>\
+<link rel=\"stylesheet\" href=\"/assets/style.css\"></head><body><main class=\"page\"><h1>Not allowed</h1>\
+<p>Your account cannot do that. <a href=\"/vms\">Back to your VMs</a></p></main></body></html>";
+
+/// The session's role on a VM, or a refusal.
+fn vm_role(st: &S, s: &Session, uuid: &str) -> Result<Role, Response> {
+    let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+    access::role(&db, &s.user, uuid).ok_or_else(denied)
+}
+
+fn vm_manager(st: &S, s: &Session, uuid: &str) -> Result<(), Response> {
+    if vm_role(st, s, uuid)?.manages() { Ok(()) } else { Err(denied()) }
 }
 
 fn hx_redirect(to: &str) -> Response {
@@ -232,6 +268,7 @@ struct Row {
 struct VmTable {
     rows: Vec<Row>,
     error: Option<String>,
+    admin: bool,
 }
 
 #[derive(Template)]
@@ -243,11 +280,19 @@ struct VmsPage {
     table: VmTable,
 }
 
-async fn table(st: &S, error: Option<String>) -> VmTable {
+async fn table(st: &S, user: &User, error: Option<String>) -> VmTable {
     let hv = st.hv.clone();
     match blocking(move || hv.list()).await {
-        Ok(vms) => VmTable { rows: vms.into_iter().map(|vm| Row { buttons: buttons(&vm), vm }).collect(), error },
-        Err(e) => VmTable { rows: vec![], error: Some(format!("{e:#}")) },
+        Ok(vms) => {
+            let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+            let rows = vms
+                .into_iter()
+                .filter(|vm| access::role(&db, user, &vm.uuid).is_some())
+                .map(|vm| Row { buttons: buttons(&vm), vm })
+                .collect();
+            VmTable { rows, error, admin: user.is_admin() }
+        }
+        Err(e) => VmTable { rows: vec![], error: Some(format!("{e:#}")), admin: user.is_admin() },
     }
 }
 
@@ -258,11 +303,12 @@ struct VmsQuery {
 
 async fn vms_page(State(st): State<S>, Auth(s): Auth, Query(q): Query<VmsQuery>) -> Response {
     let notice = q.deleted.map(|n| format!("Deleted the VM {n}."));
-    render(VmsPage { c: chrome(&st, s, "vms").await, uri: st.hv.uri().to_string(), notice, table: table(&st, None).await })
+    let table = table(&st, &s.user, None).await;
+    render(VmsPage { c: chrome(&st, s, "vms").await, uri: st.hv.uri().to_string(), notice, table })
 }
 
-async fn vms_table(State(st): State<S>, _a: Auth) -> Response {
-    render(table(&st, None).await)
+async fn vms_table(State(st): State<S>, Auth(s): Auth) -> Response {
+    render(table(&st, &s.user, None).await)
 }
 
 // ---- one VM ----
@@ -273,6 +319,7 @@ struct VmStatus {
     vm: VmSummary,
     buttons: Vec<Button>,
     error: Option<String>,
+    manage: bool,
 }
 
 #[derive(Template)]
@@ -287,6 +334,7 @@ struct VmPage {
 #[derive(Template)]
 #[template(path = "vm_hw.html")]
 struct VmHw {
+    manage: bool,
     d: VmDetails,
     isos: Vec<(String, String)>,
     nets: Vec<(String, String)>,
@@ -294,10 +342,10 @@ struct VmHw {
     error: Option<String>,
 }
 
-async fn status(st: &S, uuid: String, error: Option<String>) -> Result<VmStatus, Response> {
+async fn status(st: &S, role: Role, uuid: String, error: Option<String>) -> Result<VmStatus, Response> {
     let hv = st.hv.clone();
     match blocking(move || hv.get(&uuid)).await {
-        Ok(vm) => Ok(VmStatus { buttons: buttons(&vm), vm, error }),
+        Ok(vm) => Ok(VmStatus { buttons: buttons(&vm), vm, error, manage: role.manages() }),
         Err(_) => Err(hx_redirect("/vms")),
     }
 }
@@ -309,11 +357,12 @@ fn net_choices(networks: &[String]) -> Vec<(String, String)> {
     nets
 }
 
-async fn hw(st: &S, uuid: String, notice: Option<String>, error: Option<String>) -> Result<VmHw, Response> {
+async fn hw(st: &S, role: Role, uuid: String, notice: Option<String>, error: Option<String>) -> Result<VmHw, Response> {
     let hv = st.hv.clone();
     let r = blocking(move || Ok((hv.details(&uuid)?, hv.isos().unwrap_or_default(), hv.networks().unwrap_or_default()))).await;
     match r {
         Ok((d, isos, networks)) => Ok(VmHw {
+            manage: role.manages(),
             d,
             isos: isos.iter().map(|f| (f.name.clone(), f.name.clone())).collect(),
             nets: net_choices(&networks),
@@ -325,11 +374,15 @@ async fn hw(st: &S, uuid: String, notice: Option<String>, error: Option<String>)
 }
 
 async fn vm_page(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) -> Response {
-    let hw = match hw(&st, uuid, None, None).await {
+    let role = match vm_role(&st, &s, &uuid) {
+        Ok(r) => r,
+        Err(r) => return r,
+    };
+    let hw = match hw(&st, role, uuid, None, None).await {
         Ok(h) => h,
         Err(_) => return Redirect::to("/vms").into_response(),
     };
-    let status = VmStatus { buttons: buttons(&hw.d.summary), vm: hw.d.summary.clone(), error: None };
+    let status = VmStatus { buttons: buttons(&hw.d.summary), vm: hw.d.summary.clone(), error: None, manage: role.manages() };
     render(VmPage { c: chrome(&st, s, "vms").await, name: hw.d.summary.name.clone(), status, hw })
 }
 
@@ -340,8 +393,12 @@ struct StatusQuery {
 
 /// The status bar; when the state changed since the page last looked, the
 /// hardware section is told to refresh too.
-async fn vm_status(State(st): State<S>, _a: Auth, Path(uuid): Path<String>, Query(q): Query<StatusQuery>) -> Response {
-    match status(&st, uuid, None).await {
+async fn vm_status(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>, Query(q): Query<StatusQuery>) -> Response {
+    let role = match vm_role(&st, &s, &uuid) {
+        Ok(r) => r,
+        Err(_) => return hx_redirect("/vms"),
+    };
+    match status(&st, role, uuid, None).await {
         Ok(t) => {
             let changed = q.was.as_deref().is_some_and(|w| w != t.vm.state.slug());
             let mut r = render(t);
@@ -354,8 +411,12 @@ async fn vm_status(State(st): State<S>, _a: Auth, Path(uuid): Path<String>, Quer
     }
 }
 
-async fn vm_hw(State(st): State<S>, _a: Auth, Path(uuid): Path<String>) -> Response {
-    match hw(&st, uuid, None, None).await {
+async fn vm_hw(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) -> Response {
+    let role = match vm_role(&st, &s, &uuid) {
+        Ok(r) => r,
+        Err(_) => return hx_redirect("/vms"),
+    };
+    match hw(&st, role, uuid, None, None).await {
         Ok(t) => render(t),
         Err(r) => r,
     }
@@ -363,10 +424,13 @@ async fn vm_hw(State(st): State<S>, _a: Auth, Path(uuid): Path<String>) -> Respo
 
 async fn vm_edit(
     State(st): State<S>,
-    _a: Auth,
+    Auth(s): Auth,
     Path((uuid, op)): Path<(String, String)>,
     Form(f): Form<std::collections::HashMap<String, String>>,
 ) -> Response {
+    if let Err(r) = vm_manager(&st, &s, &uuid) {
+        return r;
+    }
     let hv = st.hv.clone();
     let u = uuid.clone();
     let r = blocking(move || {
@@ -400,7 +464,7 @@ async fn vm_edit(
         Ok(m) => (Some(m), None),
         Err(e) => (None, Some(format!("{e:#}"))),
     };
-    match hw(&st, uuid, notice, error).await {
+    match hw(&st, Role::Manage, uuid, notice, error).await {
         Ok(t) => render(t),
         Err(r) => r,
     }
@@ -413,19 +477,23 @@ struct ActionQuery {
 
 async fn vm_action(
     State(st): State<S>,
-    _a: Auth,
+    Auth(s): Auth,
     Path((uuid, action)): Path<(String, String)>,
     Query(q): Query<ActionQuery>,
 ) -> Response {
     let Some(action) = Action::parse(&action) else {
         return (StatusCode::NOT_FOUND, "no such action").into_response();
     };
+    let role = match vm_role(&st, &s, &uuid) {
+        Ok(r) => r,
+        Err(r) => return r,
+    };
     let hv = st.hv.clone();
     let u = uuid.clone();
     let r = blocking(move || hv.act(&u, action)).await;
     let error = r.err().map(|e| format!("{} failed: {e:#}", action.label()));
     if q.view.as_deref() == Some("status") {
-        match status(&st, uuid, error).await {
+        match status(&st, role, uuid, error).await {
             Ok(t) => {
                 let mut r = render(t);
                 r.headers_mut().insert("hx-trigger", HeaderValue::from_static("vm-changed"));
@@ -434,7 +502,7 @@ async fn vm_action(
             Err(r) => r,
         }
     } else {
-        render(table(&st, error).await)
+        render(table(&st, &s.user, error).await)
     }
 }
 
@@ -443,7 +511,10 @@ struct DeleteForm {
     disks: Option<String>,
 }
 
-async fn vm_delete(State(st): State<S>, _a: Auth, Path(uuid): Path<String>, Form(f): Form<DeleteForm>) -> Response {
+async fn vm_delete(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>, Form(f): Form<DeleteForm>) -> Response {
+    if let Err(r) = vm_manager(&st, &s, &uuid) {
+        return r;
+    }
     let hv = st.hv.clone();
     let u = uuid.clone();
     let delete_disks = f.disks.as_deref() == Some("yes");
@@ -460,7 +531,7 @@ async fn vm_delete(State(st): State<S>, _a: Auth, Path(uuid): Path<String>, Form
             }
             hx_redirect(&format!("/vms?deleted={}", urlencode(&name)))
         }
-        Err(e) => match status(&st, uuid, Some(format!("Delete failed: {e:#}"))).await {
+        Err(e) => match status(&st, Role::Manage, uuid, Some(format!("Delete failed: {e:#}"))).await {
             Ok(t) => render(t),
             Err(r) => r,
         },
@@ -557,11 +628,17 @@ async fn new_vm_form(st: &S, input: Option<NewVmInput>, error: Option<String>) -
 }
 
 async fn new_vm_page(State(st): State<S>, Auth(s): Auth) -> Response {
+    if !s.user.may_create() {
+        return denied();
+    }
     let form = new_vm_form(&st, None, None).await;
     render(NewVmPage { c: chrome(&st, s, "vms").await, form })
 }
 
-async fn new_vm(State(st): State<S>, _a: Auth, Form(input): Form<NewVmInput>) -> Response {
+async fn new_vm(State(st): State<S>, Auth(s): Auth, Form(input): Form<NewVmInput>) -> Response {
+    if !s.user.may_create() {
+        return denied();
+    }
     let hv = st.hv.clone();
     let i = input.clone();
     let r = blocking(move || {
@@ -600,6 +677,8 @@ async fn new_vm(State(st): State<S>, _a: Auth, Form(input): Form<NewVmInput>) ->
 #[derive(Template)]
 #[template(path = "iso_list.html")]
 struct IsoList {
+    /// Only administrators delete ISO images.
+    admin: bool,
     isos: Vec<IsoFile>,
     error: Option<String>,
     notice: Option<String>,
@@ -613,16 +692,19 @@ struct IsosPage {
     list: IsoList,
 }
 
-async fn iso_list(st: &S, error: Option<String>, notice: Option<String>) -> IsoList {
+async fn iso_list(st: &S, admin: bool, error: Option<String>, notice: Option<String>) -> IsoList {
     let hv = st.hv.clone();
     match blocking(move || hv.isos()).await {
-        Ok(isos) => IsoList { isos, error, notice },
-        Err(e) => IsoList { isos: vec![], error: Some(error.unwrap_or_else(|| format!("{e:#}"))), notice },
+        Ok(isos) => IsoList { admin, isos, error, notice },
+        Err(e) => IsoList { admin, isos: vec![], error: Some(error.unwrap_or_else(|| format!("{e:#}"))), notice },
     }
 }
 
 async fn isos_page(State(st): State<S>, Auth(s): Auth) -> Response {
-    let list = iso_list(&st, None, None).await;
+    if !s.user.may_upload() {
+        return denied();
+    }
+    let list = iso_list(&st, s.user.is_admin(), None, None).await;
     render(IsosPage { c: chrome(&st, s, "isos").await, dir: st.isos_dir.display().to_string(), list })
 }
 
@@ -633,7 +715,11 @@ pub fn valid_iso_name(n: &str) -> bool {
         && n.chars().all(|c| c.is_ascii_alphanumeric() || "._-+".contains(c))
 }
 
-async fn iso_upload(State(st): State<S>, _a: Auth, mut mp: Multipart) -> Response {
+async fn iso_upload(State(st): State<S>, Auth(s): Auth, mut mp: Multipart) -> Response {
+    if !s.user.may_upload() {
+        return denied();
+    }
+    let admin = s.user.is_admin();
     let r: anyhow::Result<String> = async {
         while let Some(mut field) = mp.next_field().await? {
             if field.name() != Some("file") {
@@ -672,8 +758,8 @@ async fn iso_upload(State(st): State<S>, _a: Auth, mut mp: Multipart) -> Respons
     }
     .await;
     match r {
-        Ok(msg) => render(iso_list(&st, None, Some(msg)).await),
-        Err(e) => render(iso_list(&st, Some(format!("{e:#}")), None).await),
+        Ok(msg) => render(iso_list(&st, admin, None, Some(msg)).await),
+        Err(e) => render(iso_list(&st, admin, Some(format!("{e:#}")), None).await),
     }
 }
 
@@ -682,12 +768,169 @@ struct IsoDeleteForm {
     name: String,
 }
 
-async fn iso_delete(State(st): State<S>, _a: Auth, Form(f): Form<IsoDeleteForm>) -> Response {
+async fn iso_delete(State(st): State<S>, Auth(s): Auth, Form(f): Form<IsoDeleteForm>) -> Response {
+    if !s.user.is_admin() {
+        return denied();
+    }
     let hv = st.hv.clone();
     let name = f.name.clone();
     match blocking(move || hv.delete_iso(&name)).await {
-        Ok(()) => render(iso_list(&st, None, Some(format!("Deleted {}.", f.name))).await),
-        Err(e) => render(iso_list(&st, Some(format!("{e:#}")), None).await),
+        Ok(()) => render(iso_list(&st, true, None, Some(format!("Deleted {}.", f.name))).await),
+        Err(e) => render(iso_list(&st, true, Some(format!("{e:#}")), None).await),
+    }
+}
+
+// ---- accounts ----
+
+#[derive(Template)]
+#[template(path = "user_list.html")]
+struct UserList {
+    users: Vec<User>,
+    me_id: i64,
+    levels: [Level; 2],
+    error: Option<String>,
+    notice: Option<String>,
+}
+
+#[derive(Template)]
+#[template(path = "users.html")]
+struct UsersPage {
+    c: Chrome,
+    list: UserList,
+    levels: [Level; 2],
+}
+
+fn user_list(st: &S, me_id: i64, notice: Option<String>, error: Option<String>) -> UserList {
+    let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+    let (users, error) = match accounts::list_users(&db) {
+        Ok(u) => (u, error),
+        Err(e) => (vec![], Some(format!("{e:#}"))),
+    };
+    UserList { users, me_id, levels: Level::ALL, error, notice }
+}
+
+async fn users_page(State(st): State<S>, Auth(s): Auth) -> Response {
+    if !s.user.is_admin() {
+        return denied();
+    }
+    let list = user_list(&st, s.user.id, None, None);
+    render(UsersPage { c: chrome(&st, s, "users").await, list, levels: Level::ALL })
+}
+
+async fn users_op(
+    State(st): State<S>,
+    Auth(s): Auth,
+    Path(op): Path<String>,
+    Form(f): Form<std::collections::HashMap<String, String>>,
+) -> Response {
+    if !s.user.is_admin() {
+        return denied();
+    }
+    let name = f.get("name").map(|v| v.trim().to_string()).unwrap_or_default();
+    let me = s.user.username.eq_ignore_ascii_case(&name);
+    let st2 = st.clone();
+    let r = blocking(move || -> anyhow::Result<String> {
+        let get = |k: &str| f.get(k).map(|v| v.trim().to_string()).unwrap_or_default();
+        let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
+        match op.as_str() {
+            "add" => {
+                let level = Level::parse(&get("level")).ok_or_else(|| anyhow::anyhow!("unknown level"))?;
+                let can_create = get("can_create") == "yes";
+                // (the password is taken as typed: spaces count)
+                let password = f.get("password").cloned().unwrap_or_default();
+                accounts::add_user(&db, &name, &password, level, can_create)?;
+                Ok(format!("Added {} {name}.", level.label().to_lowercase()))
+            }
+            "level" => {
+                if me {
+                    anyhow::bail!("you cannot change your own level");
+                }
+                let level = Level::parse(&get("level")).ok_or_else(|| anyhow::anyhow!("unknown level"))?;
+                accounts::set_level(&db, &name, level)?;
+                Ok(format!("{name} is now {}.", if level == Level::Admin { "an administrator" } else { "a user" }))
+            }
+            "can-create" => {
+                let on = get("on") == "yes";
+                accounts::set_can_create(&db, &name, on)?;
+                if accounts::get_user(&db, &name)?.is_admin() {
+                    return Ok(format!("{name} is an administrator and can create VMs anyway."));
+                }
+                Ok(format!("{name} {} create VMs.", if on { "can" } else { "can no longer" }))
+            }
+            "passwd" => {
+                if me {
+                    anyhow::bail!("change your own password on the My account page");
+                }
+                let password = f.get("password").cloned().unwrap_or_default();
+                accounts::set_password(&db, &name, &password)?;
+                Ok(format!("Set a new password for {name}; their sessions have ended."))
+            }
+            "remove" => {
+                if me {
+                    anyhow::bail!("you cannot remove your own account");
+                }
+                accounts::remove_user(&db, &name)?;
+                Ok(format!("Removed {name}."))
+            }
+            _ => anyhow::bail!("unknown change"),
+        }
+    })
+    .await;
+    let (notice, error) = match r {
+        Ok(m) => (Some(m), None),
+        Err(e) => (None, Some(format!("{e:#}"))),
+    };
+    render(user_list(&st, s.user.id, notice, error))
+}
+
+#[derive(Template)]
+#[template(path = "password_form.html")]
+struct PasswordForm {
+    username: String,
+    error: Option<String>,
+    notice: Option<String>,
+}
+
+#[derive(Template)]
+#[template(path = "account.html")]
+struct AccountPage {
+    c: Chrome,
+    level: &'static str,
+    since: String,
+    pw: PasswordForm,
+}
+
+async fn account_page(State(st): State<S>, Auth(s): Auth) -> Response {
+    let (level, since) = (s.user.level.label(), s.user.created());
+    let pw = PasswordForm { username: s.user.username.clone(), error: None, notice: None };
+    render(AccountPage { c: chrome(&st, s, "account").await, level, since, pw })
+}
+
+#[derive(Deserialize)]
+struct PasswordInput {
+    current: String,
+    new: String,
+    again: String,
+}
+
+async fn account_password(State(st): State<S>, Auth(s): Auth, jar: CookieJar, Form(f): Form<PasswordInput>) -> Response {
+    let username = s.user.username.clone();
+    if f.new != f.again {
+        return render(PasswordForm { username, error: Some("The new passwords do not match.".into()), notice: None });
+    }
+    let token = jar.get(COOKIE).map(|c| c.value().to_string()).unwrap_or_default();
+    let st2 = st.clone();
+    let r = blocking(move || {
+        let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
+        accounts::change_own_password(&db, s.user.id, &f.current, &f.new, &token)
+    })
+    .await;
+    match r {
+        Ok(()) => render(PasswordForm { username, error: None, notice: Some("Your password is changed.".into()) }),
+        Err(e) => {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            render(PasswordForm { username, error: Some(format!("{e:#}.")), notice: None })
+        }
     }
 }
 
@@ -701,6 +944,9 @@ struct ConsolePage {
 }
 
 async fn console_page(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) -> Response {
+    if let Err(r) = vm_role(&st, &s, &uuid) {
+        return r;
+    }
     let hv = st.hv.clone();
     match blocking(move || hv.get(&uuid)).await {
         Ok(vm) => render(ConsolePage { csrf: s.csrf, vm }),
@@ -721,13 +967,16 @@ fn same_origin(h: &HeaderMap) -> bool {
 
 async fn console_ws(
     State(st): State<S>,
-    _a: Auth,
+    Auth(s): Auth,
     Path(uuid): Path<String>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
     if !same_origin(&headers) {
         return (StatusCode::FORBIDDEN, "wrong origin").into_response();
+    }
+    if let Err(r) = vm_role(&st, &s, &uuid) {
+        return r;
     }
     let hv = st.hv.clone();
     let stream = match blocking(move || hv.open_console(&uuid)).await {

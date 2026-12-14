@@ -11,7 +11,8 @@ graphical environment installed.
 Inspirations: Proxmox Virtual Environment and Cockpit's Machines add-on.
 
 **Status: early development (stage 1 done; packages for Fedora, Debian
-and Ubuntu: see [docs/INSTALL.md](docs/INSTALL.md)).** The service runs,
+and Ubuntu: see [docs/INSTALL.md](docs/INSTALL.md); stage 2 part 1,
+accounts with levels, done).** The service runs,
 logs in administrators, and creates, starts, stops, reboots, pauses,
 resumes and deletes VMs; ISO images can be uploaded from the browser; each
 running VM has a console in the browser (noVNC); a VM's CPUs, memory,

@@ -17,6 +17,7 @@
   <section class="panel">
     <h2>CPUs and memory</h2>
     {% if d.pending() %}<div class="notice info">Running with {{ d.summary.vcpus }} CPUs and {{ d.summary.memory() }} until it is next started.</div>{% endif %}
+    {% if manage %}
     <form class="inline" hx-post="/vms/{{ u }}/hw/cpu-mem" hx-target="#vm-hw" hx-swap="outerHTML" hx-disabled-elt="find button">
       <label>CPUs <input name="vcpus" type="number" min="1" max="256" value="{{ d.config_vcpus }}" required></label>
       <label>Memory (GiB) <input name="memory_gib" type="number" min="0.25" step="0.25" value="{{ d.config_memory_gib() }}" required></label>
@@ -25,6 +26,13 @@
     <form class="inline" hx-post="/vms/{{ u }}/hw/autostart" hx-target="#vm-hw" hx-swap="outerHTML" hx-trigger="change">
       <label class="check"><input type="checkbox" name="on" value="yes"{% if d.summary.autostart %} checked{% endif %}> Start this VM when the host starts</label>
     </form>
+    {% else %}
+    <dl class="facts">
+      <dt>CPUs</dt><dd>{{ d.config_vcpus }}</dd>
+      <dt>Memory</dt><dd>{{ d.config_memory() }}</dd>
+      <dt>Starts with the host</dt><dd>{% if d.summary.autostart %}yes{% else %}no{% endif %}</dd>
+    </dl>
+    {% endif %}
   </section>
 
   <section class="panel">
@@ -40,7 +48,8 @@
           <td class="num">{{ k.capacity_label() }}</td>
           <td class="num">{% if !k.cdrom %}{{ k.used_label() }}{% endif %}</td>
           <td class="actions">
-          {% if k.cdrom %}
+          {% if !manage %}
+          {% else if k.cdrom %}
             <form class="mini" hx-post="/vms/{{ u }}/hw/cd" hx-target="#vm-hw" hx-swap="outerHTML">
               <input type="hidden" name="target" value="{{ k.target }}">
               <select name="iso" aria-label="ISO image">{% for i in isos %}<option value="{{ i.0 }}"{% if i.0 == k.file_name() %} selected{% endif %}>{{ i.1 }}</option>{% endfor %}</select>
@@ -60,6 +69,7 @@
       {% endfor %}
       </tbody>
     </table>
+    {% if manage %}
     <div class="formrow">
       <form class="inline" hx-post="/vms/{{ u }}/hw/disk-add" hx-target="#vm-hw" hx-swap="outerHTML" hx-disabled-elt="find button">
         <label>New disk (GiB) <input name="gib" type="number" min="1" value="20" required></label>
@@ -73,6 +83,7 @@
       </form>
       {% endif %}
     </div>
+    {% endif %}
   </section>
 
   <section class="panel">
@@ -81,8 +92,9 @@
     <table class="list">
       <thead><tr><th>Type</th><th>Connected to</th><th>Model</th><th>MAC address</th><th></th></tr></thead>
       <tbody>{% for n in d.nics %}<tr><td>{{ n.kind }}</td><td>{{ n.source }}</td><td>{{ n.model }}</td><td><code>{{ n.mac }}</code></td>
-        <td class="actions"><button class="btn small danger" hx-post="/vms/{{ u }}/hw/nic-remove" hx-vals='{"mac": "{{ n.mac }}"}' hx-target="#vm-hw" hx-swap="outerHTML" hx-confirm="Remove the network card {{ n.mac }}?">Remove</button></td></tr>{% endfor %}</tbody>
+        <td class="actions">{% if manage %}<button class="btn small danger" hx-post="/vms/{{ u }}/hw/nic-remove" hx-vals='{"mac": "{{ n.mac }}"}' hx-target="#vm-hw" hx-swap="outerHTML" hx-confirm="Remove the network card {{ n.mac }}?">Remove</button>{% endif %}</td></tr>{% endfor %}</tbody>
     </table>{% endif %}
+    {% if manage %}
     <div class="formrow">
       <form class="inline" hx-post="/vms/{{ u }}/hw/nic-add" hx-target="#vm-hw" hx-swap="outerHTML" hx-disabled-elt="find button">
         <label>Add a network card
@@ -90,5 +102,6 @@
         <button class="btn" type="submit">Add</button>
       </form>
     </div>
+    {% endif %}
   </section>
 </div>

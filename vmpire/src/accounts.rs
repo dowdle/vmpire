@@ -9,21 +9,33 @@ use rand::RngCore;
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 
-/// Access levels. Stage 1 has administrators only; stage 2 adds the rest.
+/// Account levels: administrators can do everything; users only what
+/// they are given (VMs assigned to them, and creating VMs if allowed).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Level {
     Admin,
+    User,
 }
 
 impl Level {
+    pub const ALL: [Level; 2] = [Level::Admin, Level::User];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Level::Admin => "admin",
+            Level::User => "user",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Level::Admin => "Administrator",
+            Level::User => "User",
         }
     }
     pub fn parse(s: &str) -> Option<Level> {
         match s {
-            "admin" => Some(Level::Admin),
+            "admin" | "administrator" => Some(Level::Admin),
+            "user" => Some(Level::User),
             _ => None,
         }
     }
@@ -34,6 +46,25 @@ pub struct User {
     pub id: i64,
     pub username: String,
     pub level: Level,
+    /// May create VMs (administrators always may).
+    pub can_create: bool,
+    pub created_at: i64,
+}
+
+impl User {
+    pub fn is_admin(&self) -> bool {
+        self.level == Level::Admin
+    }
+    pub fn may_create(&self) -> bool {
+        self.is_admin() || self.can_create
+    }
+    /// Uploading ISO images goes with creating VMs.
+    pub fn may_upload(&self) -> bool {
+        self.may_create()
+    }
+    pub fn created(&self) -> String {
+        crate::db::date(self.created_at)
+    }
 }
 
 /// A logged-in session: the user and the token forms must send back.
@@ -66,7 +97,7 @@ fn verify_password(password: &str, hash: &str) -> bool {
         .unwrap_or(false)
 }
 
-pub fn add_user(db: &Connection, username: &str, password: &str, level: Level) -> Result<()> {
+pub fn add_user(db: &Connection, username: &str, password: &str, level: Level, can_create: bool) -> Result<()> {
     if !valid_username(username) {
         bail!("user names may use letters, digits and . _ - @ (up to 64)");
     }
@@ -75,8 +106,8 @@ pub fn add_user(db: &Connection, username: &str, password: &str, level: Level) -
     }
     let hash = hash_password(password)?;
     let n = db.execute(
-        "INSERT OR IGNORE INTO users (username, password_hash, level, created_at) VALUES (?1, ?2, ?3, ?4)",
-        params![username, hash, level.as_str(), now()],
+        "INSERT OR IGNORE INTO users (username, password_hash, level, created_at, can_create) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![username, hash, level.as_str(), now(), can_create],
     )?;
     if n == 0 {
         bail!("there is already a user named {username}");
@@ -101,22 +132,87 @@ pub fn set_password(db: &Connection, username: &str, password: &str) -> Result<(
     Ok(())
 }
 
-pub fn remove_user(db: &Connection, username: &str) -> Result<()> {
-    if db.execute("DELETE FROM users WHERE username = ?1", params![username])? == 0 {
-        bail!("no user named {username}");
+fn find(db: &Connection, username: &str) -> Result<User> {
+    let u = db
+        .query_row(
+            "SELECT id, username, level, can_create, created_at FROM users WHERE username = ?1",
+            params![username],
+            row_user,
+        )
+        .optional()?;
+    match u {
+        Some(Some(u)) => Ok(u),
+        _ => bail!("no user named {username}"),
     }
+}
+
+fn row_user(r: &rusqlite::Row) -> rusqlite::Result<Option<User>> {
+    let level: String = r.get(2)?;
+    Ok(Level::parse(&level).map(|level| User {
+        id: r.get(0).unwrap_or_default(),
+        username: r.get(1).unwrap_or_default(),
+        level,
+        can_create: r.get(3).unwrap_or_default(),
+        created_at: r.get(4).unwrap_or_default(),
+    }))
+}
+
+fn admins(db: &Connection) -> Result<i64> {
+    Ok(db.query_row("SELECT count(*) FROM users WHERE level = 'admin'", [], |r| r.get(0))?)
+}
+
+pub fn get_user(db: &Connection, username: &str) -> Result<User> {
+    find(db, username)
+}
+
+pub fn remove_user(db: &Connection, username: &str) -> Result<()> {
+    let u = find(db, username)?;
+    if u.is_admin() && admins(db)? <= 1 {
+        bail!("{} is the last administrator; make another one first", u.username);
+    }
+    db.execute("DELETE FROM users WHERE id = ?1", params![u.id])?;
+    Ok(())
+}
+
+pub fn set_level(db: &Connection, username: &str, level: Level) -> Result<()> {
+    let u = find(db, username)?;
+    if u.is_admin() && level != Level::Admin && admins(db)? <= 1 {
+        bail!("{} is the last administrator; make another one first", u.username);
+    }
+    db.execute("UPDATE users SET level = ?1 WHERE id = ?2", params![level.as_str(), u.id])?;
+    Ok(())
+}
+
+pub fn set_can_create(db: &Connection, username: &str, on: bool) -> Result<()> {
+    let u = find(db, username)?;
+    db.execute("UPDATE users SET can_create = ?1 WHERE id = ?2", params![on, u.id])?;
+    Ok(())
+}
+
+/// A user changing their own password: the current one must be right.
+/// Their other sessions end; the one in use (`keep`, a cookie token) stays.
+pub fn change_own_password(db: &Connection, user_id: i64, current: &str, new: &str, keep: &str) -> Result<()> {
+    let hash: String = db.query_row("SELECT password_hash FROM users WHERE id = ?1", params![user_id], |r| r.get(0))?;
+    if !verify_password(current, &hash) {
+        bail!("the current password is wrong");
+    }
+    if new.len() < 8 {
+        bail!("passwords need at least 8 characters");
+    }
+    db.execute("UPDATE users SET password_hash = ?1 WHERE id = ?2", params![hash_password(new)?, user_id])?;
+    db.execute(
+        "DELETE FROM sessions WHERE user_id = ?1 AND token_hash != ?2",
+        params![user_id, token_hash(keep)],
+    )?;
     Ok(())
 }
 
 pub fn list_users(db: &Connection) -> Result<Vec<User>> {
-    let mut st = db.prepare("SELECT id, username, level FROM users ORDER BY username")?;
-    let rows = st.query_map([], |r| Ok((r.get(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
+    let mut st = db.prepare("SELECT id, username, level, can_create, created_at FROM users ORDER BY username")?;
+    let rows = st.query_map([], row_user)?;
     let mut out = Vec::new();
     for r in rows {
-        let (id, username, level) = r?;
-        if let Some(level) = Level::parse(&level) {
-            out.push(User { id, username, level });
-        }
+        out.extend(r?);
     }
     Ok(out)
 }
@@ -167,16 +263,15 @@ pub fn session(db: &Connection, token: &str) -> Result<Option<Session>> {
     let h = token_hash(token);
     let row = db
         .query_row(
-            "SELECT u.id, u.username, u.level, s.csrf FROM sessions s JOIN users u ON u.id = s.user_id
-             WHERE s.token_hash = ?1",
+            "SELECT u.id, u.username, u.level, u.can_create, u.created_at, s.csrf
+             FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?1",
             params![h],
-            |r| Ok((r.get(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)),
+            |r| Ok((row_user(r)?, r.get::<_, String>(5)?)),
         )
         .optional()?;
-    let Some((id, username, level, csrf)) = row else { return Ok(None) };
-    let Some(level) = Level::parse(&level) else { return Ok(None) };
+    let Some((Some(user), csrf)) = row else { return Ok(None) };
     db.execute("UPDATE sessions SET last_seen = ?1 WHERE token_hash = ?2", params![t, h])?;
-    Ok(Some(Session { user: User { id, username, level }, csrf }))
+    Ok(Some(Session { user, csrf }))
 }
 
 pub fn logout(db: &Connection, token: &str) -> Result<()> {
@@ -191,10 +286,10 @@ mod tests {
     #[test]
     fn users_and_sessions() {
         let db = crate::db::open_memory().unwrap();
-        add_user(&db, "alice", "correct horse", Level::Admin).unwrap();
-        assert!(add_user(&db, "ALICE", "another one", Level::Admin).is_err());
-        assert!(add_user(&db, "bob", "short", Level::Admin).is_err());
-        assert!(add_user(&db, "bad name", "long enough", Level::Admin).is_err());
+        add_user(&db, "alice", "correct horse", Level::Admin, false).unwrap();
+        assert!(add_user(&db, "ALICE", "another one", Level::Admin, false).is_err());
+        assert!(add_user(&db, "bob", "short", Level::Admin, false).is_err());
+        assert!(add_user(&db, "bad name", "long enough", Level::Admin, false).is_err());
         assert!(login(&db, "alice", "wrong password").unwrap().is_none());
         assert!(login(&db, "nobody", "whatever1").unwrap().is_none());
         let tok = login(&db, "alice", "correct horse").unwrap().unwrap();
@@ -207,7 +302,31 @@ mod tests {
         logout(&db, &tok).unwrap();
         assert!(session(&db, &tok).unwrap().is_none());
         assert_eq!(list_users(&db).unwrap().len(), 1);
-        remove_user(&db, "alice").unwrap();
-        assert!(list_users(&db).unwrap().is_empty());
+        assert!(remove_user(&db, "alice").is_err(), "the last administrator stays");
+    }
+
+    #[test]
+    fn levels_and_permissions() {
+        let db = crate::db::open_memory().unwrap();
+        add_user(&db, "root", "correct horse", Level::Admin, false).unwrap();
+        add_user(&db, "carol", "correct horse", Level::User, false).unwrap();
+        let carol = get_user(&db, "carol").unwrap();
+        assert!(!carol.is_admin() && !carol.may_create());
+        set_can_create(&db, "carol", true).unwrap();
+        assert!(get_user(&db, "carol").unwrap().may_create());
+        assert!(get_user(&db, "root").unwrap().may_create(), "administrators always may");
+        assert!(set_level(&db, "root", Level::User).is_err(), "the last administrator stays");
+        set_level(&db, "carol", Level::Admin).unwrap();
+        set_level(&db, "root", Level::User).unwrap();
+        assert!(remove_user(&db, "carol").is_err());
+        remove_user(&db, "root").unwrap();
+        // changing your own password keeps the session in use, ends the others
+        let a = login(&db, "carol", "correct horse").unwrap().unwrap();
+        let b = login(&db, "carol", "correct horse").unwrap().unwrap();
+        let id = get_user(&db, "carol").unwrap().id;
+        assert!(change_own_password(&db, id, "wrong one", "battery staple", &a).is_err());
+        change_own_password(&db, id, "correct horse", "battery staple", &a).unwrap();
+        assert!(session(&db, &a).unwrap().is_some());
+        assert!(session(&db, &b).unwrap().is_none());
     }
 }

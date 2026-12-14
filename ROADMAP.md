@@ -34,9 +34,28 @@ Parts:
 
 ## Stage 2: users and permissions
 
-- VMpire user accounts with levels from administrator to user.
-- Assign users to the VMs they can use and the VMs they manage.
-- A permission for creating new VMs.
+Two account levels: **administrators** (everything: all VMs, accounts,
+ISO images) and **users** (only the VMs assigned to them). A user's role
+on a VM is either:
+
+- **uses it:** sees it, opens its console, starts, shuts down, reboots,
+  pauses and forces it off;
+- **manages it:** all of that, plus changing its hardware and CD,
+  deleting it, and choosing who uses it.
+
+**Can create VMs** is a permission an administrator gives a user; the
+user manages the VMs they create and may upload ISO images.
+
+1. **Accounts** (done). Levels and the create permission in the database; a
+   Users page for administrators (add, change level and permission, set
+   a password, remove); a My account page (change your own password);
+   vmpire-admin learns levels. The last administrator cannot be removed
+   or demoted. Until part 2, users see no VMs.
+2. **VM access.** Assignments (uses / manages) kept by VM UUID; every
+   page, action and console checks them; the VM list shows only a user's
+   VMs; an Access section on each VM's page (administrators assign either
+   role, managers assign users); VMs a user creates are theirs to manage;
+   assignments go when a VM is deleted.
 
 ## Stage 3: templates and pools
 

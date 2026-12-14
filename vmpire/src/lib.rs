@@ -1,5 +1,6 @@
 //! VMpire: web-based management of KVM virtual machines through libvirt.
 
+pub mod access;
 pub mod accounts;
 pub mod config;
 pub mod db;

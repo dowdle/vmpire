@@ -117,3 +117,11 @@ form.mini { display: inline-flex; gap: 6px; align-items: center; }
 form.mini input, form.mini select { padding: 3px 7px; font-size: 13px; }
 form.mini input.num { width: 80px; text-align: right; }
 .formrow { display: flex; gap: 40px; flex-wrap: wrap; margin-top: 8px; }
+
+.row4 { display: grid; grid-template-columns: 1.2fr 1.2fr 1fr auto; gap: 14px; align-items: end; }
+form.adduser { max-width: 900px; margin-top: 18px; }
+.who a.me { color: inherit; text-decoration: underline dotted; }
+table.users form.mini input[type=password] { width: 170px; }
+table.users td { vertical-align: middle; }
+td.num, th.num { white-space: nowrap; }
+form.form label > input:not([type=checkbox]), form.form label > select { min-width: 0; width: 100%; box-sizing: border-box; }

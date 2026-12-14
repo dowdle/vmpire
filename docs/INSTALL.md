@@ -37,8 +37,11 @@ VMpire's accounts are its own, unrelated to the system's accounts:
 
     sudo vmpire-admin add alice
 
-It asks for the password twice. `vmpire-admin list`, `passwd NAME` and
-`remove NAME` manage the accounts later. (Run as root, vmpire-admin works
+It asks for the password twice. After that, administrators manage
+accounts on the **Users** page; `vmpire-admin` can too (`list`,
+`add NAME --user [--can-create]`, `passwd NAME`, `level NAME admin|user`,
+`can-create NAME yes|no`, `remove NAME`). The last administrator cannot be
+removed or made a user. (Run as root, vmpire-admin works
 as the `vmpire` user, so the database stays the service's.)
 
 ## 3. Start the service

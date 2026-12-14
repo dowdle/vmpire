@@ -1,0 +1,14 @@
+{% extends "page.html" %}
+{% block title %}My account · VMpire{% endblock %}
+{% block content %}
+  <h1>My account</h1>
+  <section class="panel">
+    <dl class="facts">
+      <dt>User name</dt><dd>{{ c.username }}</dd>
+      <dt>Level</dt><dd>{{ level }}</dd>
+      <dt>Can create VMs</dt><dd>{% if c.may_create %}yes{% else %}no{% endif %}</dd>
+      <dt>Account since</dt><dd>{{ since }}</dd>
+    </dl>
+  </section>
+  <div id="pw">{{ pw|safe }}</div>
+{% endblock %}

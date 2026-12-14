@@ -4,5 +4,5 @@
 <table class="list">
   <thead><tr><th>Name</th><th class="num">Size</th><th></th></tr></thead>
   <tbody>{% for i in isos %}<tr><td>{{ i.name }}</td><td class="num">{{ i.size_label() }}</td>
-    <td class="actions"><button class="btn small danger" hx-post="/isos/delete" hx-vals='{"name": "{{ i.name }}"}' hx-target="#iso-list" hx-confirm="Delete {{ i.name }}?">Delete</button></td></tr>{% endfor %}</tbody>
+    <td class="actions">{% if admin %}<button class="btn small danger" hx-post="/isos/delete" hx-vals='{"name": "{{ i.name }}"}' hx-target="#iso-list" hx-confirm="Delete {{ i.name }}?">Delete</button>{% endif %}</td></tr>{% endfor %}</tbody>
 </table>{% endif %}

@@ -8,11 +8,19 @@ use vmpire::config::Config;
 
 const USAGE: &str = "usage: vmpire-admin [--config FILE] COMMAND
 commands:
-  add NAME       create an administrator account (asks for a password)
-  passwd NAME    set a new password (ends that user's sessions)
-  remove NAME    delete an account
-  list           list accounts
-The password is read from the terminal, or from standard input if it is not one.";
+  add NAME [--user] [--can-create]
+                       create an account (asks for a password): an
+                       administrator, or with --user an ordinary user
+                       (--can-create: one who may create VMs)
+  passwd NAME          set a new password (ends that user's sessions)
+  level NAME admin|user
+                       change an account's level
+  can-create NAME yes|no
+                       allow or stop a user creating VMs
+  remove NAME          delete an account
+  list                 list accounts
+The password is read from the terminal, or from standard input if it is not one.
+The last administrator cannot be removed or made a user.";
 
 fn main() {
     if let Err(e) = run() {
@@ -37,10 +45,39 @@ fn run() -> Result<()> {
     vmpire::service_user::become_service_user()?;
     let db = vmpire::db::open(&config.database())?;
     match rest.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        ["add", name] => {
+        ["add", name, flags @ ..] => {
+            let mut level = Level::Admin;
+            let mut can_create = false;
+            for f in flags {
+                match *f {
+                    "--user" => level = Level::User,
+                    "--can-create" => can_create = true,
+                    _ => {
+                        eprintln!("{USAGE}");
+                        std::process::exit(2);
+                    }
+                }
+            }
+            if !accounts::valid_username(name) {
+                bail!("user names may use letters, digits and . _ - @ (up to 64)");
+            }
             let p = new_password()?;
-            accounts::add_user(&db, name, &p, Level::Admin)?;
-            println!("added administrator {name}");
+            accounts::add_user(&db, name, &p, level, can_create)?;
+            println!("added {} {name}", level.label().to_lowercase());
+        }
+        ["level", name, level] => {
+            let Some(l) = Level::parse(level) else { bail!("the level is admin or user") };
+            accounts::set_level(&db, name, l)?;
+            println!("{name} is now {}", if l == Level::Admin { "an administrator" } else { "a user" });
+        }
+        ["can-create", name, yn @ ("yes" | "no")] => {
+            accounts::set_can_create(&db, name, *yn == "yes")?;
+            let u = accounts::get_user(&db, name)?;
+            if u.is_admin() {
+                println!("{name} is an administrator and may create VMs anyway");
+            } else {
+                println!("{name} {} create VMs", if u.can_create { "may" } else { "may not" });
+            }
         }
         ["passwd", name] => {
             let p = new_password()?;
@@ -52,8 +89,12 @@ fn run() -> Result<()> {
             println!("removed {name}");
         }
         ["list"] => {
-            for u in accounts::list_users(&db)? {
-                println!("{}\t{}", u.username, u.level.as_str());
+            let users = accounts::list_users(&db)?;
+            let w = users.iter().map(|u| u.username.len()).max().unwrap_or(4).max(4);
+            println!("{:w$}  {:6}  {:10}  CREATED", "NAME", "LEVEL", "CREATE VMS");
+            for u in users {
+                let create = if u.may_create() { "yes" } else { "no" };
+                println!("{:w$}  {:6}  {:10}  {}", u.username, u.level.as_str(), create, u.created());
             }
         }
         _ => {

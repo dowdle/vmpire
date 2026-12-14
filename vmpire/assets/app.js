@@ -11,3 +11,11 @@ document.addEventListener("htmx:afterRequest", () => {
   const p = document.getElementById("upload-progress");
   if (p) { p.hidden = true; p.value = 0; }
 });
+
+// Clear the Add user form after the account was added.
+document.addEventListener('htmx:afterSwap', (e) => {
+  const form = e.detail.requestConfig && e.detail.requestConfig.elt;
+  if (form && form.matches && form.matches('form.adduser') && !document.querySelector('#user-list .notice.error')) {
+    form.reset();
+  }
+});

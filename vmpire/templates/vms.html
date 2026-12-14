@@ -2,8 +2,8 @@
 {% block title %}Virtual machines · VMpire{% endblock %}
 {% block content %}
   <div class="titlebar">
-    <div><h1>Virtual machines</h1><p class="muted">On {{ c.host }} · <code>{{ uri }}</code></p></div>
-    <a class="btn primary" href="/vms/new">New VM</a>
+    <div><h1>Virtual machines</h1><p class="muted">On {{ c.host }}{% if c.admin %} · <code>{{ uri }}</code>{% endif %}</p></div>
+    {% if c.may_create %}<a class="btn primary" href="/vms/new">New VM</a>{% endif %}
   </div>
   {% if let Some(n) = notice %}<div class="notice ok">{{ n }}</div>{% endif %}
   <div id="vm-table" hx-get="/vms/table" hx-trigger="every 3s" hx-swap="innerHTML">

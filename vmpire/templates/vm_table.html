@@ -1,6 +1,6 @@
 {% if let Some(e) = error %}<div class="notice error">{{ e }}</div>{% endif %}
 {% if rows.is_empty() %}
-<p class="empty">No virtual machines on this host yet.</p>
+<p class="empty">{% if admin %}No virtual machines on this host yet.{% else %}No virtual machines are assigned to you yet.{% endif %}</p>
 {% else %}
 <table class="vms">
   <thead><tr><th>Name</th><th>State</th><th class="num">CPUs</th><th class="num">Memory</th><th>Autostart</th><th></th></tr></thead>

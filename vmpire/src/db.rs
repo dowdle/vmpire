@@ -22,6 +22,8 @@ const SCHEMA: &[&str] = &[
         created_at INTEGER NOT NULL,
         last_seen INTEGER NOT NULL
     );",
+    // version 2: users may be given the right to create VMs
+    "ALTER TABLE users ADD COLUMN can_create INTEGER NOT NULL DEFAULT 0;",
 ];
 
 /// Opens (creating if needed) the database and brings its schema up to date.
@@ -37,6 +39,14 @@ pub fn open(path: &Path) -> Result<Connection> {
     }
     setup(&mut c)?;
     Ok(c)
+}
+
+#[cfg(test)]
+#[test]
+fn dates() {
+    assert_eq!(date(0), "1970-01-01");
+    assert_eq!(date(1_797_206_400), "2026-12-14");
+    assert_eq!(date(951_782_400), "2000-02-29");
 }
 
 pub fn open_memory() -> Result<Connection> {
@@ -56,6 +66,21 @@ fn setup(c: &mut Connection) -> Result<()> {
         tx.commit()?;
     }
     Ok(())
+}
+
+/// A day as YYYY-MM-DD (UTC) for a Unix time.
+pub fn date(t: i64) -> String {
+    // days since 1970-01-01 to a civil date (Howard Hinnant's algorithm)
+    let z = t.div_euclid(86400) + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
 }
 
 pub fn now() -> i64 {
