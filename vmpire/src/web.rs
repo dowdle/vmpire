@@ -45,6 +45,8 @@ pub fn router(state: S) -> Router {
         .route("/vms/{uuid}/status", get(vm_status))
         .route("/vms/{uuid}/hw", get(vm_hw))
         .route("/vms/{uuid}/guest", get(vm_guest))
+        .route("/vms/{uuid}/reach", get(vm_reach))
+        .route("/vms/{uuid}/rdp", get(vm_rdp))
         .route("/vms/{uuid}/hw/{op}", post(vm_edit))
         .route("/vms/{uuid}/delete", post(vm_delete))
         .route("/vms/{uuid}/access/{op}", post(vm_access_op))
@@ -902,6 +904,89 @@ async fn vm_guest(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) 
         Err(e) => (Default::default(), Some(format!("{e:#}"))),
     };
     render(VmGuest { uuid, g, error })
+}
+
+#[derive(Template)]
+#[template(path = "vm_reach.html")]
+struct VmReach {
+    uuid: String,
+    running: bool,
+    /// The guest reports no address the host can try.
+    no_address: bool,
+    user_net: bool,
+    /// Only user-mode cards: nothing can be reached.
+    only_user_net: bool,
+    found: Vec<crate::reach::Found>,
+    /// Addresses tried where nothing answered.
+    silent: Vec<String>,
+    error: Option<String>,
+}
+
+impl VmReach {
+    fn anything(&self) -> bool {
+        self.found.iter().any(|f| f.any())
+    }
+}
+
+async fn vm_reach(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) -> Response {
+    if let Err(r) = vm_role(&st, &s, &uuid) {
+        return r;
+    }
+    let hv = st.hv.clone();
+    let u = uuid.clone();
+    let g = match blocking(move || hv.guest(&u)).await {
+        Ok(g) => g,
+        Err(e) => {
+            return render(VmReach {
+                uuid,
+                running: false,
+                no_address: false,
+                user_net: false,
+                only_user_net: false,
+                found: vec![],
+                silent: vec![],
+                error: Some(format!("{e:#}")),
+            });
+        }
+    };
+    let found = if g.running { crate::reach::look(g.reachable.clone()).await } else { vec![] };
+    let (found, silent): (Vec<_>, Vec<_>) = found.into_iter().partition(|f| f.any());
+    render(VmReach {
+        uuid,
+        running: g.running,
+        no_address: g.reachable.is_empty(),
+        user_net: g.user_net,
+        only_user_net: g.user_net && !g.other_net,
+        found,
+        silent: silent.into_iter().map(|f| f.addr.to_string()).collect(),
+        error: None,
+    })
+}
+
+#[derive(Deserialize)]
+struct RdpQuery {
+    addr: String,
+}
+
+/// A Remote Desktop connection file for one of the guest's addresses.
+async fn vm_rdp(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>, Query(q): Query<RdpQuery>) -> Response {
+    if let Err(r) = vm_role(&st, &s, &uuid) {
+        return r;
+    }
+    let Ok(addr) = q.addr.parse::<std::net::IpAddr>() else {
+        return (StatusCode::BAD_REQUEST, "not an IP address").into_response();
+    };
+    let hv = st.hv.clone();
+    let u = uuid.clone();
+    let name = blocking(move || Ok(hv.get(&u)?.name)).await.unwrap_or_else(|_| "vm".into());
+    (
+        [
+            (header::CONTENT_TYPE, "application/x-rdp".to_string()),
+            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}.rdp\"")),
+        ],
+        crate::reach::rdp_file(addr),
+    )
+        .into_response()
 }
 
 // ---- templates ----

@@ -1,0 +1,18 @@
+<section class="panel" id="vm-reach" hx-get="/vms/{{ uuid }}/reach" hx-trigger="vm-changed from:body delay:5s, every 60s" hx-swap="outerHTML">
+  <h2>Ways in</h2>
+  {% if let Some(e) = error %}<div class="notice error">{{ e }}</div>
+  {% else if !running %}<p class="muted">While the VM runs, VMpire looks for Entanglement, SSH and Remote Desktop in it.</p>
+  {% else if no_address %}<p class="muted">{% if only_user_net %}The VM uses user-mode (passt) networking, so nothing in it can be reached from the host or the network; use the console, or give it a card on a virtual network or bridge.{% else %}VMpire does not know the guest's address yet: install the guest agent (see Guest below), or use a libvirt network with DHCP.{% endif %}</p>
+  {% else %}
+    {% if !anything() %}<p class="muted">Nothing answers on Entanglement's web port ({{ crate::reach::ENTANGLEMENT_PORT }}), SSH ({{ crate::reach::SSH_PORT }}) or Remote Desktop ({{ crate::reach::RDP_PORT }}) at {{ silent.join(", ") }}. Use the console, or start one of them in the guest (and open it in the guest's firewall).</p>{% endif %}
+    <ul class="ways">
+    {% for f in found %}
+      {% if f.is_entanglement() %}<li><span class="tag">Entanglement</span> <a href="{{ f.entanglement_url() }}" target="_blank" rel="noopener">{{ f.entanglement_url() }}</a>{% if let Some(v) = f.entanglement_version() %} <span class="muted">version {{ v }}</span>{% endif %}</li>{% endif %}
+      {% if let Some(b) = f.ssh %}<li><span class="tag">SSH</span> <code>ssh {{ f.host() }}</code> <span class="muted">{{ b }}</span></li>{% endif %}
+      {% if f.rdp %}<li><span class="tag">Remote Desktop</span> <code>{{ f.host() }}:{{ crate::reach::RDP_PORT }}</code> <a class="btn small" href="/vms/{{ uuid }}/rdp?addr={{ f.addr.to_string()|urlencode }}">Download .rdp file</a></li>{% endif %}
+      {% if f.other_web() %}<li><span class="tag">HTTPS</span> <code>{{ f.host() }}:{{ crate::reach::ENTANGLEMENT_PORT }}</code> <span class="muted">a web server that is not Entanglement</span></li>{% endif %}
+    {% endfor %}
+    </ul>
+    {% if user_net %}<p class="muted">Its user-mode (passt) card cannot be reached from the host; these are on its other cards.</p>{% endif %}
+  {% endif %}
+</section>

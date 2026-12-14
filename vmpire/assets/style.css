@@ -140,3 +140,5 @@ form.form h2 { margin: 0; }
 h2.or { font-size: 15px; color: var(--muted); font-weight: 600; margin: 28px 0 10px; }
 #from-template { margin-bottom: 0; }
 .bulk { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 16px; }
+ul.ways { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+ul.ways li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

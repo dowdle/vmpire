@@ -19,7 +19,7 @@
         {% if g.interfaces.is_empty() %}<span class="muted">{% if g.from_leases %}none known (no DHCP lease from a libvirt network){% else %}none{% endif %}</span>
         {% else %}{% for n in g.interfaces %}<div><code>{{ n.addrs.join(", ") }}</code>{% if n.addrs.is_empty() %}<span class="muted">no address</span>{% endif %} <span class="muted">{{ n.name }}{% if !n.mac.is_empty() %} · {{ n.mac }}{% endif %}</span></div>{% endfor %}
         {% if g.from_leases %}<small class="muted">From the libvirt network's DHCP leases.</small>{% endif %}{% endif %}
-        {% if g.user_net %}<small class="muted">User-mode (passt) networking: the guest sees copies of the host's addresses, and cannot be reached at them from the host or the network.</small>{% endif %}
+        {% if g.user_net %}<small class="muted">Its user-mode (passt) card sees copies of the host's addresses; the guest cannot be reached at those from the host or the network.</small>{% endif %}
       </dd>
     </dl>
   {% endif %}

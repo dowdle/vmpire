@@ -26,6 +26,11 @@ pub struct GuestInfo {
     /// It has a user-mode (passt) network card: its addresses mirror the
     /// host's and cannot be reached from the host.
     pub user_net: bool,
+    /// It has network cards that are not user-mode.
+    pub other_net: bool,
+    /// Addresses the host might reach the guest at: those of network
+    /// cards that are not user-mode, IPv4 first.
+    pub reachable: Vec<std::net::IpAddr>,
 }
 
 #[derive(Debug, Clone)]
@@ -114,9 +119,27 @@ impl Hypervisor {
             let running = crate::hv::summary(&d)?.state == crate::hv::VmState::Running;
             let xml = d.xml_desc(sys::VIR_DOMAIN_XML_INACTIVE).unwrap_or_default();
             let windows = xml.contains(">windows") && xml.contains("vmpire:os");
+            // the host bridge of each card, by MAC address, from the live
+            // definition (virtual networks and bridges; not user-mode)
+            let live = d.xml_desc(0).unwrap_or_default();
+            let bridges: Vec<(String, String)> = roxmltree::Document::parse(&live)
+                .map(|doc| {
+                    doc.descendants()
+                        .filter(|n| n.has_tag_name("interface") && matches!(n.attribute("type"), Some("network") | Some("bridge")))
+                        .filter_map(|n| {
+                            let mac = n.children().find(|c| c.has_tag_name("mac"))?.attribute("address")?.to_ascii_lowercase();
+                            let br = n.children().find(|c| c.has_tag_name("source"))?.attribute("bridge")?.to_string();
+                            Some((mac, br))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
             let user_net = xml.contains("<interface type='user'") || xml.contains("<interface type=\"user\"");
+            let other_net = roxmltree::Document::parse(&xml)
+                .map(|doc| doc.descendants().any(|n| n.has_tag_name("interface") && n.attribute("type") != Some("user")))
+                .unwrap_or(false);
             if !running {
-                return Ok(GuestInfo { running: false, windows, user_net, ..Default::default() });
+                return Ok(GuestInfo { running: false, windows, user_net, other_net, ..Default::default() });
             }
             let types = sys::VIR_DOMAIN_GUEST_INFO_OS
                 | sys::VIR_DOMAIN_GUEST_INFO_HOSTNAME
@@ -129,6 +152,7 @@ impl Hypervisor {
             info.running = true;
             info.windows = windows;
             info.user_net = user_net;
+            info.other_net = other_net;
             let nics = if info.agent() {
                 d.interface_addresses(sys::VIR_DOMAIN_INTERFACE_ADDRESSES_SRC_AGENT, 0).ok()
             } else {
@@ -151,9 +175,84 @@ impl Hypervisor {
                 })
                 .filter(|n| !n.addrs.is_empty() || !info.from_leases)
                 .collect();
+            // Only addresses on the subnet the host has on that card's bridge:
+            // the guest reports its addresses itself, and must not make
+            // VMpire look at other machines.
+            let host = host_addrs();
+            let mut reachable: Vec<std::net::IpAddr> = info
+                .interfaces
+                .iter()
+                .filter_map(|n| bridges.iter().find(|b| b.0 == n.mac.to_ascii_lowercase()).map(|b| (n, &b.1)))
+                .flat_map(|(n, br)| {
+                    let nets: Vec<_> = host.iter().filter(|h| &h.0 == br).map(|h| (h.1, h.2)).collect();
+                    n.addrs
+                        .iter()
+                        .filter_map(|a| a.split('/').next()?.parse().ok())
+                        .filter(move |a| nets.iter().any(|(net, len)| a != net && same_subnet(*a, *net, *len)))
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            reachable.sort_by_key(|a: &std::net::IpAddr| a.is_ipv6());
+            reachable.dedup();
+            reachable.truncate(6);
+            info.reachable = reachable;
             Ok(info)
         })
     }
+}
+
+/// Whether `a` is on the `len`-bit network of `net`.
+pub fn same_subnet(a: std::net::IpAddr, net: std::net::IpAddr, len: u8) -> bool {
+    use std::net::IpAddr::{V4, V6};
+    match (a, net) {
+        (V4(a), V4(n)) if len <= 32 => {
+            let mask = if len == 0 { 0 } else { u32::MAX << (32 - len) };
+            u32::from(a) & mask == u32::from(n) & mask
+        }
+        (V6(a), V6(n)) if len <= 128 => {
+            let mask = if len == 0 { 0 } else { u128::MAX << (128 - len) };
+            u128::from(a) & mask == u128::from(n) & mask
+        }
+        _ => false,
+    }
+}
+
+/// The host's own addresses: (interface, address, prefix length).
+pub fn host_addrs() -> Vec<(String, std::net::IpAddr, u8)> {
+    let mut out = Vec::new();
+    let mut ifap: *mut libc::ifaddrs = std::ptr::null_mut();
+    // SAFETY: getifaddrs gives a list we only read, then free.
+    unsafe {
+        if libc::getifaddrs(&mut ifap) != 0 {
+            return out;
+        }
+        let mut p = ifap;
+        while !p.is_null() {
+            let i = &*p;
+            p = i.ifa_next;
+            if i.ifa_addr.is_null() || i.ifa_netmask.is_null() {
+                continue;
+            }
+            let name = CStr::from_ptr(i.ifa_name).to_string_lossy().into_owned();
+            match (*i.ifa_addr).sa_family as i32 {
+                libc::AF_INET => {
+                    let a = &*(i.ifa_addr as *const libc::sockaddr_in);
+                    let m = &*(i.ifa_netmask as *const libc::sockaddr_in);
+                    let addr = std::net::Ipv4Addr::from(u32::from_be(a.sin_addr.s_addr));
+                    out.push((name, addr.into(), u32::from_be(m.sin_addr.s_addr).count_ones() as u8));
+                }
+                libc::AF_INET6 => {
+                    let a = &*(i.ifa_addr as *const libc::sockaddr_in6);
+                    let m = &*(i.ifa_netmask as *const libc::sockaddr_in6);
+                    let addr = std::net::Ipv6Addr::from(a.sin6_addr.s6_addr);
+                    out.push((name, addr.into(), u128::from_be_bytes(m.sin6_addr.s6_addr).count_ones() as u8));
+                }
+                _ => {}
+            }
+        }
+        libc::freeifaddrs(ifap);
+    }
+    out
 }
 
 /// libvirt's agent errors, said plainly.
@@ -198,6 +297,13 @@ mod tests {
         assert_eq!(g.timezone.as_deref(), Some("MST (UTC-07:00)"));
         assert_eq!(g.users, vec!["LAB\\bob".to_string(), "alice".to_string()]);
         assert!(useful("192.168.122.5") && !useful("fe80::1") && !useful("127.0.0.1"));
+        let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
+        assert!(same_subnet(ip("192.168.122.194"), ip("192.168.122.1"), 24));
+        assert!(!same_subnet(ip("10.0.0.5"), ip("192.168.122.1"), 24));
+        assert!(!same_subnet(ip("192.168.123.5"), ip("192.168.122.1"), 24));
+        assert!(same_subnet(ip("fd00:1::5"), ip("fd00:1::1"), 64) && !same_subnet(ip("fd00:2::5"), ip("fd00:1::1"), 64));
+        assert!(!same_subnet(ip("fd00:1::5"), ip("192.168.122.1"), 24));
+        assert!(host_addrs().iter().any(|h| h.1 == ip("127.0.0.1") && h.2 == 8));
         assert!(agent_reason("Guest agent is not responding: QEMU guest agent is not connected").contains("not running"));
     }
 }

@@ -11,6 +11,7 @@ pub mod service_user;
 pub mod spec;
 pub mod guest;
 pub mod pools;
+pub mod reach;
 pub mod templates;
 pub mod web;
 

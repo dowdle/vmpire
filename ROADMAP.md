@@ -92,7 +92,7 @@ user manages the VMs they create and may upload ISO images.
    page says how to install `qemu-guest-agent` (Linux) or the virtio-win
    guest tools (Windows). It loads separately and refreshes, so a slow
    or missing agent never holds the page up.
-2. **Ways in.** VMpire checks from the host whether the guest answers on
+2. **Ways in** (done). VMpire checks from the host whether the guest answers on
    Entanglement's web port (8443), SSH (22) and RDP (3389), and shows
    what it finds: a link to Entanglement's page, the `ssh` command, and
    a `.rdp` file to download. Guests on user-mode (passt) networking

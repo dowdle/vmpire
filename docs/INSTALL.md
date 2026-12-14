@@ -119,6 +119,21 @@ agent inside the guest:
 Without the agent, addresses come from the DHCP leases of libvirt's
 networks when there are any.
 
+## Ways in
+
+A running VM's page also has a **Ways in** section: VMpire looks, from the
+host, for Entanglement's web page (port 8443), SSH (22) and Remote
+Desktop (3389) at the guest's addresses, and shows a link to Entanglement,
+the `ssh` command, and a `.rdp` file to download. It looks again every
+minute.
+
+- It only tries addresses on the subnet the host itself has on the VM's
+  virtual network or bridge (the guest reports its addresses, so it
+  cannot make VMpire look at other machines), and never the host's own.
+- Guests on user-mode (passt) networking cannot be reached from the host;
+  give them a card on a virtual network or bridge for these.
+- Open the service in the guest's firewall too.
+
 ## Templates
 
 A shut-off VM can be turned into a **template** from its page (*Make a
