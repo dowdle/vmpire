@@ -1,0 +1,115 @@
+# Bash completion for vmpire-admin (installed as
+# /usr/share/bash-completion/completions/vmpire-admin).
+#
+# Account and group names come from vmpire-admin itself, which can read
+# VMpire's database only as root (or as the vmpire user). For anyone else
+# only the commands and options are completed.
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Account names, or only administrators (admin) or only users (user).
+_vmpire_admin_users()
+{
+    "$1" "${@:3}" list 2>/dev/null | awk -v want="$2" 'NR > 1 && (want == "" || $2 == want) { print $1 }'
+}
+
+# Group names.
+_vmpire_admin_groups()
+{
+    "$1" "${@:2}" groups 2>/dev/null | sed -n 's/^\([^:]*\):.*/\1/p'
+}
+
+# The members of a group, or the accounts not in it (with "out").
+_vmpire_admin_members()
+{
+    local line u
+    local -A member=()
+    line=$("$1" "${@:4}" groups 2>/dev/null | grep -m1 -F -- "$2: ")
+    line=${line#*: }
+    [[ $line == "(no members)" ]] && line=
+    for u in ${line//,/ }; do
+        member[$u]=1
+    done
+    if [[ $3 == out ]]; then
+        for u in $(_vmpire_admin_users "$1" "" "${@:4}"); do
+            [[ ${member[$u]} ]] || printf '%s\n' "$u"
+        done
+    else
+        printf '%s\n' "${!member[@]}"
+    fi
+}
+
+_vmpire_admin()
+{
+    local cur prev words cword
+    _init_completion || return
+
+    if [[ $prev == --config ]]; then
+        _filedir conf
+        return
+    fi
+
+    # The words after any --config FILE, which may come anywhere.
+    local -a args=() conf=()
+    local i
+    for ((i = 1; i < cword; i++)); do
+        if [[ ${words[i]} == --config ]]; then
+            conf=(--config "${words[i + 1]}")
+            ((i++))
+        else
+            args+=("${words[i]}")
+        fi
+    done
+    local me=${words[0]} n=${#args[@]}
+
+    if ((n == 0)); then
+        local commands="add passwd level can-create remove list groups group"
+        ((${#conf[@]})) || commands+=" --config"
+        COMPREPLY=($(compgen -W "$commands" -- "$cur"))
+        return
+    fi
+
+    case ${args[0]} in
+        add)
+            # A new name first, then the flags, each once.
+            ((n == 1)) && return
+            local f left=
+            for f in --user --can-create; do
+                [[ " ${args[*]:2} " == *" $f "* ]] || left+=" $f"
+            done
+            COMPREPLY=($(compgen -W "$left" -- "$cur"))
+            ;;
+        passwd | remove)
+            ((n == 1)) && COMPREPLY=($(compgen -W "$(_vmpire_admin_users "$me" "" "${conf[@]}")" -- "$cur"))
+            ;;
+        level)
+            case $n in
+                1) COMPREPLY=($(compgen -W "$(_vmpire_admin_users "$me" "" "${conf[@]}")" -- "$cur")) ;;
+                2) COMPREPLY=($(compgen -W "admin user" -- "$cur")) ;;
+            esac
+            ;;
+        can-create)
+            case $n in
+                1) COMPREPLY=($(compgen -W "$(_vmpire_admin_users "$me" user "${conf[@]}")" -- "$cur")) ;;
+                2) COMPREPLY=($(compgen -W "yes no" -- "$cur")) ;;
+            esac
+            ;;
+        group)
+            case $n in
+                1) COMPREPLY=($(compgen -W "add remove join leave" -- "$cur")) ;;
+                2)
+                    # group add takes a new name.
+                    [[ ${args[1]} == add ]] && return
+                    COMPREPLY=($(compgen -W "$(_vmpire_admin_groups "$me" "${conf[@]}")" -- "$cur"))
+                    ;;
+                3)
+                    case ${args[1]} in
+                        join) COMPREPLY=($(compgen -W "$(_vmpire_admin_members "$me" "${args[2]}" out "${conf[@]}")" -- "$cur")) ;;
+                        leave) COMPREPLY=($(compgen -W "$(_vmpire_admin_members "$me" "${args[2]}" in "${conf[@]}")" -- "$cur")) ;;
+                    esac
+                    ;;
+            esac
+            ;;
+    esac
+} &&
+    complete -F _vmpire_admin vmpire-admin

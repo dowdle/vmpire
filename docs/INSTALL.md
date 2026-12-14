@@ -4,24 +4,32 @@ VMpire is a web interface for the KVM virtual machines on one host. It
 runs as a service, `vmpired`, under its own account (`vmpire`), talks to
 libvirt, and serves HTTPS on port 9443.
 
+This is the short version; the User's Guide (`USERS-GUIDE.md`, and the
+PDF on the releases page) covers everything, with screenshots.
+
 ## Requirements
 
 - A 64-bit x86 host with hardware virtualization (Intel VT-x or AMD-V)
   turned on in its firmware: `ls /dev/kvm` should show the device.
-- Fedora, Debian 13 or Ubuntu 24.04 or newer. (Enterprise Linux 10
-  should work with EPEL, which has noVNC, but has not been tried yet.)
+- Fedora, Enterprise Linux 10 (AlmaLinux, Rocky Linux, RHEL; with EPEL,
+  which has noVNC), Debian 13 or Ubuntu 24.04 or newer.
 - libvirt, QEMU, UEFI firmware (OVMF), swtpm (for Windows 11's TPM) and
   noVNC. The packages pull these in.
 
 ## 1. Install the package
 
-Fedora and Enterprise Linux:
+Fedora:
 
-    sudo dnf install ./vmpire-0.2.0-1.fc45.x86_64.rpm
+    sudo dnf install ./vmpire-0.2.1-1.fc45.x86_64.rpm
+
+Enterprise Linux 10 (EPEL first, for noVNC):
+
+    sudo dnf install epel-release
+    sudo dnf install ./vmpire-0.2.1-1.el10.x86_64.rpm
 
 Debian and Ubuntu:
 
-    sudo apt install ./vmpire_0.2.0-1_amd64.deb
+    sudo apt install ./vmpire_0.2.1-1_amd64.deb
 
 The package creates the `vmpire` account and adds it to the `libvirt`
 group, which is what allows it to manage VMs.
@@ -42,7 +50,8 @@ accounts on the **Users** page; `vmpire-admin` can too (`list`,
 `add NAME --user [--can-create]`, `passwd NAME`, `level NAME admin|user`,
 `can-create NAME yes|no`, `remove NAME`). The last administrator cannot be
 removed or made a user. (Run as root, vmpire-admin works
-as the `vmpire` user, so the database stays the service's.)
+as the `vmpire` user, so the database stays the service's.) Bash completes
+vmpire-admin's commands, and in a root shell account and group names too.
 
 ### Users and what they can do
 

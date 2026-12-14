@@ -3,7 +3,7 @@
 # packaging/build-rpm.sh makes both and runs rpmbuild.
 
 Name:           vmpire
-Version:        0.2.0
+Version:        0.2.1
 Release:        1%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
@@ -25,6 +25,12 @@ Requires:       qemu-kvm-core
 Requires:       edk2-ovmf
 Requires:       swtpm
 Requires:       novnc
+%if 0%{?rhel}
+# Enterprise Linux ships QEMU's virtio display (Linux VMs' video card)
+# separately; virtio-vga needs virtio-gpu too.
+Requires:       qemu-kvm-device-display-virtio-vga
+Requires:       qemu-kvm-device-display-virtio-gpu
+%endif
 Requires:       polkit
 Recommends:     libvirt-daemon-config-network
 Recommends:     passt
@@ -66,6 +72,13 @@ cargo test --release --frozen --offline
 systemd-sysusers %{_sysusersdir}/vmpire.conf >/dev/null 2>&1 || :
 systemd-tmpfiles --create %{_tmpfilesdir}/vmpire.conf >/dev/null 2>&1 || :
 %systemd_post vmpired.service
+%if 0%{?rhel}
+# libvirt does not notice QEMU modules installed after it last looked at
+# QEMU (the virtio display above): make it look again. Restarting
+# virtqemud (or libvirtd) leaves running VMs alone.
+rm -f /var/cache/libvirt/qemu/capabilities/*.xml
+systemctl try-restart virtqemud.service libvirtd.service >/dev/null 2>&1 || :
+%endif
 
 %preun
 %systemd_preun vmpired.service
@@ -79,6 +92,7 @@ systemd-tmpfiles --create %{_tmpfilesdir}/vmpire.conf >/dev/null 2>&1 || :
 %{_docdir}/%{name}/INSTALL.md
 %{_bindir}/vmpired
 %{_bindir}/vmpire-admin
+%{_datadir}/bash-completion/completions/vmpire-admin
 %{_unitdir}/vmpired.service
 %{_sysusersdir}/vmpire.conf
 %{_tmpfilesdir}/vmpire.conf
@@ -89,6 +103,14 @@ systemd-tmpfiles --create %{_tmpfilesdir}/vmpire.conf >/dev/null 2>&1 || :
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
+* Mon Dec 14 2026 VMpire developers - 0.2.1-1
+- Ways in works under the packaged service: it may now read the host's
+  own addresses (netlink), which it needs to find a VM's subnet.
+- Bash completion for vmpire-admin (commands, accounts, groups).
+- Enterprise Linux 10 packages: require QEMU's virtio display
+  (virtio-vga and virtio-gpu), which Linux VMs use, and have libvirt look
+  at QEMU again after installing.
+
 * Mon Dec 14 2026 VMpire developers - 0.2.0-1
 - Users and groups: VMpire accounts are administrators or users; users
   see the VMs assigned to them, to use or to manage; groups.

@@ -1,0 +1,1026 @@
+<p align="center"><img src="../data/logo/vmpire-wordmark-flat.png" alt="VMpire" width="520"></p>
+
+# VMpire User's Guide
+
+Version 0.2.1 · December 2026
+
+VMpire is free software under the GNU General Public License, version 3
+or later.
+
+**Contents**
+
+1. [Introduction](#1-introduction)
+2. [Installing VMpire](#2-installing-vmpire)
+3. [Firewalls and networks](#3-firewalls-and-networks)
+4. [Using the web interface](#4-using-the-web-interface)
+5. [Administrators](#5-administrators)
+6. [Templates, clones and pools](#6-templates-clones-and-pools)
+7. [Users who can create VMs](#7-users-who-can-create-vms)
+8. [Users who use VMs](#8-users-who-use-vms)
+9. [Remote desktops with Entanglement](#9-remote-desktops-with-entanglement)
+10. [Troubleshooting](#10-troubleshooting)
+11. [How it works](#11-how-it-works)
+
+---
+
+## 1. Introduction
+
+VMpire manages **KVM virtual machines** on a Linux server from a web
+browser. It is made for two kinds of machines: **server VMs** that
+administrators and developers run, and **desktop VMs** that people work in
+day to day, such as a classroom's or a team's Linux desktops.
+
+The name puts "VM" and "Empire" together. Its mascot, a penguin wearing
+an emperor's laurel wreath, holds the letters KVM: the Linux kernel's
+virtual machines are what VMpire rules over.
+
+### 1.1 What VMpire does
+
+- **Creates and runs VMs** from the browser: start, shut down, reboot,
+  pause, force off and delete; change their CPUs, memory, disks, CD and
+  network cards.
+- **Shows each VM's screen in the browser** (the *console*), from the
+  moment it is switched on: firmware, installers, and VMs whose network is
+  not working.
+- **Has its own accounts:** administrators, users who may create VMs, and
+  users who only use the VMs given to them. Groups make it easy to give a
+  whole class or team the same VMs.
+- **Turns a VM into a template** and makes new VMs from it in a moment
+  (*clones*), each storing only its own changes.
+- **Makes pools:** numbered sets of VMs from one template (`lab-01`,
+  `lab-02`, …) handed out together, for a class or a team.
+- **Knows what runs inside a VM** through the QEMU guest agent: its
+  operating system, host name, addresses and who is logged in.
+- **Finds the ways in:** whether a VM offers an **Entanglement** remote
+  desktop, SSH or Windows Remote Desktop, with a link or command for each.
+
+### 1.2 What VMpire is built from
+
+VMpire adds a web interface and permissions to the standard Linux
+virtualization stack. Every piece apart from VMpire itself comes from your
+distribution:
+
+| Piece | What it does |
+|---|---|
+| **KVM** | The Linux kernel's virtualization: VMs run at nearly the speed of the hardware. |
+| **QEMU** | Runs each VM as a process on the host: its virtual hardware, disks and screen. |
+| **libvirt** | Defines, starts and stops VMs and looks after their storage and networks. It is the record of the VMs: other tools such as `virsh`, virt-manager and Cockpit see the same VMs. |
+| **OVMF** and **swtpm** | UEFI firmware (with Secure Boot) and a software TPM, which Windows 11 needs. |
+| **vmpired** | VMpire's service, written in Rust. It serves the web interface over HTTPS, checks who may do what, and talks to libvirt. |
+| **SQLite** | VMpire's own small database, inside vmpired: accounts, groups, roles, templates and pools. |
+| **noVNC** | Shows a VM's screen in the browser (the console). |
+| **vmpire-admin** | Manages accounts and groups from a shell. |
+| **QEMU guest agent** | Runs inside a VM and tells VMpire about the guest. Optional. |
+| **Entanglement** | A remote desktop for Linux, installed inside desktop VMs. Optional; a separate project. |
+
+### 1.3 How it works, in short
+
+You log in to VMpire's web page on the host (port 9443). VMpire asks
+libvirt for the VMs and shows you the ones you may see; when you click a
+button, VMpire checks your role on that VM and asks libvirt to do it. The
+console comes to your browser through VMpire, so a VM's screen is never
+open on the network.
+
+Inside a VM, people work as on any computer: they log in to its desktop
+through **Entanglement** (or Remote Desktop for Windows, or SSH), straight
+to the VM. VMpire shows them where to connect.
+
+Templates are read-only disk images; a VM made from one gets a small disk
+of its own that stores only what it changes. A pool is a set of such VMs.
+
+[Section 11](#11-how-it-works) explains all of this in more depth.
+
+### 1.4 Who does what
+
+VMpire has three kinds of people, and this guide has a section for each:
+
+- **Administrators** ([section 5](#5-administrators)) see and manage every
+  VM, the ISO images, the accounts, groups, templates and pools.
+- **Users who can create VMs** ([section 7](#7-users-who-can-create-vms)),
+  such as developers, make VMs (from ISO images or templates) and manage
+  them, decide who else may use them, and make templates from them.
+- **Users** ([section 8](#8-users-who-use-vms)), such as students, see
+  only the VMs given to them. They start and stop them, open their console
+  and connect to their desktops.
+
+On each VM, a user either **uses** it or **manages** it:
+
+| Role | May |
+|---|---|
+| **uses it** | open the console; start, shut down, reboot, pause, resume and force off the VM |
+| **manages it** | all of that, and change its hardware and CD, reset it to its template, delete it, and choose who uses it; make a template from it, if they may create VMs |
+
+Roles can be given to a user or to a **group**; a user's role is the
+strongest of their own and their groups'. A role on a **pool** is that
+role on every VM in it.
+
+### 1.5 System requirements
+
+**The host** (the computer that runs the VMs and VMpire):
+
+- A 64-bit x86 processor (Intel or AMD) with virtualization turned on in
+  its firmware (Intel VT-x or AMD-V). `ls /dev/kvm` should show the
+  device.
+- Memory for the host (about 2 GiB) plus what the VMs are given. A Linux
+  desktop VM is comfortable with 4 GiB, a small server VM with 1 to 2 GiB,
+  Windows 11 with 4 to 8 GiB.
+- Disk space under `/var/lib/libvirt/images` for VM disks, templates and
+  ISO images. Disks are qcow2 files that grow as they are used, and VMs
+  made from a template share its image: a pool of 20 desktops needs the
+  template's size plus each VM's changes, not 20 full copies.
+- About 15 MB for VMpire itself; the package manager installs libvirt,
+  QEMU, OVMF, swtpm and noVNC.
+
+**The people using it:** a current web browser (Firefox, Chrome,
+Chromium, Edge or Safari). Nothing is installed on their computers. For
+remote desktops they use Entanglement's web page or its client (see
+[section 9](#9-remote-desktops-with-entanglement)).
+
+### 1.6 Supported systems
+
+| System | Package | Tested |
+|---|---|---|
+| **Fedora** | `vmpire-0.2.1-1.fc45.x86_64.rpm` | Fedora 45 |
+| **Enterprise Linux 10** (RHEL 10, AlmaLinux 10, Rocky Linux 10) | `vmpire-0.2.1-1.el10.x86_64.rpm` | AlmaLinux 10.3 |
+| **Debian 13** | `vmpire_0.2.1-1_amd64.deb` | Debian 13 |
+| **Ubuntu 24.04 LTS or newer** | `vmpire_0.2.1-1_amd64.deb` (the Debian package) | not yet |
+
+Enterprise Linux 10 needs **EPEL** for noVNC. Enterprise Linux 9 is not
+supported. The packages are on the project's releases page:
+https://github.com/dowdle/vmpire/releases
+
+---
+
+## 2. Installing VMpire
+
+Install VMpire on the host. All commands run as an administrator of the
+host, with `sudo`.
+
+### 2.1 Install the package
+
+**Fedora:**
+
+```
+sudo dnf install ./vmpire-0.2.1-1.fc45.x86_64.rpm
+```
+
+**Enterprise Linux 10** (turn on EPEL first, for noVNC):
+
+```
+sudo dnf install epel-release
+sudo dnf install ./vmpire-0.2.1-1.el10.x86_64.rpm
+```
+
+**Debian and Ubuntu:**
+
+```
+sudo apt install ./vmpire_0.2.1-1_amd64.deb
+```
+
+The package manager installs libvirt, QEMU, OVMF, swtpm and noVNC with
+it. The package creates the `vmpire` account, which the service runs as,
+and puts it in the `libvirt` group, which lets it manage VMs.
+
+### 2.2 Make sure libvirt runs
+
+Debian and Ubuntu start libvirt when it is installed. On Fedora and
+Enterprise Linux, turn it on:
+
+```
+sudo systemctl enable --now virtqemud.socket virtstoraged.socket virtnetworkd.socket
+```
+
+libvirt's **default** network (NAT, `192.168.122.0/24`) gives VMs
+internet access through the host. Start it, and have it start with the
+host:
+
+```
+sudo virsh net-start default
+sudo virsh net-autostart default
+```
+
+(On Fedora and Enterprise Linux it is in the package
+`libvirt-daemon-config-network`, which VMpire's package suggests.)
+
+### 2.3 Create the first administrator
+
+VMpire's accounts are its own; they have nothing to do with the host's
+Linux accounts. Create the first administrator from a shell:
+
+```
+sudo vmpire-admin add alice
+```
+
+It asks for the password twice. Later accounts can be made in the web
+interface (*Users*), or with `vmpire-admin` ([section 5.9](#59-vmpire-admin-and-tab-completion)).
+
+### 2.4 Start VMpire
+
+```
+sudo systemctl enable --now vmpired
+```
+
+On its first start, vmpired:
+
+- creates three libvirt storage pools: **vmpire-images** for VM disks
+  (`/var/lib/libvirt/images/vmpire`), **vmpire-iso** for installation ISO
+  images (`/var/lib/libvirt/images/vmpire-iso`) and **vmpire-templates**
+  for templates (`/var/lib/libvirt/images/vmpire-templates`);
+- makes a **self-signed certificate** for its web page (in
+  `/var/lib/vmpire`), unless you give it your own
+  ([section 5.10](#510-settings)).
+
+Check that it runs:
+
+```
+systemctl status vmpired
+journalctl -u vmpired
+```
+
+The log says which libvirt it connected to, how many VMs it found, and
+the address it listens on.
+
+### 2.5 Upgrading and removing
+
+Upgrading the package restarts vmpired if it runs; VMs keep running. Its
+database is upgraded on the first start.
+
+Removing the package stops the service. VMs, their disks and the storage
+pools stay: they belong to libvirt. On Debian and Ubuntu, `sudo apt purge
+vmpire` also removes `/etc/vmpire` and `/var/lib/vmpire` (VMpire's
+accounts and certificate).
+
+---
+
+## 3. Firewalls and networks
+
+### 3.1 Open VMpire's port
+
+VMpire's web interface is on **TCP port 9443** (HTTPS).
+
+**firewalld** (Fedora, Enterprise Linux): the package includes a
+firewalld service called `vmpire`:
+
+```
+sudo firewall-cmd --permanent --add-service=vmpire
+sudo firewall-cmd --reload
+```
+
+**ufw** (Ubuntu): `sudo ufw allow 9443/tcp`
+
+**Debian** has no firewall unless you installed one; open 9443/tcp in
+yours if you did.
+
+Only port 9443 is needed for VMpire, consoles included: the console's
+picture comes through VMpire's own connection, and no VNC port is opened.
+
+### 3.2 How people reach the VMs
+
+The console needs nothing more. To log in to a VM's desktop with
+Entanglement, or to it with SSH or Remote Desktop, people connect
+**straight to the VM**, so the VM must be reachable from their computers.
+That depends on its network card:
+
+| Network | VMs get | Reachable from |
+|---|---|---|
+| **libvirt's default network** (NAT) | an address on `192.168.122.0/24`, internet access through the host | the host only |
+| **A bridged network** (see below) | an address on your LAN from its DHCP server | the whole LAN |
+| **User-mode (passt)** | outgoing access only, with no setup | nowhere: use the console |
+
+For desktop VMs that people log in to from their own computers, use a
+**bridged network**. With the default network only the host itself can
+reach the VMs, which is fine for servers reached through the console or
+for testing.
+
+### 3.3 A bridged network
+
+A bridge connects VMs to the host's network as if they were plugged into
+the same switch. Make it once, as root, on the host. With
+NetworkManager (Fedora, Enterprise Linux, Ubuntu desktop; the network
+card here is `enp3s0`):
+
+```
+sudo nmcli connection add type bridge ifname br0 con-name br0 stp no
+sudo nmcli connection add type bridge-slave ifname enp3s0 master br0
+sudo nmcli connection up br0
+```
+
+The host's address moves to `br0` (from DHCP, as before, or set it on
+`br0`). Do this from the host's own console, not over SSH: the network
+drops for a moment. Then tell libvirt about the bridge, as a network
+called `lan`:
+
+```
+cat > lan.xml <<'EOF'
+<network>
+  <name>lan</name>
+  <forward mode="bridge"/>
+  <bridge name="br0"/>
+</network>
+EOF
+sudo virsh net-define lan.xml
+sudo virsh net-autostart lan
+sudo virsh net-start lan
+```
+
+VMpire's network choices now include **Virtual network: lan**: pick it
+for new VMs, or add a card on it to existing ones.
+
+### 3.4 Firewalls inside the VMs
+
+A VM's own firewall must allow what people connect to: Entanglement's
+web page (8443/tcp), SSH (22/tcp) or Remote Desktop (3389/tcp). For
+example, in a Fedora VM with firewalld:
+
+```
+sudo firewall-cmd --permanent --add-port=8443/tcp --add-service=ssh
+sudo firewall-cmd --reload
+```
+
+Entanglement's own guide lists everything its server and clients need.
+
+---
+
+## 4. Using the web interface
+
+### 4.1 Logging in
+
+Browse to the host's name or address on port 9443:
+
+**`https://vmhost.example.org:9443/`**
+
+With the self-signed certificate, the browser warns the first time that
+the connection is not private. Check the certificate's fingerprint against
+the one on the host before accepting it:
+
+```
+sudo openssl x509 -in /var/lib/vmpire/vmpire.crt -noout -fingerprint -sha256
+```
+
+A certificate browsers trust (from Let's Encrypt or your organization)
+avoids the warning: see [section 5.10](#510-settings).
+
+<p align="center"><img src="images/login.png" alt="The login page" width="420"></p>
+
+Enter your VMpire user name and password and click **Log in**. VMpire
+remembers the login in this browser until you log out.
+
+### 4.2 Around the pages
+
+The bar at the top has the pages you may use, the host's name, your user
+name (it opens **My account**) and **Log out**.
+
+![The VM list, as an administrator sees it](images/vms.png)
+
+- **Virtual machines:** the VMs you may see, with their state and buttons
+  to control them. Click a VM's name for its page.
+- **Pools**, **Templates**, **ISO images**, **Users** and **Groups**: for
+  administrators; users who can create VMs see Templates and ISO images
+  too.
+
+The VM list updates itself every few seconds: a VM that someone else
+starts turns green without reloading.
+
+### 4.3 Your account
+
+**My account** (click your name) shows your level and whether you can
+create VMs, and changes your password. Changing it logs you out
+everywhere else.
+
+![My account](images/account.png)
+
+---
+
+## 5. Administrators
+
+Administrators see every VM on the host, including ones made with
+virt-manager, Cockpit or `virsh`, and can do everything.
+
+### 5.1 ISO images
+
+Installation media live on the **ISO images** page. **Upload an ISO**
+sends one from your computer (it can take a while for large images); an
+administrator can also copy ISO files straight into
+`/var/lib/libvirt/images/vmpire-iso` on the host. **Delete** removes one.
+
+![ISO images](images/isos.png)
+
+### 5.2 Creating a VM
+
+**New VM** on the Virtual machines page opens the form:
+
+![The New VM form, for Windows 11](images/new-vm.png)
+
+- **Name:** letters, digits and `. _ -`.
+- **Operating system** picks suitable virtual hardware:
+  - **Linux:** virtio disk, network and video (fast, and built into
+    Linux).
+  - **Windows 11 / Server 2025:** UEFI with Secure Boot and a TPM 2.0,
+    always; Hyper-V enlightenments; a SATA disk, an e1000e network card
+    and VGA video, which Windows installs without extra drivers.
+  - **Windows 10 / older Windows Server:** the same without the TPM
+    requirement.
+  - **Other:** plain, widely supported hardware.
+- **Firmware:** UEFI, UEFI with Secure Boot, or BIOS (legacy).
+- **CPUs**, **Memory** and **Disk** (GiB). The disk is a qcow2 file that
+  grows as it is used.
+- **Network:** one of libvirt's networks ([section 3.2](#32-how-people-reach-the-vms)),
+  user-mode (passt), or none.
+- **Install from:** an ISO image, or none.
+- **Add a TPM 2.0** (for other systems that want one) and **Start it
+  after creating**.
+
+**Create VM** makes it and opens its page. Open the console to run the
+installer.
+
+The same page has **From a template** at the top once there are
+templates ([section 6](#6-templates-clones-and-pools)).
+
+### 5.3 A VM's page
+
+Click a VM's name to open its page:
+
+![A running VM's page](images/vm-top.png)
+
+At the top are the VM's state and buttons: **Console**, **Shut down**
+(asks the guest to shut down, like a power button), **Reboot**,
+**Pause** (freezes it; **Resume** continues), and **Force off** (pulls
+the plug; unsaved work in the VM is lost). A shut-off VM has **Start**.
+
+Below them:
+
+- **Ways in** and **Guest:** what VMpire learns about the running guest
+  ([section 5.5](#55-guest-information-and-ways-in)).
+- **Overview:** the operating system type, firmware, machine type, TPM
+  and UUID; for a clone, the template it was made from.
+- **CPUs and memory**, with **Start this VM when the host starts**
+  (autostart).
+- **Disks and CD:** each disk's file, size and space used. **Grow to**
+  makes a disk bigger (grow the partition inside the guest afterwards);
+  **Add disk** adds one; **Remove** detaches one. The CD drive takes any
+  ISO image (**Insert**, **Eject**). **Boot from** chooses the disk or
+  the CD first.
+- **Network:** the VM's network cards, with **Add** and **Remove**.
+- **Access:** who uses or manages it ([section 5.8](#58-access-to-a-vm)).
+
+![Hardware settings](images/hardware.png)
+
+On a running VM, the CD and adding a virtio disk take effect at once;
+CPU and memory changes, and most others, when the VM is next started.
+VMpire's message after each change says which.
+
+A shut-off VM's page also has **Make a template**
+([section 6.2](#62-making-a-template)) and **Delete VM**, which can also
+delete its disk images (only those in VMpire's storage; disks elsewhere
+are never deleted).
+
+### 5.4 The console
+
+**Console** opens the VM's screen in a new browser tab. Click into it to
+type; the bar at the top has **Ctrl+Alt+Del**, **Scale to window**,
+**Full screen** and **Reconnect**.
+
+![The console of a desktop VM at its login screen](images/console.jpg)
+
+The console works from power-on, so it shows firmware, installers, and
+VMs whose network is not working. It is a console, not a remote desktop:
+it has no sound and no clipboard, and it shows the VM's own screen (a
+desktop VM's login screen). For working in a desktop, use Entanglement
+([section 9](#9-remote-desktops-with-entanglement)). Server VMs without a
+desktop show their text console:
+
+![A server VM's console](images/console-server.png)
+
+### 5.5 Guest information and Ways in
+
+When the **QEMU guest agent** runs inside a VM, the **Guest** section
+shows what the guest itself reports: its operating system and version,
+kernel, host name, time zone, who is logged in, and its network
+addresses.
+
+![Guest information](images/guest.png)
+
+VMs that VMpire creates have the agent's channel; install the agent in
+the guest:
+
+- **Linux:** `sudo dnf install qemu-guest-agent` or `sudo apt install
+  qemu-guest-agent`, then `sudo systemctl enable --now qemu-guest-agent`
+  (most cloud and live images have it already).
+- **Windows:** the virtio-win guest tools, which include the agent.
+
+Without the agent, addresses come from libvirt's DHCP leases when the VM
+is on one of libvirt's NAT networks.
+
+**Ways in** looks, from the host, at the guest's addresses for
+**Entanglement**'s web page (port 8443), **SSH** (22) and **Remote
+Desktop** (3389), and shows a link to Entanglement with its version, the
+`ssh` command, or a `.rdp` file to download. It looks again every minute.
+
+![Ways in: Entanglement and SSH found in a desktop VM](images/ways-in.png)
+
+VMpire only looks at addresses on the subnet the host itself has on the
+VM's network or bridge, and never at the host's own addresses: the guest
+reports its addresses itself, and must not be able to make VMpire look
+at other machines. Guests on user-mode (passt) networking cannot be
+reached from the host at all.
+
+### 5.6 Users
+
+The **Users** page lists the accounts, their groups and VMs, and adds
+new ones:
+
+![Users](images/users.png)
+
+- **Add a user:** a user name, a password, the **level** (Administrator
+  or User) and, for users, **Can create VMs**.
+- Change a user's level, whether they can create VMs, or set a new
+  password (**Set**) in their row. A new password ends that user's
+  sessions.
+- **Remove** deletes an account. The last administrator cannot be
+  removed or made a user.
+
+### 5.7 Groups
+
+The **Groups** page makes groups and adds and removes their members.
+Give a group a role on a VM or a pool, and every member has it.
+
+![Groups](images/groups.png)
+
+### 5.8 Access to a VM
+
+A VM's **Access** section lists who uses or manages it, and assigns
+users and groups. Here `carol` uses `carol-desktop`:
+
+![Access](images/access.png)
+
+Administrators may give either role. A user who manages a VM may give
+others the **uses it** role. A VM that belongs to a pool can still be
+assigned on its own page, for one person's desktop, for example.
+
+### 5.9 vmpire-admin and tab completion
+
+`vmpire-admin` manages accounts and groups from a shell on the host. Run
+it as root (`sudo`); it works on vmpired's database as the `vmpire`
+user, while the service runs.
+
+| Command | Does |
+|---|---|
+| `vmpire-admin list` | lists the accounts |
+| `vmpire-admin add NAME` | adds an administrator (asks for the password) |
+| `vmpire-admin add NAME --user [--can-create]` | adds a user (who may create VMs, with `--can-create`) |
+| `vmpire-admin passwd NAME` | sets a new password and ends that user's sessions |
+| `vmpire-admin level NAME LEVEL` | makes an account an administrator (`admin`) or a user (`user`) |
+| `vmpire-admin can-create NAME yes` | lets a user create VMs (`no` stops them) |
+| `vmpire-admin remove NAME` | deletes an account |
+| `vmpire-admin groups` | lists the groups and their members |
+| `vmpire-admin group add NAME` | makes a group |
+| `vmpire-admin group remove NAME` | deletes a group (its members keep their accounts) |
+| `vmpire-admin group join GROUP USER` | puts a user in a group |
+| `vmpire-admin group leave GROUP USER` | takes a user out of a group |
+
+The password is read from the terminal, or from standard input when that
+is not a terminal, which allows scripts:
+
+```
+printf '%s\n' 'a long password' | sudo vmpire-admin add dave --user
+```
+
+`--config FILE` (anywhere on the line) uses another settings file.
+
+**Tab completion.** The package installs bash completion for
+`vmpire-admin` (with the `bash-completion` package, which most systems
+have). Press **Tab** twice to see what can come next: first the
+commands, then, after a command, its choices:
+
+![Tab completion: the commands, then the group commands](images/tab-completion.png)
+
+It completes:
+
+- the commands and `--config` (with file names after it);
+- account names after `passwd`, `remove` and `level`, and only users
+  (not administrators) after `can-create`;
+- `admin user` after `level NAME`, and `yes no` after `can-create NAME`;
+- `--user` and `--can-create` after `add NAME`, each once;
+- group names after `group remove`, `join` and `leave`; after
+  `group join GROUP` the accounts not in that group, and after
+  `group leave GROUP` its members.
+
+Account and group names come from VMpire's database, which only root can
+read, so they are completed in a root shell (`sudo -i`). With `sudo
+vmpire-admin`, the shell completes as you, and offers the commands and
+options only.
+
+### 5.10 Settings
+
+`/etc/vmpire/vmpire.conf` lists every setting with its default. After
+changing it, `sudo systemctl restart vmpired`.
+
+- **Your own certificate:** set `certificate` and `key` to PEM files the
+  `vmpire` user can read.
+- **Another port or address:** `port` and `listen`. Ports below 1024 are
+  not allowed for the service's account.
+- **Other storage folders:** `images_dir`, `iso_dir` and `templates_dir`.
+  They become the storage pools the first time vmpired starts with them.
+  QEMU must be able to reach them, and with SELinux they need the label
+  for VM images (folders under `/var/lib/libvirt/images` have it). An
+  existing pool keeps its folder: to move one, remove the pool first
+  (`virsh pool-destroy vmpire-iso; virsh pool-undefine vmpire-iso`).
+- **libvirt:** `libvirt_uri` (default `qemu:///system`).
+
+### 5.11 VMs that existed before VMpire
+
+VMpire lists and manages every VM libvirt has on the system connection,
+including ones made with virt-manager or Cockpit. Only administrators
+see them until someone is given a role. VMpire never deletes disks
+outside its own storage, even when such a VM is deleted with its disks.
+
+---
+
+## 6. Templates, clones and pools
+
+A **template** is a VM turned into read-only disk images. VMs made from
+it, called **clones** here, start as exact copies of it, are ready in a
+moment, and store only their own changes. A **pool** is a numbered set of
+clones handed out together.
+
+### 6.1 Preparing a VM to become a template
+
+Install and set up the VM as every copy should be: updates, software,
+Entanglement for desktops ([section 9.1](#91-entanglement-in-a-vm-or-template)),
+the guest agent. Then **generalize** it, or every copy will share its
+identity (machine ID, SSH host keys, Windows' security identifier):
+
+- **Windows:** run `C:\Windows\System32\Sysprep\sysprep.exe /generalize
+  /oobe /shutdown` inside the VM. It shuts down when it is done. Each copy
+  runs Windows' first-start setup.
+- **Linux:** shut the VM down and, on the host, run
+  `sudo virt-sysprep -d NAME` (package `guestfs-tools` or
+  `libguestfs-tools`). It clears the machine ID, SSH host keys, logs and
+  more. Without it, at least empty `/etc/machine-id` and remove
+  `/etc/ssh/ssh_host_*` inside the VM before shutting it down. A
+  cloud-init image can use `sudo cloud-init clean --logs --machine-id`.
+
+### 6.2 Making a template
+
+On the shut-off VM's page, type a **Template name** and click **Make a
+template**:
+
+![Making a template from a shut-off VM](images/make-template.png)
+
+VMpire copies the VM's disks into the template store as read-only base
+images (compacting them on the way) and removes the VM itself. The
+template keeps the VM's hardware: CPUs, memory, firmware, TPM, disk and
+network card models.
+
+Administrators can do this with any VM; users who can create VMs, with
+VMs they manage. The **Templates** page lists the templates, their
+hardware and which VMs use them:
+
+![Templates](images/templates.png)
+
+**Delete** removes a template that no VM uses (administrators may delete
+any; others the ones they made).
+
+### 6.3 VMs from a template (clones)
+
+**New VM** on the Templates page, or **From a template** on the New VM
+page, makes a VM from a template:
+
+![A new VM from a template](images/new-from-template.png)
+
+It is ready in a moment, whatever the template's size: each of its disks
+is a small qcow2 file on top of the template's image, holding only what
+this VM changes. It gets its own UUID, MAC addresses, UEFI variables and
+TPM. Its page says which template it was made from:
+
+![A clone's page, with Reset to template](images/clone-top.png)
+
+**Reset to template** (for those who manage the VM, while it is shut
+off) throws away the VM's changes to its template disks and gives it the
+template's state again; its size, any disks added later, its UEFI
+variables and TPM are kept. That is handy for classrooms, tests and
+demonstrations.
+
+A template cannot be deleted while VMs use it, and a clone cannot itself
+become a template.
+
+### 6.4 Pools
+
+A **pool** (the **Pools** page, administrators only) makes a numbered
+set of clones in one step: a pool named `lab` with 3 VMs has `lab-01`,
+`lab-02` and `lab-03`.
+
+![Making a pool of 3 VMs](images/pool-new.png)
+
+Choose a name, a template, how many VMs and whether to start them, and
+click **Create pool**. The Pools page lists the pools:
+
+![Pools](images/pools.png)
+
+The pool's page controls all its VMs together:
+
+![A pool's page](images/pool.png)
+
+- **Start all**, **Shut down all**, **Force off all**, and **Reset all to
+  template** (the shut-off ones).
+- **Size:** growing adds VMs with the lowest free numbers (filling gaps);
+  shrinking deletes the highest-numbered ones with their disks (they must
+  be shut off).
+- **Access:** a role on the pool is that role on each of its VMs. Here
+  the group `class` uses every VM in `lab`. Single pool VMs can still be
+  assigned on their own pages.
+- **Delete pool** deletes the pool with all its VMs and their disks (all
+  shut off).
+
+### 6.5 Example: a classroom
+
+1. Make a desktop VM, install Entanglement and the class's software, and
+   generalize it ([section 6.1](#61-preparing-a-vm-to-become-a-template)).
+2. Make it a template called `class-desktop`.
+3. Make a group `class` with the students (**Groups** page, or
+   `vmpire-admin group add class` and `group join`).
+4. Make a pool `lab` from `class-desktop`, one VM per student, on a
+   bridged network ([section 3.3](#33-a-bridged-network)), and give the
+   group `class` the role **use the VMs**.
+5. For one VM per person, assign each student their own VM on its page
+   instead (`lab-01` to carol, `lab-02` to dave, …).
+6. After the course, **Shut down all** and **Reset all to template**: the
+   next class starts fresh.
+
+Each student also needs an account **inside** the VMs to log in to the
+desktop (VMpire's accounts are separate from the guests' accounts): put
+the accounts in the template, or use central logins (FreeIPA, LDAP,
+Active Directory) in the template.
+
+---
+
+## 7. Users who can create VMs
+
+A user an administrator has allowed to **create VMs** (*Can create VMs*
+on the Users page, or `vmpire-admin can-create NAME yes`) gets the **New
+VM** button and the **Templates** and **ISO images** pages. Here `bob`,
+a developer, has made `web-01` from a template:
+
+![bob's VMs](images/bob-vms.png)
+
+Such a user:
+
+- **creates VMs**, from ISO images or templates
+  ([section 5.2](#52-creating-a-vm) and [section 6.3](#63-vms-from-a-template-clones)),
+  and **manages** each VM they create;
+- **uploads ISO images**;
+- changes the hardware of the VMs they manage, resets them to their
+  template and deletes them;
+- gives other users or groups the role **uses it** on the VMs they
+  manage (in the Access section);
+- **makes templates** from the VMs they manage, and deletes the templates
+  they made.
+
+They see only their own VMs and those assigned to them; not other
+people's VMs, the accounts, or pools.
+
+---
+
+## 8. Users who use VMs
+
+Most people only **use** VMs: the ones an administrator (or a VM's
+manager) has given them, directly, through a group or through a pool.
+After logging in, carol sees her desktop VM and the class's pool VMs, and
+nothing else:
+
+![carol's VMs](images/carol-vms.png)
+
+### 8.1 Starting and stopping
+
+The buttons on each row, and on the VM's page, **Start**, **Shut down**,
+**Reboot**, **Pause** and **Force off** the VM. Use **Shut down** when
+you can: it asks the system inside to shut down cleanly. **Force off**
+is for a VM that does not respond.
+
+### 8.2 The VM's page
+
+A user sees the VM's ways in, guest information and hardware, without
+the controls for changing them:
+
+![A VM's page, for a user who uses it](images/carol-vm.png)
+
+### 8.3 Connecting
+
+- **The console** (**Console**): the VM's screen in the browser, always
+  available while it runs ([section 5.4](#54-the-console)). Good for
+  starting up and for problems; not for daily work.
+- **Entanglement:** the link under **Ways in** opens the VM's
+  Entanglement web page; log in with your account **on the VM** and your
+  desktop opens in the browser ([section 9](#9-remote-desktops-with-entanglement)).
+  The Entanglement client connects to the same address.
+- **SSH:** the command under Ways in, such as `ssh 192.168.122.142`.
+- **Remote Desktop** (Windows VMs): download the `.rdp` file under Ways
+  in and open it with a Remote Desktop client.
+
+Your VMpire password and your account inside the VM are separate, unless
+your administrator set them up to match.
+
+---
+
+## 9. Remote desktops with Entanglement
+
+**Entanglement** is a remote desktop for Linux, a separate free software
+project by the same authors: each person gets their own GNOME or KDE
+Plasma desktop on a Linux computer, from its client or a web browser, with
+sound, copy and paste, shared folders and resizing. Installed in desktop
+VMs, it is how people work in them; VMpire finds it and links to it.
+
+### 9.1 Entanglement in a VM or template
+
+Inside the VM (a Linux desktop VM with GNOME or KDE Plasma, Fedora,
+Enterprise Linux or Debian), install the Entanglement server and,
+optionally, its web access, and start the SSH server, which Entanglement
+uses for logins:
+
+```
+sudo dnf install ./entanglement-server-0.2.1-1.fc45.x86_64.rpm \
+                 ./entanglement-web-0.2.1-1.fc45.x86_64.rpm
+sudo systemctl enable --now sshd entanglement-web
+```
+
+Open its ports in the VM's firewall ([section 3.4](#34-firewalls-inside-the-vms))
+and install the guest agent ([section 5.5](#55-guest-information-and-ways-in)).
+Entanglement's User's Guide has the details for each system.
+
+Do this in a template's VM before making the template, and every VM made
+from it has Entanglement.
+
+### 9.2 Finding it in VMpire
+
+While the VM runs, its **Ways in** section shows **Entanglement** with
+the address of its web page and its version (VMpire asks Entanglement's
+web service for its `/about.json`). Older Entanglement versions show
+without a version.
+
+![Ways in shows Entanglement 0.2.1](images/ways-in.png)
+
+### 9.3 Connecting
+
+Click the link (the browser warns about Entanglement's self-signed
+certificate the first time). Entanglement's page shows the VM's address;
+log in with an account **on the VM**:
+
+<p align="center"><img src="images/entanglement-login.jpg" alt="Entanglement's login page in the VM" width="300"></p>
+
+Your desktop opens in the browser tab and follows the size of the window:
+
+![carol's GNOME desktop in carol-desktop, through Entanglement](images/entanglement-session.jpg)
+
+The session keeps running when you close the tab, and the Entanglement
+client (`entanglement-connect`) connects to the same session at the VM's
+address. Entanglement's User's Guide explains its client, menu, sound,
+clipboard and shared folders.
+
+The link works from wherever the VM can be reached: anywhere on the LAN
+for a VM on a bridged network, only on the host itself for one on the
+default NAT network ([section 3.2](#32-how-people-reach-the-vms)).
+
+### 9.4 Windows VMs
+
+Entanglement is for Linux. Windows VMs use the console and Windows' own
+**Remote Desktop**: turn it on in the VM (*Settings → System → Remote
+Desktop*; Windows Pro, Enterprise or Server), and **Ways in** offers an
+`.rdp` file.
+
+---
+
+## 10. Troubleshooting
+
+- **"authentication unavailable" or "permission denied" connecting to
+  libvirt:** the `vmpire` account must be in the `libvirt` group
+  (`id vmpire`). If you added it by hand, restart vmpired.
+- **The page does not open:** is vmpired running (`systemctl status
+  vmpired`), and is port 9443 open in the host's firewall
+  ([section 3.1](#31-open-vmpires-port))?
+- **The console says it cannot connect:** the VM must be running. The
+  console needs the `novnc` package; vmpired warns in its log when it is
+  missing. A black console with "Display output is not active" is a guest
+  that has blanked its screen: press a key in it.
+- **Creating a Windows 11 VM fails:** it needs UEFI firmware with Secure
+  Boot (`edk2-ovmf` or `ovmf`) and `swtpm`.
+- **"does not support video model 'virtio'" (Enterprise Linux):** QEMU's
+  virtio display packages are missing; the EL10 package requires
+  `qemu-kvm-device-display-virtio-vga` and `-virtio-gpu`. If you
+  installed them by hand, restart libvirt (`sudo systemctl restart
+  virtqemud`).
+- **ISO uploads fail:** the ISO folder must belong to the `vmpire` user
+  (`ls -ld /var/lib/libvirt/images/vmpire-iso`).
+- **Guest shows nothing:** the guest agent is not running in the VM
+  ([section 5.5](#55-guest-information-and-ways-in)). It starts a minute
+  or so after the guest boots.
+- **Ways in finds nothing:** the service must listen in the guest and its
+  firewall must allow it; the VM must be on a libvirt network or bridge
+  (not user-mode); and VMpire must know an address (the guest agent, or
+  DHCP on a NAT network).
+- **Ways in finds Entanglement, but the link does not open:** your
+  computer cannot reach the VM's address; a VM on the default NAT network
+  is reachable only from the host ([section 3.2](#32-how-people-reach-the-vms)).
+- **Making a template fails:** the VM must be shut off, and may not be a
+  clone itself.
+- **Logs:** `journalctl -u vmpired`, and libvirt's own logs in
+  `/var/log/libvirt/qemu/` for a VM that will not start.
+
+---
+
+## 11. How it works
+
+This section explains what happens behind the pages, for administrators
+who want to know.
+
+### 11.1 The pieces
+
+![How the pieces fit together](images/architecture.png)
+
+**vmpired** is a single Rust program. It runs as the `vmpire` user, which
+is in the `libvirt` group; systemd starts it with a strict sandbox (no
+new privileges, a read-only system, only the folders it needs). It
+serves:
+
+- the **web pages**, built on the server (axum and askama) and updated in
+  place with htmx, over HTTPS (rustls); there is no JavaScript framework
+  and no separate web server;
+- a **WebSocket** for each open console.
+
+**libvirt** is the record of the VMs: their definitions, state, storage
+pools and networks. VMpire reads them from libvirt each time and keeps no
+copy, so VMs changed with `virsh`, virt-manager or Cockpit show their
+current state. VMpire adds a little metadata to the VMs it makes (in
+libvirt's own XML: the template a clone came from).
+
+**VMpire's database** (`/var/lib/vmpire/vmpire.db`, SQLite) holds only
+what libvirt does not: accounts (with Argon2 password hashes), login
+sessions, groups, roles on VMs and pools, templates and pools.
+
+### 11.2 A click, from browser to VM
+
+1. The browser sends the request with the login cookie and a token that
+   protects against cross-site requests.
+2. vmpired finds the session and works out the user's role on that VM:
+   the strongest of their own role, their groups' roles and the roles on
+   a pool the VM belongs to. Administrators manage everything.
+3. If the role allows it, vmpired asks libvirt (through its local socket)
+   to start, stop or change the VM; QEMU does the work.
+4. The page section is sent back and replaced in place; other people's
+   VM lists show the change within a few seconds.
+
+### 11.3 Storage, templates and clones
+
+Every VM disk is a **qcow2** file. A new VM's disk starts almost empty
+and grows as the guest writes.
+
+**Making a template** copies each disk, compacted, into
+`/var/lib/libvirt/images/vmpire-templates` and makes the copy read-only.
+**A clone's disk** is a new qcow2 file whose *backing file* is the
+template's image: reads of unchanged data come from the template, and
+every write goes to the clone's own small file. QEMU opens the template
+image read-only, and libvirt's SELinux or AppArmor protection allows the
+clone only to read it. **Reset to template** replaces the clone's file
+with a new empty one on the same backing file.
+
+So a pool of 20 VMs from a 10 GiB template uses 10 GiB plus what the 20
+VMs have changed, and is made in seconds.
+
+### 11.4 The console
+
+Each VM has a VNC display that QEMU serves only to libvirt: it listens on
+no network port. When you open the console, the browser's noVNC opens a
+WebSocket to vmpired; vmpired checks your role on that VM and the page's
+origin, asks libvirt for a direct connection to the VM's display, and
+passes the data back and forth. The picture travels inside VMpire's HTTPS
+connection.
+
+### 11.5 Guest information and Ways in
+
+The **guest agent** talks to QEMU over a private channel (a virtio
+serial port), not the network. VMpire asks libvirt for the guest's
+operating system, host name, time zone, users and network addresses. It
+never asks the agent to run commands in the guest.
+
+**Ways in** connects from the host to the guest's addresses: for
+Entanglement it fetches `https://ADDRESS:8443/about.json`, which
+Entanglement answers with its name and version; for SSH it reads the
+server's greeting; for Remote Desktop it sends the first message of the
+RDP protocol and looks for the answer. Because the guest reports its own
+addresses, VMpire only connects to addresses on the subnet the host has
+on that VM's network or bridge, and never to the host's own.
+
+### 11.6 Security in brief
+
+- Accounts are VMpire's own; passwords are stored as Argon2 hashes, and
+  a session cookie is stored only as a hash.
+- Every change needs the login cookie and a per-session token, so other
+  web sites cannot act for a logged-in user. Pages use a strict content
+  security policy.
+- Every request checks the user's role on the VM or pool it concerns;
+  users cannot see VMs they have no role on.
+- The console is relayed through VMpire after the same check; VNC is not
+  on the network.
+- vmpired runs as an ordinary user with a systemd sandbox. Its power over
+  VMs comes from the `libvirt` group: treat the VMpire administrator
+  accounts as having full control of the host's VMs.
+- VMpire does not run commands inside guests.

@@ -1,3 +1,5 @@
+<p align="center"><img src="data/logo/vmpire-wordmark-flat.png" alt="VMpire" width="440"></p>
+
 # VMpire
 
 A web-based manager for KVM virtual machines, built for two kinds of
@@ -138,12 +140,19 @@ from VMpire rather than rebuilt.
 
 ## Installing
 
-[docs/INSTALL.md](docs/INSTALL.md) covers installing the package,
-creating the first administrator, the firewall and the settings. The
+The **User's Guide** ([docs/USERS-GUIDE.md](docs/USERS-GUIDE.md), and as a
+PDF, [docs/VMpire-Users-Guide.pdf](docs/VMpire-Users-Guide.pdf)) covers
+installing, firewalls and networks, the web interface for administrators,
+users who create VMs and users who use them, templates, clones and pools,
+Entanglement in VMs, and how VMpire works.
+[docs/INSTALL.md](docs/INSTALL.md) is the short version: installing the
+package, creating the first administrator, the firewall and the settings.
+`docs/build-pdf.py` rebuilds the PDF (python3-markdown and Google Chrome
+or Chromium). The
 packages are built from this tree:
 
 ```
-packaging/build-rpm.sh     # Fedora (Enterprise Linux 10 untested): target/packages/*.rpm
+packaging/build-rpm.sh     # Fedora, Enterprise Linux 10: target/packages/*.rpm
 packaging/build-deb.sh     # Debian 13, Ubuntu 24.04+:   target/packages/*.deb
 ```
 
