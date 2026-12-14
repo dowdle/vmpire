@@ -84,12 +84,22 @@ user manages the VMs they create and may upload ISO images.
 
 ## Stage 4: guest awareness
 
-- Read guest information through the QEMU guest agent (via libvirt): OS
-  and version, hostname, IP addresses.
-- Report to a VM's managers whether Entanglement web access, SSH or RDP is
-  available in the guest.
-- In Entanglement: a small unauthenticated "about" reply from
-  entanglement-web (name, version) so VMpire can recognize it.
+1. **Guest information** (done). A Guest section on a running VM's page, read
+   through the QEMU guest agent (libvirt's guest-info call, no raw agent
+   commands): operating system and version, kernel, host name, time
+   zone, who is logged in, and network interfaces with their addresses.
+   Without the agent, addresses come from libvirt's DHCP leases, and the
+   page says how to install `qemu-guest-agent` (Linux) or the virtio-win
+   guest tools (Windows). It loads separately and refreshes, so a slow
+   or missing agent never holds the page up.
+2. **Ways in.** VMpire checks from the host whether the guest answers on
+   Entanglement's web port (8443), SSH (22) and RDP (3389), and shows
+   what it finds: a link to Entanglement's page, the `ssh` command, and
+   a `.rdp` file to download. Guests on user-mode (passt) networking
+   cannot be reached from the host; the page says so.
+3. **Entanglement "about".** entanglement-web answers `/about.json`
+   (name and version, no login) so VMpire can tell it apart from any
+   other web server on 8443, and show its version.
 
 ## Later
 

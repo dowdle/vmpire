@@ -103,6 +103,22 @@ changing it, `sudo systemctl restart vmpired`.
   keeps its folder: to move one, remove the pool first
   (`virsh pool-destroy vmpire-iso; virsh pool-undefine vmpire-iso`).
 
+## The guest agent
+
+A running VM's page has a **Guest** section with what the guest itself
+reports through the QEMU guest agent: operating system and version,
+kernel, host name, time zone, who is logged in, and its network
+addresses. VMs that VMpire creates have the agent's channel; install the
+agent inside the guest:
+
+- **Linux:** `dnf install qemu-guest-agent` or `apt install
+  qemu-guest-agent`, then `systemctl enable --now qemu-guest-agent`
+  (most cloud and live images have it already).
+- **Windows:** the virtio-win guest tools, which include the agent.
+
+Without the agent, addresses come from the DHCP leases of libvirt's
+networks when there are any.
+
 ## Templates
 
 A shut-off VM can be turned into a **template** from its page (*Make a

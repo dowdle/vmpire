@@ -44,6 +44,7 @@ pub fn router(state: S) -> Router {
         .route("/vms/{uuid}", get(vm_page))
         .route("/vms/{uuid}/status", get(vm_status))
         .route("/vms/{uuid}/hw", get(vm_hw))
+        .route("/vms/{uuid}/guest", get(vm_guest))
         .route("/vms/{uuid}/hw/{op}", post(vm_edit))
         .route("/vms/{uuid}/delete", post(vm_delete))
         .route("/vms/{uuid}/access/{op}", post(vm_access_op))
@@ -355,6 +356,7 @@ fn may_template(user: &User, role: Role) -> bool {
 struct VmPage {
     c: Chrome,
     name: String,
+    uuid: String,
     status: VmStatus,
     hw: VmHw,
     /// Who uses and manages the VM (for its managers).
@@ -501,7 +503,7 @@ async fn vm_page(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) -
         manage: role.manages(),
         can_template: may_template(&s.user, role) && hw.d.template.is_none(),
     };
-    render(VmPage { c: chrome(&st, s, "vms").await, name: hw.d.summary.name.clone(), status, hw, access })
+    render(VmPage { c: chrome(&st, s, "vms").await, name: hw.d.summary.name.clone(), uuid: hw.d.summary.uuid.clone(), status, hw, access })
 }
 
 #[derive(Deserialize)]
@@ -877,6 +879,29 @@ async fn new_vm(State(st): State<S>, Auth(s): Auth, Form(input): Form<NewVmInput
         }
         Err(e) => render(new_vm_form(&st, Some(input), Some(format!("{e:#}"))).await),
     }
+}
+
+// ---- guest ----
+
+#[derive(Template)]
+#[template(path = "vm_guest.html")]
+struct VmGuest {
+    uuid: String,
+    g: crate::guest::GuestInfo,
+    error: Option<String>,
+}
+
+async fn vm_guest(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) -> Response {
+    if let Err(r) = vm_role(&st, &s, &uuid) {
+        return r;
+    }
+    let hv = st.hv.clone();
+    let u = uuid.clone();
+    let (g, error) = match blocking(move || hv.guest(&u)).await {
+        Ok(g) => (g, None),
+        Err(e) => (Default::default(), Some(format!("{e:#}"))),
+    };
+    render(VmGuest { uuid, g, error })
 }
 
 // ---- templates ----
