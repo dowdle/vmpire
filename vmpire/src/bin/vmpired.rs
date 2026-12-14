@@ -48,7 +48,7 @@ fn run() -> Result<()> {
         Ok(v) => eprintln!("vmpired: connected to {} ({} VMs)", config.libvirt_uri, v.len()),
         Err(e) => eprintln!("vmpired: warning: {e:#} (will keep trying)"),
     }
-    if let Err(e) = hv.ensure_pools(&config.images(), &config.isos()) {
+    if let Err(e) = hv.ensure_pools(&config.images(), &config.isos(), &config.templates_dir) {
         eprintln!("vmpired: warning: storage pools: {e:#}");
     }
     let tls = tls_config(&config)?;

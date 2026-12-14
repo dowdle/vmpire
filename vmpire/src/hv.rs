@@ -13,6 +13,7 @@ use virt::sys;
 
 pub const IMAGES_POOL: &str = "vmpire-images";
 pub const ISO_POOL: &str = "vmpire-iso";
+pub const TEMPLATES_POOL: &str = "vmpire-templates";
 
 pub struct Hypervisor {
     uri: String,
@@ -349,10 +350,10 @@ pub fn size_label(bytes: u64) -> String {
 }
 
 impl Hypervisor {
-    /// Makes sure VMpire's two directory storage pools exist and are running.
-    pub fn ensure_pools(&self, images: &Path, isos: &Path) -> Result<()> {
+    /// Makes sure VMpire's directory storage pools exist and are running.
+    pub fn ensure_pools(&self, images: &Path, isos: &Path, templates: &Path) -> Result<()> {
         self.with(|c| {
-            for (name, dir) in [(IMAGES_POOL, images), (ISO_POOL, isos)] {
+            for (name, dir) in [(IMAGES_POOL, images), (ISO_POOL, isos), (TEMPLATES_POOL, templates)] {
                 let pool = match c.lookup_storage_pool_by_name(name) {
                     Ok(p) => p,
                     Err(_) => {

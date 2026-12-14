@@ -5,6 +5,7 @@ use crate::accounts::{self, Level, Session, User};
 use crate::edit::Edit;
 use crate::hv::{Action, Hypervisor, IsoFile, VmDetails, VmSummary};
 use crate::spec::{Firmware, Net, OsKind, VmSpec};
+use anyhow::Context;
 use askama::Template;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{DefaultBodyLimit, Form, FromRequestParts, Multipart, Path, Query, State};
@@ -46,6 +47,9 @@ pub fn router(state: S) -> Router {
         .route("/vms/{uuid}/hw/{op}", post(vm_edit))
         .route("/vms/{uuid}/delete", post(vm_delete))
         .route("/vms/{uuid}/access/{op}", post(vm_access_op))
+        .route("/vms/{uuid}/template", post(vm_make_template))
+        .route("/templates", get(templates_page))
+        .route("/templates/delete", post(template_delete))
         .route("/vms/{uuid}/{action}", post(vm_action))
         .route("/vms/{uuid}/console", get(console_page))
         .route("/vms/{uuid}/console/ws", get(console_ws))
@@ -331,6 +335,14 @@ struct VmStatus {
     buttons: Vec<Button>,
     error: Option<String>,
     manage: bool,
+    /// May turn the VM into a template.
+    can_template: bool,
+}
+
+/// Administrators make templates of any VM; users who can create VMs, of
+/// VMs they manage.
+fn may_template(user: &User, role: Role) -> bool {
+    user.is_admin() || (role.manages() && user.may_create())
 }
 
 #[derive(Template)]
@@ -432,10 +444,11 @@ struct VmHw {
     error: Option<String>,
 }
 
-async fn status(st: &S, role: Role, uuid: String, error: Option<String>) -> Result<VmStatus, Response> {
+async fn status(st: &S, user: &User, role: Role, uuid: String, error: Option<String>) -> Result<VmStatus, Response> {
     let hv = st.hv.clone();
+    let can_template = may_template(user, role);
     match blocking(move || hv.get(&uuid)).await {
-        Ok(vm) => Ok(VmStatus { buttons: buttons(&vm), vm, error, manage: role.manages() }),
+        Ok(vm) => Ok(VmStatus { buttons: buttons(&vm), vm, error, manage: role.manages(), can_template }),
         Err(_) => Err(hx_redirect("/vms")),
     }
 }
@@ -473,7 +486,13 @@ async fn vm_page(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) -
         Ok(h) => h,
         Err(_) => return Redirect::to("/vms").into_response(),
     };
-    let status = VmStatus { buttons: buttons(&hw.d.summary), vm: hw.d.summary.clone(), error: None, manage: role.manages() };
+    let status = VmStatus {
+        buttons: buttons(&hw.d.summary),
+        vm: hw.d.summary.clone(),
+        error: None,
+        manage: role.manages(),
+        can_template: may_template(&s.user, role),
+    };
     render(VmPage { c: chrome(&st, s, "vms").await, name: hw.d.summary.name.clone(), status, hw, access })
 }
 
@@ -489,7 +508,7 @@ async fn vm_status(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>,
         Ok(r) => r,
         Err(_) => return hx_redirect("/vms"),
     };
-    match status(&st, role, uuid, None).await {
+    match status(&st, &s.user, role, uuid, None).await {
         Ok(t) => {
             let changed = q.was.as_deref().is_some_and(|w| w != t.vm.state.slug());
             let mut r = render(t);
@@ -584,7 +603,7 @@ async fn vm_action(
     let r = blocking(move || hv.act(&u, action)).await;
     let error = r.err().map(|e| format!("{} failed: {e:#}", action.label()));
     if q.view.as_deref() == Some("status") {
-        match status(&st, role, uuid, error).await {
+        match status(&st, &s.user, role, uuid, error).await {
             Ok(t) => {
                 let mut r = render(t);
                 r.headers_mut().insert("hx-trigger", HeaderValue::from_static("vm-changed"));
@@ -628,7 +647,7 @@ async fn vm_delete(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>,
             }
             hx_redirect(&format!("/vms?deleted={}", urlencode(&name)))
         }
-        Err(e) => match status(&st, Role::Manage, uuid, Some(format!("Delete failed: {e:#}"))).await {
+        Err(e) => match status(&st, &s.user, Role::Manage, uuid, Some(format!("Delete failed: {e:#}"))).await {
             Ok(t) => render(t),
             Err(r) => r,
         },
@@ -774,6 +793,126 @@ async fn new_vm(State(st): State<S>, Auth(s): Auth, Form(input): Form<NewVmInput
         }
         Err(e) => render(new_vm_form(&st, Some(input), Some(format!("{e:#}"))).await),
     }
+}
+
+// ---- templates ----
+
+#[derive(Deserialize)]
+struct TemplateForm {
+    name: String,
+}
+
+async fn vm_make_template(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>, Form(f): Form<TemplateForm>) -> Response {
+    let role = match vm_role(&st, &s, &uuid) {
+        Ok(r) => r,
+        Err(r) => return r,
+    };
+    if !may_template(&s.user, role) {
+        return denied();
+    }
+    let name = f.name.trim().to_string();
+    let (st2, user, u) = (st.clone(), s.user.clone(), uuid.clone());
+    let r = blocking(move || {
+        let taken = {
+            let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
+            crate::templates::exists(&db, &name)?
+        };
+        if taken {
+            anyhow::bail!("there is already a template named {name}");
+        }
+        // (copying the disks takes a while: the database is not held)
+        let made = st2.hv.make_template(&u, &name)?;
+        let recorded = {
+            let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
+            crate::templates::insert(&db, &made.template, &user)
+        };
+        if let Err(e) = recorded {
+            st2.hv.discard(&made);
+            return Err(e.context("cannot record the template"));
+        }
+        st2.hv.retire_vm(&made).context("the template was made, but its VM could not be removed")?;
+        let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
+        let _ = access::forget_vm(&db, &u);
+        Ok(name)
+    })
+    .await;
+    match r {
+        Ok(name) => hx_redirect(&format!("/templates?made={}", urlencode(&name))),
+        Err(e) => match status(&st, &s.user, role, uuid, Some(format!("Making the template failed: {e:#}"))).await {
+            Ok(t) => render(t),
+            Err(r) => r,
+        },
+    }
+}
+
+#[derive(Template)]
+#[template(path = "template_list.html")]
+struct TemplateList {
+    user: User,
+    items: Vec<crate::templates::TemplateInfo>,
+    error: Option<String>,
+    notice: Option<String>,
+}
+
+#[derive(Template)]
+#[template(path = "templates.html")]
+struct TemplatesPage {
+    c: Chrome,
+    list: TemplateList,
+}
+
+async fn template_list(st: &S, user: User, notice: Option<String>, error: Option<String>) -> TemplateList {
+    let all = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::templates::list(&db)
+    };
+    let (all, error) = match all {
+        Ok(a) => (a, error),
+        Err(e) => (vec![], Some(format!("{e:#}"))),
+    };
+    let hv = st.hv.clone();
+    let items = blocking(move || Ok(all.into_iter().map(|t| hv.template_info(t)).collect())).await.unwrap_or_default();
+    TemplateList { user, items, error, notice }
+}
+
+#[derive(Deserialize)]
+struct TemplatesQuery {
+    made: Option<String>,
+}
+
+async fn templates_page(State(st): State<S>, Auth(s): Auth, Query(q): Query<TemplatesQuery>) -> Response {
+    if !s.user.may_create() {
+        return denied();
+    }
+    let notice = q.made.map(|n| format!("Made the template {n}."));
+    let list = template_list(&st, s.user.clone(), notice, None).await;
+    render(TemplatesPage { c: chrome(&st, s, "templates").await, list })
+}
+
+async fn template_delete(State(st): State<S>, Auth(s): Auth, Form(f): Form<TemplateForm>) -> Response {
+    if !s.user.may_create() {
+        return denied();
+    }
+    let (st2, user, name) = (st.clone(), s.user.clone(), f.name.clone());
+    let r = blocking(move || {
+        let t = {
+            let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
+            crate::templates::get(&db, &name)?
+        };
+        if !t.deletable_by(&user) {
+            anyhow::bail!("only administrators and the template's maker delete it");
+        }
+        st2.hv.delete_template_images(&t)?;
+        let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::templates::remove(&db, &t.name)?;
+        Ok(t.name)
+    })
+    .await;
+    let (notice, error) = match r {
+        Ok(n) => (Some(format!("Deleted the template {n}.")), None),
+        Err(e) => (None, Some(format!("{e:#}"))),
+    };
+    render(template_list(&st, s.user, notice, error).await)
 }
 
 // ---- ISO images ----

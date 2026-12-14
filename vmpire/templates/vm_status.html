@@ -7,6 +7,13 @@
   {% for b in buttons %}<button class="btn{% if b.danger %} danger{% endif %}" hx-post="/vms/{{ vm.uuid }}/{{ b.slug }}?view=status" hx-target="#vm-status" hx-swap="outerHTML" hx-disabled-elt="this"{% if let Some(cf) = b.confirm %} hx-confirm="{{ cf }}"{% endif %}>{{ b.label }}</button>{% endfor %}
   </span>
 </div>
+{% if can_template && !vm.state.is_active() %}
+<form class="template-zone" hx-post="/vms/{{ vm.uuid }}/template" hx-target="#vm-status" hx-swap="outerHTML" hx-disabled-elt="find button" hx-confirm="Turn {{ vm.name }} into a template? The VM itself goes away: its disks become the template's read-only base images.">
+  <label>Template name <input name="name" value="{{ vm.name }}" required maxlength="64" pattern="[A-Za-z0-9_][A-Za-z0-9._\-]*"></label>
+  <button class="btn" type="submit">Make a template</button>
+  <span class="muted">Generalize the guest first (Windows: sysprep; Linux: virt-sysprep).</span>
+</form>
+{% endif %}
 {% if manage && !vm.state.is_active() %}
 <form class="danger-zone" hx-post="/vms/{{ vm.uuid }}/delete" hx-target="#vm-status" hx-swap="outerHTML" hx-confirm="Delete the VM {{ vm.name }}? This cannot be undone.">
   <label><input type="checkbox" name="disks" value="yes" checked> Also delete its disk images (only those in VMpire's storage)</label>

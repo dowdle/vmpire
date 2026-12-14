@@ -31,19 +31,19 @@ pub enum Edit {
 const GIB: u64 = 1024 * 1024 * 1024;
 
 /// libvirt's own elements (VMpire's metadata has a namespace).
-fn is(n: &Node, name: &str) -> bool {
+pub(crate) fn is(n: &Node, name: &str) -> bool {
     n.is_element() && n.tag_name().name() == name && n.tag_name().namespace().is_none()
 }
 
-fn child<'a, 'i>(n: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
+pub(crate) fn child<'a, 'i>(n: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
     n.children().find(|c| is(c, name))
 }
 
-fn devices<'a, 'i>(doc: &'a Document<'i>) -> Result<Node<'a, 'i>> {
+pub(crate) fn devices<'a, 'i>(doc: &'a Document<'i>) -> Result<Node<'a, 'i>> {
     child(doc.root_element(), "devices").ok_or_else(|| anyhow!("the VM has no devices section"))
 }
 
-fn disk_target(n: Node) -> Option<String> {
+pub(crate) fn disk_target(n: Node) -> Option<String> {
     child(n, "target").and_then(|t| t.attribute("dev")).map(String::from)
 }
 
@@ -55,7 +55,7 @@ fn find_disk<'a, 'i>(doc: &'a Document<'i>, target: &str) -> Result<Node<'a, 'i>
 }
 
 /// Applies (byte range, replacement) pairs to a text.
-fn splice(text: &str, mut edits: Vec<(std::ops::Range<usize>, String)>) -> String {
+pub(crate) fn splice(text: &str, mut edits: Vec<(std::ops::Range<usize>, String)>) -> String {
     edits.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
     let mut s = text.to_string();
     for (r, new) in edits {

@@ -1,0 +1,7 @@
+{% extends "page.html" %}
+{% block title %}Templates · VMpire{% endblock %}
+{% block content %}
+  <h1>Templates</h1>
+  <p class="muted">A template is a VM turned into read-only base images. New VMs made from it share its base and keep only their own changes. Make one from a shut-off VM's page (<em>Make a template</em>); generalize the guest first (see the guide).</p>
+  <div id="template-list">{{ list|safe }}</div>
+{% endblock %}

@@ -52,6 +52,17 @@ const SCHEMA: &[&str] = &[
         granted_at INTEGER NOT NULL,
         PRIMARY KEY (vm_uuid, group_id)
     );",
+    // version 5: templates (their hardware and read-only base images)
+    "CREATE TABLE templates (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        os TEXT NOT NULL,
+        domain_xml TEXT NOT NULL,
+        disks TEXT NOT NULL,
+        source_vm TEXT NOT NULL,
+        created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at INTEGER NOT NULL
+    );",
 ];
 
 /// Opens (creating if needed) the database and brings its schema up to date.

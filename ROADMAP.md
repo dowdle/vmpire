@@ -64,7 +64,7 @@ user manages the VMs they create and may upload ISO images.
    a user's role is the strongest of their own and their groups'. Access
    sections offer groups as well as users (managers let groups use their
    VMs).
-2. **Templates.** A shut-off VM becomes a template: its disks move to a
+2. **Templates** (done). A shut-off VM becomes a template: its disks move to a
    read-only template store (the `vmpire-templates` pool) and the VM is
    no longer listed or startable. Administrators can make a template of
    any VM; users who can create VMs, of VMs they manage. A Templates page

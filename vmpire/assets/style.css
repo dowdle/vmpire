@@ -131,3 +131,7 @@ form.form label > input:not([type=checkbox]), form.form label > select { min-wid
 .chip button { border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 15px; line-height: 1; padding: 0 4px; border-radius: 50%; }
 .chip button:hover { color: #b3261e; background: #fbeae8; }
 .nowrap { white-space: nowrap; }
+.template-zone { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-top: 14px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.template-zone label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+.template-zone input { font: inherit; color: var(--ink); padding: 6px 9px; border: 1px solid var(--line); border-radius: 6px; width: 220px; }
+.template-zone .muted { font-size: 13px; align-self: center; }

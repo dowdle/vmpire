@@ -19,6 +19,8 @@ pub struct Config {
     pub images_dir: PathBuf,
     /// Installation ISO files (a second storage pool).
     pub iso_dir: PathBuf,
+    /// Templates' read-only base images (a third storage pool).
+    pub templates_dir: PathBuf,
     /// The system's noVNC, for the console.
     pub novnc_dir: PathBuf,
     /// A certificate and key to use instead of the self-signed one (PEM).
@@ -35,6 +37,7 @@ impl Default for Config {
             state_dir: "/var/lib/vmpire".into(),
             images_dir: "/var/lib/libvirt/images/vmpire".into(),
             iso_dir: "/var/lib/libvirt/images/vmpire-iso".into(),
+            templates_dir: "/var/lib/libvirt/images/vmpire-templates".into(),
             novnc_dir: "/usr/share/novnc".into(),
             certificate: None,
             key: None,
@@ -70,6 +73,7 @@ impl Config {
                 "state_dir" => c.state_dir = v.into(),
                 "images_dir" => c.images_dir = v.into(),
                 "iso_dir" => c.iso_dir = v.into(),
+                "templates_dir" => c.templates_dir = v.into(),
                 "novnc_dir" => c.novnc_dir = v.into(),
                 "certificate" => c.certificate = Some(v.into()),
                 "key" => c.key = Some(v.into()),

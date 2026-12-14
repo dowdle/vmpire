@@ -103,6 +103,34 @@ changing it, `sudo systemctl restart vmpired`.
   keeps its folder: to move one, remove the pool first
   (`virsh pool-destroy vmpire-iso; virsh pool-undefine vmpire-iso`).
 
+## Templates
+
+A shut-off VM can be turned into a **template** from its page (*Make a
+template*): its disks are copied into the template store
+(`/var/lib/libvirt/images/vmpire-templates`, the `vmpire-templates` pool;
+setting `templates_dir`) as read-only base images, compacted on the way,
+and the VM itself is removed. Administrators can do this with any VM;
+users who can create VMs, with VMs they manage. The **Templates** page
+lists templates and deletes ones no VM is using (administrators delete
+any; others the ones they made).
+
+Every VM made from a template starts as an exact copy of it, so
+**generalize the guest before making the template**, or the copies will
+share its identity:
+
+- **Windows:** run `C:\Windows\System32\Sysprep\sysprep.exe /generalize
+  /oobe /shutdown` inside the VM. It shuts down when done; then make the
+  template. Each copy runs Windows' first-start setup.
+- **Linux:** shut the VM down and, on the host, run
+  `sudo virt-sysprep -d NAME` (package `guestfs-tools` or
+  `libguestfs-tools`); it clears the machine ID, SSH host keys, logs and
+  more. Without it, at least clear `/etc/machine-id` (empty the file) and
+  remove `/etc/ssh/ssh_host_*` inside the VM before shutting it down.
+
+A template keeps the VM's hardware (CPUs, memory, firmware, TPM, disk and
+network card models); each VM made from it gets its own UUID, MAC
+addresses, UEFI variables and TPM.
+
 ## VMs that existed before VMpire
 
 VMpire lists and manages every VM libvirt has on the system connection,
