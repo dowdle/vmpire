@@ -1,0 +1,13 @@
+{% if let Some(e) = error %}<div class="notice error">{{ e }}</div>{% endif %}
+<div class="statusbar">
+  <span class="badge big {{ vm.state.class() }}">{{ vm.state.label() }}</span>
+  <span class="actions">
+  {% for b in buttons %}<button class="btn{% if b.danger %} danger{% endif %}" hx-post="/vms/{{ vm.uuid }}/{{ b.slug }}?view=status" hx-target="#vm-status" hx-disabled-elt="this"{% if let Some(cf) = b.confirm %} hx-confirm="{{ cf }}"{% endif %}>{{ b.label }}</button>{% endfor %}
+  </span>
+</div>
+{% if !vm.state.is_active() %}
+<form class="danger-zone" hx-post="/vms/{{ vm.uuid }}/delete" hx-target="#vm-status" hx-confirm="Delete the VM {{ vm.name }}? This cannot be undone.">
+  <label><input type="checkbox" name="disks" value="yes" checked> Also delete its disk images (only those in VMpire's storage)</label>
+  <button class="btn danger" type="submit">Delete VM</button>
+</form>
+{% endif %}

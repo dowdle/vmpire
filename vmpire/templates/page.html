@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block body %}
+<body hx-headers='{"X-CSRF-Token": "{{ c.csrf }}"}'>
+<header class="top">
+  <div class="brand">VM<span>pire</span></div>
+  <nav>
+    <a href="/vms"{% if c.nav == "vms" %} class="here"{% endif %}>Virtual machines</a>
+    <a href="/isos"{% if c.nav == "isos" %} class="here"{% endif %}>ISO images</a>
+  </nav>
+  <div class="who"><span class="host">{{ c.host }}</span> · {{ c.username }} <button class="btn small" hx-post="/logout">Log out</button></div>
+</header>
+<main class="page">
+{% block content %}{% endblock %}
+</main>
+<script src="/assets/app.js"></script>
+</body>
+{% endblock %}

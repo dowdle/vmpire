@@ -1,18 +1,12 @@
-{% extends "base.html" %}
+{% extends "page.html" %}
 {% block title %}Virtual machines · VMpire{% endblock %}
-{% block body %}
-<body hx-headers='{"X-CSRF-Token": "{{ csrf }}"}'>
-<header class="top">
-  <div class="brand">VM<span>pire</span></div>
-  <div class="host">{{ host }}</div>
-  <div class="who">{{ username }} <button class="btn small" hx-post="/logout">Log out</button></div>
-</header>
-<main class="page">
-  <h1>Virtual machines</h1>
-  <p class="muted">On {{ host }} · <code>{{ uri }}</code></p>
+{% block content %}
+  <div class="titlebar">
+    <div><h1>Virtual machines</h1><p class="muted">On {{ c.host }} · <code>{{ uri }}</code></p></div>
+    <a class="btn primary" href="/vms/new">New VM</a>
+  </div>
+  {% if let Some(n) = notice %}<div class="notice ok">{{ n }}</div>{% endif %}
   <div id="vm-table" hx-get="/vms/table" hx-trigger="every 3s" hx-swap="innerHTML">
     {{ table|safe }}
   </div>
-</main>
-</body>
 {% endblock %}

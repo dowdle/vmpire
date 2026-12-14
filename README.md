@@ -10,9 +10,9 @@ graphical environment installed.
 
 Inspirations: Proxmox Virtual Environment and Cockpit's Machines add-on.
 
-**Status: early development (stage 1, part 1 done).** The service runs, logs
-in administrators and lists, starts, stops, reboots, pauses and resumes
-VMs. See [ROADMAP.md](ROADMAP.md) for the order of the work.
+**Status: early development (stage 1, parts 1–2 done).** The service runs,
+logs in administrators, and creates, starts, stops, reboots, pauses,
+resumes and deletes VMs; ISO images can be uploaded from the browser. See [ROADMAP.md](ROADMAP.md) for the order of the work.
 
 ## Goals
 
@@ -138,6 +138,7 @@ Needs Rust, `libvirt-devel` and a running libvirt.
 cargo build
 cp data/vmpire.conf my.conf          # set state_dir to a folder you can write,
                                      # libvirt_uri to qemu:///session or test:///default
+                                     # (images_dir and iso_dir default to state_dir)
 target/debug/vmpire-admin --config my.conf add admin
 target/debug/vmpired --config my.conf
 ```

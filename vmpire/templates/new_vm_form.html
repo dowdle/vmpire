@@ -1,0 +1,24 @@
+<form class="panel form" hx-post="/vms/new" hx-target="this" hx-swap="outerHTML" hx-disabled-elt="find button">
+  {% if let Some(e) = error %}<div class="notice error">{{ e }}</div>{% endif %}
+  <label>Name <input name="name" value="{{ name }}" required pattern="[A-Za-z0-9._\-]{1,64}" autofocus>
+    <small>Letters, digits and . _ - only.</small></label>
+  <label>Operating system
+    <select name="os">{% for o in oses %}<option value="{{ o.0 }}"{% if o.0 == os %} selected{% endif %}>{{ o.1 }}</option>{% endfor %}</select>
+    <small>Picks suitable virtual hardware. Windows 11 always gets UEFI with Secure Boot and a TPM.</small></label>
+  <label>Firmware
+    <select name="firmware">{% for f in firmwares %}<option value="{{ f.0 }}"{% if f.0 == firmware %} selected{% endif %}>{{ f.1 }}</option>{% endfor %}</select></label>
+  <div class="row3">
+    <label>CPUs <input name="vcpus" type="number" min="1" max="256" value="{{ vcpus }}" required></label>
+    <label>Memory (GiB) <input name="memory_gib" type="number" min="0.25" step="0.25" value="{{ memory_gib }}" required></label>
+    <label>Disk (GiB) <input name="disk_gib" type="number" min="1" value="{{ disk_gib }}" required>
+      <small>qcow2, grows as used.</small></label>
+  </div>
+  <label>Network
+    <select name="net">{% for n in nets %}<option value="{{ n.0 }}"{% if n.0 == net %} selected{% endif %}>{{ n.1 }}</option>{% endfor %}</select></label>
+  <label>Install from
+    <select name="iso"><option value="">No ISO (empty CD drive)</option>{% for i in isos %}<option value="{{ i.0 }}"{% if i.0 == iso %} selected{% endif %}>{{ i.1 }}</option>{% endfor %}</select>
+    <small>Add ISO files on the <a href="/isos">ISO images</a> page.</small></label>
+  <label class="check"><input type="checkbox" name="tpm" value="yes"{% if tpm %} checked{% endif %}> Add a TPM 2.0</label>
+  <label class="check"><input type="checkbox" name="start" value="yes"{% if start %} checked{% endif %}> Start it after creating</label>
+  <div><button class="btn primary" type="submit">Create VM</button></div>
+</form>

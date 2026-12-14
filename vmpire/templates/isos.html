@@ -1,0 +1,13 @@
+{% extends "page.html" %}
+{% block title %}ISO images · VMpire{% endblock %}
+{% block content %}
+  <h1>ISO images</h1>
+  <p class="muted">Installation media in <code>{{ dir }}</code>.</p>
+  <div id="iso-list">{{ list|safe }}</div>
+  <form class="panel form upload" hx-post="/isos/upload" hx-encoding="multipart/form-data" hx-target="#iso-list" hx-disabled-elt="find button">
+    <h2>Upload an ISO</h2>
+    <input type="file" name="file" accept=".iso" required>
+    <progress id="upload-progress" max="100" value="0" hidden></progress>
+    <div><button class="btn primary" type="submit">Upload</button></div>
+  </form>
+{% endblock %}

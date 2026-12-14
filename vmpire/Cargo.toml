@@ -17,16 +17,17 @@ path = "src/bin/vmpire-admin.rs"
 anyhow = "1"
 argon2 = "0.5"
 askama = "0.14"
-axum = { version = "0.8", features = ["ws", "macros"] }
+axum = { version = "0.8", features = ["ws", "macros", "multipart"] }
 axum-extra = { version = "0.10", features = ["cookie"] }
 axum-server = { version = "0.7", features = ["tls-rustls-no-provider"] }
 base64 = "0.22"
 libc = "0.2"
 rand = "0.8"
+roxmltree = "0.20"
 rcgen = { version = "0.13", default-features = false, features = ["crypto", "pem", "aws_lc_rs"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
-tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "time", "sync", "signal"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "time", "sync", "signal", "fs", "io-util"] }
 virt = "0.5"

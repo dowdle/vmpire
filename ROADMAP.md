@@ -20,7 +20,7 @@ Parts:
    (created with `vmpire-admin`; stage 2 adds the other levels); VM list
    with state, CPUs and memory; start, shut down, force off, reboot,
    pause/resume, live state updates.
-2. **Creating VMs.** A libvirt storage pool of qcow2 images and one of ISO
+2. **Creating VMs** (done). A libvirt storage pool of qcow2 images and one of ISO
    files under `/var/lib/vmpire`; ISO upload from the browser; a New VM
    form (name, OS type, firmware BIOS/UEFI, CPUs, memory, disk size,
    network, ISO); delete a VM with or without its disks.

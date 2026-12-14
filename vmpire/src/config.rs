@@ -13,6 +13,10 @@ pub struct Config {
     pub libvirt_uri: String,
     /// Where VMpire keeps its database and generated certificate.
     pub state_dir: PathBuf,
+    /// qcow2 disk images (a libvirt storage pool VMpire manages).
+    pub images_dir: Option<PathBuf>,
+    /// Installation ISO files (a second storage pool).
+    pub iso_dir: Option<PathBuf>,
     /// A certificate and key to use instead of the self-signed one (PEM).
     pub certificate: Option<PathBuf>,
     pub key: Option<PathBuf>,
@@ -25,6 +29,8 @@ impl Default for Config {
             port: 9443,
             libvirt_uri: "qemu:///system".into(),
             state_dir: "/var/lib/vmpire".into(),
+            images_dir: None,
+            iso_dir: None,
             certificate: None,
             key: None,
         }
@@ -57,6 +63,8 @@ impl Config {
                 "port" => c.port = v.parse().with_context(|| format!("line {}: bad port", n + 1))?,
                 "libvirt_uri" => c.libvirt_uri = v.into(),
                 "state_dir" => c.state_dir = v.into(),
+                "images_dir" => c.images_dir = Some(v.into()),
+                "iso_dir" => c.iso_dir = Some(v.into()),
                 "certificate" => c.certificate = Some(v.into()),
                 "key" => c.key = Some(v.into()),
                 _ => bail!("line {}: unknown setting {k}", n + 1),
@@ -66,6 +74,14 @@ impl Config {
             bail!("certificate and key go together");
         }
         Ok(c)
+    }
+
+    pub fn images(&self) -> PathBuf {
+        self.images_dir.clone().unwrap_or_else(|| self.state_dir.join("images"))
+    }
+
+    pub fn isos(&self) -> PathBuf {
+        self.iso_dir.clone().unwrap_or_else(|| self.state_dir.join("iso"))
     }
 
     pub fn database(&self) -> PathBuf {

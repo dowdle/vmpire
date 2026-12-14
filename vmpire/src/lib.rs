@@ -4,6 +4,7 @@ pub mod accounts;
 pub mod config;
 pub mod db;
 pub mod hv;
+pub mod spec;
 pub mod web;
 
 /// Default location of the configuration file.

@@ -45,8 +45,11 @@ fn run() -> Result<()> {
         Ok(v) => eprintln!("vmpired: connected to {} ({} VMs)", config.libvirt_uri, v.len()),
         Err(e) => eprintln!("vmpired: warning: {e:#} (will keep trying)"),
     }
+    if let Err(e) = hv.ensure_pools(&config.images(), &config.isos()) {
+        eprintln!("vmpired: warning: storage pools: {e:#}");
+    }
     let tls = tls_config(&config)?;
-    let state = Arc::new(AppState { db: Mutex::new(db), hv });
+    let state = Arc::new(AppState { db: Mutex::new(db), hv, isos_dir: config.isos() });
     let app = router(state);
 
     let addr: SocketAddr = format!("[{}]:{}", config.listen.trim_matches(['[', ']']), config.port)

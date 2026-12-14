@@ -1,0 +1,44 @@
+{% extends "page.html" %}
+{% block title %}{{ d.summary.name }} · VMpire{% endblock %}
+{% block content %}
+  <p class="crumbs"><a href="/vms">Virtual machines</a> /</p>
+  <h1>{{ d.summary.name }}</h1>
+  <div id="vm-status" hx-get="/vms/{{ d.summary.uuid }}/status" hx-trigger="every 3s" hx-swap="innerHTML">
+    {{ status|safe }}
+  </div>
+  <section class="panel">
+    <h2>Overview</h2>
+    <dl class="facts">
+      <dt>Operating system</dt><dd>{{ d.os }}</dd>
+      <dt>CPUs</dt><dd>{{ d.summary.vcpus }}</dd>
+      <dt>Memory</dt><dd>{{ d.summary.memory() }}</dd>
+      <dt>Firmware</dt><dd>{{ d.firmware }}</dd>
+      <dt>Machine</dt><dd><code>{{ d.machine }}</code></dd>
+      <dt>TPM</dt><dd>{% if d.tpm %}yes{% else %}no{% endif %}</dd>
+      <dt>Autostart</dt><dd>{% if d.summary.autostart %}yes{% else %}no{% endif %}</dd>
+      <dt>UUID</dt><dd><code>{{ d.summary.uuid }}</code></dd>
+    </dl>
+  </section>
+  <section class="panel">
+    <h2>Disks and CD</h2>
+    <table class="list">
+      <thead><tr><th>Device</th><th>Bus</th><th>Kind</th><th>File</th><th class="num">Size</th><th class="num">Used</th></tr></thead>
+      <tbody>
+      {% for k in d.disks %}
+        <tr><td><code>{{ k.target }}</code></td><td>{{ k.bus }}</td><td>{% if k.cdrom %}CD/DVD{% else %}disk{% endif %}</td>
+          <td>{% if let Some(s) = k.source %}<code>{{ s }}</code>{% else %}<span class="muted">empty</span>{% endif %}</td>
+          <td class="num">{{ k.capacity_label() }}</td>
+          <td class="num">{% if !k.cdrom %}{{ k.used_label() }}{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+  <section class="panel">
+    <h2>Network</h2>
+    {% if d.nics.is_empty() %}<p class="muted">No network interfaces.</p>{% else %}
+    <table class="list">
+      <thead><tr><th>Type</th><th>Connected to</th><th>Model</th><th>MAC address</th></tr></thead>
+      <tbody>{% for n in d.nics %}<tr><td>{{ n.kind }}</td><td>{{ n.source }}</td><td>{{ n.model }}</td><td><code>{{ n.mac }}</code></td></tr>{% endfor %}</tbody>
+    </table>{% endif %}
+  </section>
+{% endblock %}

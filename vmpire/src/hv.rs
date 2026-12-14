@@ -1,10 +1,18 @@
 //! The hypervisor side: one libvirt connection, used from blocking threads.
 
-use anyhow::{Context, Result, anyhow};
+use crate::spec::{VmSpec, esc};
+use anyhow::{Context, Result, anyhow, bail};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use virt::connect::Connect;
 use virt::domain::{Domain, DomainState, DomainStateEnum};
 use virt::enumutil::Enum;
+use virt::storage_pool::StoragePool;
+use virt::storage_vol::StorageVol;
+use virt::sys;
+
+pub const IMAGES_POOL: &str = "vmpire-images";
+pub const ISO_POOL: &str = "vmpire-iso";
 
 pub struct Hypervisor {
     uri: String,
@@ -158,6 +166,9 @@ fn err(e: virt::error::Error) -> anyhow::Error {
 
 impl Hypervisor {
     pub fn new(uri: &str) -> Hypervisor {
+        // libvirt would print every error to stderr, including expected ones
+        // (such as looking up something not there yet); VMpire reports its own.
+        virt::error::clear_error_callback();
         Hypervisor { uri: uri.into(), conn: Mutex::new(None) }
     }
 
@@ -215,6 +226,326 @@ impl Hypervisor {
                 Action::Resume => d.resume().map(|_| ()),
             };
             r.map_err(err)
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct IsoFile {
+    pub name: String,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct DiskInfo {
+    pub target: String,
+    pub bus: String,
+    pub cdrom: bool,
+    pub source: Option<String>,
+    /// Size in bytes, when the file is in a storage pool libvirt knows.
+    pub capacity: Option<u64>,
+    pub allocation: Option<u64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct NicInfo {
+    pub kind: String,
+    pub source: String,
+    pub model: String,
+    pub mac: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct VmDetails {
+    pub summary: VmSummary,
+    pub os: String,
+    pub firmware: String,
+    pub machine: String,
+    pub tpm: bool,
+    pub disks: Vec<DiskInfo>,
+    pub nics: Vec<NicInfo>,
+}
+
+/// What deleting a VM did with its disks.
+#[derive(Debug, Default)]
+pub struct DeleteReport {
+    pub removed: Vec<String>,
+    pub kept: Vec<String>,
+}
+
+impl IsoFile {
+    pub fn size_label(&self) -> String {
+        size_label(self.size)
+    }
+}
+
+impl DiskInfo {
+    pub fn capacity_label(&self) -> String {
+        self.capacity.map(size_label).unwrap_or_default()
+    }
+    pub fn used_label(&self) -> String {
+        self.allocation.map(size_label).unwrap_or_default()
+    }
+}
+
+pub fn size_label(bytes: u64) -> String {
+    const G: f64 = 1024.0 * 1024.0 * 1024.0;
+    let b = bytes as f64;
+    if b >= G {
+        let g = b / G;
+        if g >= 100.0 || (g - g.round()).abs() < 0.05 { format!("{:.0} GiB", g) } else { format!("{:.1} GiB", g) }
+    } else if b >= 1024.0 * 1024.0 {
+        format!("{:.0} MiB", b / (1024.0 * 1024.0))
+    } else {
+        format!("{:.0} KiB", b / 1024.0)
+    }
+}
+
+impl Hypervisor {
+    /// Makes sure VMpire's two directory storage pools exist and are running.
+    pub fn ensure_pools(&self, images: &Path, isos: &Path) -> Result<()> {
+        self.with(|c| {
+            for (name, dir) in [(IMAGES_POOL, images), (ISO_POOL, isos)] {
+                let pool = match c.lookup_storage_pool_by_name(name) {
+                    Ok(p) => p,
+                    Err(_) => {
+                        let xml = format!(
+                            "<pool type='dir'><name>{name}</name><target><path>{}</path></target></pool>",
+                            esc(&dir.to_string_lossy())
+                        );
+                        let p = c.define_storage_pool_xml(&xml, 0).map_err(err).with_context(|| format!("cannot define storage pool {name}"))?;
+                        p.build(0).map_err(err).with_context(|| format!("cannot create {}", dir.display()))?;
+                        let _ = p.set_autostart(true);
+                        p
+                    }
+                };
+                if !pool.is_active().map_err(err)? {
+                    pool.create(0).map_err(err).with_context(|| format!("cannot start storage pool {name}"))?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    fn pool(c: &Connect, name: &str) -> Result<StoragePool> {
+        c.lookup_storage_pool_by_name(name).map_err(|_| anyhow!("storage pool {name} is missing"))
+    }
+
+    pub fn isos(&self) -> Result<Vec<IsoFile>> {
+        self.with(|c| {
+            let p = Self::pool(c, ISO_POOL)?;
+            let _ = p.refresh(0);
+            let mut out: Vec<IsoFile> = p
+                .list_all_volumes(0)
+                .map_err(err)?
+                .iter()
+                .filter_map(|v| {
+                    let name = v.name().ok()?;
+                    if name.starts_with('.') {
+                        return None;
+                    }
+                    Some(IsoFile { name, size: v.info().map(|i| i.capacity).unwrap_or(0) })
+                })
+                .collect();
+            out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+            Ok(out)
+        })
+    }
+
+    pub fn iso_path(&self, name: &str) -> Result<String> {
+        self.with(|c| {
+            let p = Self::pool(c, ISO_POOL)?;
+            let _ = p.refresh(0);
+            let v = p.lookup_storage_vol_by_name(name).map_err(|_| anyhow!("no ISO named {name}"))?;
+            v.path().map_err(err)
+        })
+    }
+
+    pub fn delete_iso(&self, name: &str) -> Result<()> {
+        self.with(|c| {
+            let p = Self::pool(c, ISO_POOL)?;
+            let v = p.lookup_storage_vol_by_name(name).map_err(|_| anyhow!("no ISO named {name}"))?;
+            v.delete(0).map_err(err)
+        })
+    }
+
+    pub fn refresh_isos(&self) -> Result<()> {
+        self.with(|c| Self::pool(c, ISO_POOL)?.refresh(0).map_err(err))
+    }
+
+    /// Names of the running libvirt virtual networks.
+    pub fn networks(&self) -> Result<Vec<String>> {
+        self.with(|c| {
+            let mut v: Vec<String> = c
+                .list_all_networks(sys::VIR_CONNECT_LIST_NETWORKS_ACTIVE)
+                .map_err(err)?
+                .iter()
+                .filter_map(|n| n.name().ok())
+                .collect();
+            v.sort();
+            Ok(v)
+        })
+    }
+
+    /// Creates the VM's disk and defines it; returns its UUID.
+    pub fn create_vm(&self, spec: &VmSpec, start: bool) -> Result<String> {
+        spec.check()?;
+        self.with(|c| {
+            if c.lookup_domain_by_name(&spec.name).is_ok() {
+                bail!("there is already a VM named {}", spec.name);
+            }
+            let pool = Self::pool(c, IMAGES_POOL)?;
+            let vol_name = format!("{}.qcow2", spec.name);
+            if pool.lookup_storage_vol_by_name(&vol_name).is_ok() {
+                bail!("a disk image named {vol_name} already exists");
+            }
+            let vol_xml = format!(
+                "<volume><name>{}</name><capacity unit='GiB'>{}</capacity><allocation>0</allocation>                 <target><format type='qcow2'/></target></volume>",
+                esc(&vol_name),
+                spec.disk_gib
+            );
+            let vol = StorageVol::create_xml(&pool, &vol_xml, 0).map_err(err).context("cannot create the disk image")?;
+            let path = vol.path().map_err(err)?;
+            let dom = match c.define_domain_xml(&spec.domain_xml(&path)) {
+                Ok(d) => d,
+                Err(e) => {
+                    let _ = vol.delete(0);
+                    return Err(err(e)).context("libvirt refused the VM definition");
+                }
+            };
+            let uuid = dom.uuid_string().map_err(err)?;
+            if start {
+                dom.create().map_err(err).context("the VM was created but did not start")?;
+            }
+            Ok(uuid)
+        })
+    }
+
+    pub fn details(&self, uuid: &str) -> Result<VmDetails> {
+        self.with(|c| {
+            let d = c.lookup_domain_by_uuid_string(uuid).map_err(|_| anyhow!("no such VM"))?;
+            let sum = summary(&d)?;
+            let xml = d.xml_desc(sys::VIR_DOMAIN_XML_INACTIVE).map_err(err)?;
+            let doc = roxmltree::Document::parse(&xml)?;
+            let root = doc.root_element();
+            // libvirt's own elements have no namespace (VMpire's metadata does)
+            let os = root.children().find(|n| n.tag_name().name() == "os" && n.tag_name().namespace().is_none());
+            let os_type = os.and_then(|o| o.children().find(|n| n.has_tag_name("type")));
+            let machine = os_type.and_then(|t| t.attribute("machine")).unwrap_or("").to_string();
+            let efi = os.and_then(|o| o.attribute("firmware")) == Some("efi")
+                || os.map(|o| o.children().any(|n| n.has_tag_name("loader"))).unwrap_or(false);
+            let secure = os
+                .map(|o| o.descendants().any(|n| n.has_tag_name("feature") && n.attribute("name") == Some("secure-boot") && n.attribute("enabled") == Some("yes")))
+                .unwrap_or(false);
+            let firmware = match (efi, secure) {
+                (true, true) => "UEFI with Secure Boot",
+                (true, false) => "UEFI",
+                _ => "BIOS",
+            }
+            .to_string();
+            let vmos = root
+                .descendants()
+                .find(|n| n.tag_name().name() == "os" && n.tag_name().namespace() == Some("https://github.com/dowdle/vmpire"))
+                .and_then(|n| n.text())
+                .and_then(crate::spec::OsKind::parse)
+                .map(|o| o.label().to_string())
+                .unwrap_or_else(|| "not set".into());
+            let devices = root.children().find(|n| n.has_tag_name("devices"));
+            let mut disks = Vec::new();
+            let mut nics = Vec::new();
+            let mut tpm = false;
+            if let Some(devs) = devices {
+                for n in devs.children().filter(|n| n.is_element()) {
+                    match n.tag_name().name() {
+                        "disk" => {
+                            let target = n.children().find(|x| x.has_tag_name("target"));
+                            let source = n
+                                .children()
+                                .find(|x| x.has_tag_name("source"))
+                                .and_then(|s| s.attribute("file").or(s.attribute("dev")))
+                                .map(String::from);
+                            let (capacity, allocation) = source
+                                .as_deref()
+                                .and_then(|p| c.lookup_storage_vol_by_path(p).ok())
+                                .and_then(|v| v.info().ok())
+                                .map(|i| (Some(i.capacity), Some(i.allocation)))
+                                .unwrap_or((None, None));
+                            disks.push(DiskInfo {
+                                target: target.and_then(|t| t.attribute("dev")).unwrap_or("").into(),
+                                bus: target.and_then(|t| t.attribute("bus")).unwrap_or("").into(),
+                                cdrom: n.attribute("device") == Some("cdrom"),
+                                source,
+                                capacity,
+                                allocation,
+                            });
+                        }
+                        "interface" => {
+                            let kind = n.attribute("type").unwrap_or("").to_string();
+                            let source = n
+                                .children()
+                                .find(|x| x.has_tag_name("source"))
+                                .and_then(|s| s.attribute("network").or(s.attribute("bridge")).or(s.attribute("dev")))
+                                .unwrap_or(if kind == "user" { "user-mode (passt)" } else { "" })
+                                .to_string();
+                            nics.push(NicInfo {
+                                kind,
+                                source,
+                                model: n.children().find(|x| x.has_tag_name("model")).and_then(|m| m.attribute("type")).unwrap_or("").into(),
+                                mac: n.children().find(|x| x.has_tag_name("mac")).and_then(|m| m.attribute("address")).unwrap_or("").into(),
+                            });
+                        }
+                        "tpm" => tpm = true,
+                        _ => {}
+                    }
+                }
+            }
+            Ok(VmDetails { summary: sum, os: vmos, firmware, machine, tpm, disks, nics })
+        })
+    }
+
+    /// Deletes a shut-off VM. With `delete_disks`, also deletes its disk
+    /// images, but only those in VMpire's images pool; ISOs and disks kept
+    /// elsewhere are never deleted.
+    pub fn delete_vm(&self, uuid: &str, delete_disks: bool) -> Result<DeleteReport> {
+        self.with(|c| {
+            let d = c.lookup_domain_by_uuid_string(uuid).map_err(|_| anyhow!("no such VM"))?;
+            let sum = summary(&d)?;
+            if sum.state.is_active() {
+                bail!("{} is {}; shut it down first", sum.name, sum.state.label());
+            }
+            let xml = d.xml_desc(sys::VIR_DOMAIN_XML_INACTIVE).map_err(err)?;
+            let doc = roxmltree::Document::parse(&xml)?;
+            let files: Vec<String> = doc
+                .descendants()
+                .filter(|n| n.has_tag_name("disk") && n.attribute("device") == Some("disk"))
+                .filter_map(|n| n.children().find(|x| x.has_tag_name("source")).and_then(|s| s.attribute("file")).map(String::from))
+                .collect();
+            let pool_dir = Self::pool(c, IMAGES_POOL)
+                .ok()
+                .and_then(|p| p.xml_desc(0).ok())
+                .and_then(|x| {
+                    let doc = roxmltree::Document::parse(&x).ok()?;
+                    doc.descendants().find(|n| n.has_tag_name("path")).and_then(|n| n.text()).map(PathBuf::from)
+                });
+            let flags = sys::VIR_DOMAIN_UNDEFINE_MANAGED_SAVE
+                | sys::VIR_DOMAIN_UNDEFINE_SNAPSHOTS_METADATA
+                | sys::VIR_DOMAIN_UNDEFINE_NVRAM
+                | sys::VIR_DOMAIN_UNDEFINE_CHECKPOINTS_METADATA
+                | sys::VIR_DOMAIN_UNDEFINE_TPM;
+            d.undefine_flags(flags).map_err(err)?;
+            let mut report = DeleteReport::default();
+            for f in files {
+                let ours = pool_dir.as_ref().map(|dir| Path::new(&f).parent() == Some(dir.as_path())).unwrap_or(false);
+                if delete_disks && ours {
+                    match c.lookup_storage_vol_by_path(&f).and_then(|v| v.delete(0)) {
+                        Ok(()) => report.removed.push(f),
+                        Err(e) => report.kept.push(format!("{f} (could not delete: {})", e.message())),
+                    }
+                } else {
+                    report.kept.push(f);
+                }
+            }
+            Ok(report)
         })
     }
 }
