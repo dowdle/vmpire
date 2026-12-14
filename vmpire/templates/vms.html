@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Virtual machines · VMpire{% endblock %}
+{% block body %}
+<body hx-headers='{"X-CSRF-Token": "{{ csrf }}"}'>
+<header class="top">
+  <div class="brand">VM<span>pire</span></div>
+  <div class="host">{{ host }}</div>
+  <div class="who">{{ username }} <button class="btn small" hx-post="/logout">Log out</button></div>
+</header>
+<main class="page">
+  <h1>Virtual machines</h1>
+  <p class="muted">On {{ host }} · <code>{{ uri }}</code></p>
+  <div id="vm-table" hx-get="/vms/table" hx-trigger="every 3s" hx-swap="innerHTML">
+    {{ table|safe }}
+  </div>
+</main>
+</body>
+{% endblock %}

@@ -1,0 +1,123 @@
+//! vmpired: the VMpire web service.
+
+use anyhow::{Context, Result, bail};
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use vmpire::config::Config;
+use vmpire::hv::Hypervisor;
+use vmpire::web::{AppState, router};
+
+fn usage() -> ! {
+    eprintln!("usage: vmpired [--config FILE]   (default {})", vmpire::DEFAULT_CONFIG);
+    std::process::exit(2);
+}
+
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("vmpired: {e:#}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<()> {
+    let mut config_path = PathBuf::from(vmpire::DEFAULT_CONFIG);
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--config" => config_path = args.next().map(PathBuf::from).unwrap_or_else(|| usage()),
+            "--version" => {
+                println!("vmpired {}", env!("CARGO_PKG_VERSION"));
+                return Ok(());
+            }
+            _ => usage(),
+        }
+    }
+    let config = Config::load(&config_path)?;
+
+    let db = vmpire::db::open(&config.database())?;
+    let users = vmpire::accounts::list_users(&db)?;
+    if users.is_empty() {
+        eprintln!("vmpired: no VMpire accounts yet; create one with: vmpire-admin add NAME");
+    }
+    let hv = Arc::new(Hypervisor::new(&config.libvirt_uri));
+    match hv.list() {
+        Ok(v) => eprintln!("vmpired: connected to {} ({} VMs)", config.libvirt_uri, v.len()),
+        Err(e) => eprintln!("vmpired: warning: {e:#} (will keep trying)"),
+    }
+    let tls = tls_config(&config)?;
+    let state = Arc::new(AppState { db: Mutex::new(db), hv });
+    let app = router(state);
+
+    let addr: SocketAddr = format!("[{}]:{}", config.listen.trim_matches(['[', ']']), config.port)
+        .parse()
+        .or_else(|_| format!("{}:{}", config.listen, config.port).parse())
+        .with_context(|| format!("bad listen address {}", config.listen))?;
+
+    let rt = tokio::runtime::Runtime::new()?;
+    rt.block_on(async move {
+        let handle = axum_server::Handle::new();
+        let h = handle.clone();
+        tokio::spawn(async move {
+            let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
+            tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = term.recv() => {} }
+            h.graceful_shutdown(Some(std::time::Duration::from_secs(5)));
+        });
+        eprintln!("vmpired: listening on https://{addr}/");
+        let tls = axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(tls));
+        axum_server::bind_rustls(addr, tls).handle(handle).serve(app.into_make_service()).await
+    })
+    .context("web service stopped")?;
+    Ok(())
+}
+
+/// The configured certificate, or a self-signed one made once in the state directory.
+fn tls_config(config: &Config) -> Result<rustls::ServerConfig> {
+    use rustls::pki_types::pem::PemObject;
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+    let (cert, key) = match (&config.certificate, &config.key) {
+        (Some(c), Some(k)) => (c.clone(), k.clone()),
+        (None, None) => {
+            let c = config.state_dir.join("vmpire.crt");
+            let k = config.state_dir.join("vmpire.key");
+            if !c.exists() || !k.exists() {
+                make_certificate(&c, &k)?;
+            }
+            (c, k)
+        }
+        _ => bail!("certificate and key go together"),
+    };
+    let certs: Vec<CertificateDer> = CertificateDer::pem_file_iter(&cert)
+        .with_context(|| format!("cannot read {}", cert.display()))?
+        .collect::<Result<_, _>>()
+        .with_context(|| format!("cannot read {}", cert.display()))?;
+    let key = PrivateKeyDer::from_pem_file(&key).with_context(|| format!("cannot read {}", key.display()))?;
+    let mut c = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth().with_single_cert(certs, key)?;
+    c.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    Ok(c)
+}
+
+fn make_certificate(cert: &Path, key: &Path) -> Result<()> {
+    let mut names = vec!["localhost".to_string()];
+    if let Ok(h) = std::fs::read_to_string("/proc/sys/kernel/hostname") {
+        let h = h.trim().to_string();
+        if !h.is_empty() && h != "localhost" {
+            names.insert(0, h);
+        }
+    }
+    let c = rcgen::generate_simple_self_signed(names.clone())?;
+    if let Some(d) = cert.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    std::fs::write(cert, c.cert.pem())?;
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(key)?;
+        f.write_all(c.key_pair.serialize_pem().as_bytes())?;
+    }
+    eprintln!("vmpired: made a self-signed certificate for {} ({})", names.join(", "), cert.display());
+    Ok(())
+}

@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Log in · VMpire{% endblock %}
+{% block body %}
+<body class="login">
+<main class="card">
+  <div class="brand big">VM<span>pire</span></div>
+  <p class="muted">Virtual machine management</p>
+  {% if let Some(e) = error %}<div class="notice error">{{ e }}</div>{% endif %}
+  <form method="post" action="/login">
+    <label>User name <input name="username" autocomplete="username" autofocus required></label>
+    <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+    <button class="btn primary" type="submit">Log in</button>
+  </form>
+</main>
+</body>
+{% endblock %}

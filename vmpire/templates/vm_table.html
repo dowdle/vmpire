@@ -1,0 +1,22 @@
+{% if let Some(e) = error %}<div class="notice error">{{ e }}</div>{% endif %}
+{% if rows.is_empty() %}
+<p class="empty">No virtual machines on this host yet.</p>
+{% else %}
+<table class="vms">
+  <thead><tr><th>Name</th><th>State</th><th class="num">CPUs</th><th class="num">Memory</th><th>Autostart</th><th></th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+    <tr>
+      <td class="name">{{ r.vm.name }}</td>
+      <td><span class="badge {{ r.vm.state.class() }}">{{ r.vm.state.label() }}</span></td>
+      <td class="num">{{ r.vm.vcpus }}</td>
+      <td class="num">{{ r.vm.memory() }}</td>
+      <td>{% if r.vm.autostart %}yes{% else %}<span class="muted">no</span>{% endif %}</td>
+      <td class="actions">
+        {% for b in r.buttons %}<button class="btn small{% if b.danger %} danger{% endif %}" hx-post="/vms/{{ r.vm.uuid }}/{{ b.slug }}" hx-target="#vm-table" hx-disabled-elt="this"{% if let Some(c) = b.confirm %} hx-confirm="{{ c }}"{% endif %}>{{ b.label }}</button>{% endfor %}
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}

@@ -1,0 +1,10 @@
+//! VMpire: web-based management of KVM virtual machines through libvirt.
+
+pub mod accounts;
+pub mod config;
+pub mod db;
+pub mod hv;
+pub mod web;
+
+/// Default location of the configuration file.
+pub const DEFAULT_CONFIG: &str = "/etc/vmpire/vmpire.conf";
