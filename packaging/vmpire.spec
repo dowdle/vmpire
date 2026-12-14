@@ -3,7 +3,7 @@
 # packaging/build-rpm.sh makes both and runs rpmbuild.
 
 Name:           vmpire
-Version:        0.1.0
+Version:        0.2.0
 Release:        1%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
@@ -89,6 +89,14 @@ systemd-tmpfiles --create %{_tmpfilesdir}/vmpire.conf >/dev/null 2>&1 || :
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
+* Mon Dec 14 2026 VMpire developers - 0.2.0-1
+- Users and groups: VMpire accounts are administrators or users; users
+  see the VMs assigned to them, to use or to manage; groups.
+- Templates, VMs made from them (linked clones, reset to template) and
+  pools of numbered VMs assigned together.
+- A running VM's page shows what the guest agent reports and the ways in
+  (Entanglement, SSH, Remote Desktop) found from the host.
+
 * Sun Dec 13 2026 VMpire developers - 0.1.0-1
 - First packages: VMs created, started, stopped and deleted from the web;
   hardware editing; ISO uploads; the console in the browser (noVNC);

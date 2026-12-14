@@ -17,11 +17,11 @@ libvirt, and serves HTTPS on port 9443.
 
 Fedora and Enterprise Linux:
 
-    sudo dnf install ./vmpire-0.1.0-1.fc45.x86_64.rpm
+    sudo dnf install ./vmpire-0.2.0-1.fc45.x86_64.rpm
 
 Debian and Ubuntu:
 
-    sudo apt install ./vmpire_0.1.0-1_amd64.deb
+    sudo apt install ./vmpire_0.2.0-1_amd64.deb
 
 The package creates the `vmpire` account and adds it to the `libvirt`
 group, which is what allows it to manage VMs.
