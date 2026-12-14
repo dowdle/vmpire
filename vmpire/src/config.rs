@@ -17,6 +17,8 @@ pub struct Config {
     pub images_dir: Option<PathBuf>,
     /// Installation ISO files (a second storage pool).
     pub iso_dir: Option<PathBuf>,
+    /// The system's noVNC, for the console.
+    pub novnc_dir: PathBuf,
     /// A certificate and key to use instead of the self-signed one (PEM).
     pub certificate: Option<PathBuf>,
     pub key: Option<PathBuf>,
@@ -31,6 +33,7 @@ impl Default for Config {
             state_dir: "/var/lib/vmpire".into(),
             images_dir: None,
             iso_dir: None,
+            novnc_dir: "/usr/share/novnc".into(),
             certificate: None,
             key: None,
         }
@@ -65,6 +68,7 @@ impl Config {
                 "state_dir" => c.state_dir = v.into(),
                 "images_dir" => c.images_dir = Some(v.into()),
                 "iso_dir" => c.iso_dir = Some(v.into()),
+                "novnc_dir" => c.novnc_dir = v.into(),
                 "certificate" => c.certificate = Some(v.into()),
                 "key" => c.key = Some(v.into()),
                 _ => bail!("line {}: unknown setting {k}", n + 1),

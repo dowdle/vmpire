@@ -21,6 +21,7 @@ axum = { version = "0.8", features = ["ws", "macros", "multipart"] }
 axum-extra = { version = "0.10", features = ["cookie"] }
 axum-server = { version = "0.7", features = ["tls-rustls-no-provider"] }
 base64 = "0.22"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 libc = "0.2"
 rand = "0.8"
 roxmltree = "0.20"

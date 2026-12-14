@@ -503,6 +503,26 @@ impl Hypervisor {
         })
     }
 
+    /// A connection to the running VM's display (VNC protocol), straight
+    /// from libvirt: no VNC port is involved. VMpire has already checked
+    /// the user, so the VNC password (if any) is skipped.
+    pub fn open_console(&self, uuid: &str) -> Result<std::os::unix::net::UnixStream> {
+        use std::os::fd::FromRawFd;
+        self.with(|c| {
+            let d = c.lookup_domain_by_uuid_string(uuid).map_err(|_| anyhow!("no such VM"))?;
+            let sum = summary(&d)?;
+            if !sum.state.is_active() {
+                bail!("{} is {}", sum.name, sum.state.label());
+            }
+            let fd = d
+                .open_graphics_fd(0, sys::VIR_DOMAIN_OPEN_GRAPHICS_SKIPAUTH)
+                .map_err(err)
+                .context("cannot open the VM's display")?;
+            // SAFETY: libvirt hands us a new socket that nothing else owns.
+            Ok(unsafe { std::os::unix::net::UnixStream::from_raw_fd(fd as i32) })
+        })
+    }
+
     /// Deletes a shut-off VM. With `delete_disks`, also deletes its disk
     /// images, but only those in VMpire's images pool; ISOs and disks kept
     /// elsewhere are never deleted.

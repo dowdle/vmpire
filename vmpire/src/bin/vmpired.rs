@@ -49,7 +49,10 @@ fn run() -> Result<()> {
         eprintln!("vmpired: warning: storage pools: {e:#}");
     }
     let tls = tls_config(&config)?;
-    let state = Arc::new(AppState { db: Mutex::new(db), hv, isos_dir: config.isos() });
+    if !config.novnc_dir.join("core/rfb.js").is_file() {
+        eprintln!("vmpired: warning: noVNC is not in {} (install the novnc package); the console will not work", config.novnc_dir.display());
+    }
+    let state = Arc::new(AppState { db: Mutex::new(db), hv, isos_dir: config.isos(), novnc_dir: config.novnc_dir.clone() });
     let app = router(state);
 
     let addr: SocketAddr = format!("[{}]:{}", config.listen.trim_matches(['[', ']']), config.port)

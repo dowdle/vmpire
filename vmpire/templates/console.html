@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}{{ vm.name }} console · VMpire{% endblock %}
+{% block body %}
+<body class="console" hx-headers='{"X-CSRF-Token": "{{ csrf }}"}'>
+<header class="consolebar">
+  <a class="brand" href="/vms/{{ vm.uuid }}" title="Back to the VM">VM<span>pire</span></a>
+  <strong class="vmname">{{ vm.name }}</strong>
+  <span id="status" class="status">Connecting…</span>
+  <span class="spacer"></span>
+  <button class="btn small" id="reconnect" hidden>Reconnect</button>
+  <button class="btn small" id="cad" title="Send Ctrl+Alt+Del to the VM">Ctrl+Alt+Del</button>
+  <label class="toggle"><input type="checkbox" id="scale" checked> Scale to window</label>
+  <button class="btn small" id="fullscreen">Full screen</button>
+</header>
+<div id="screen" data-uuid="{{ vm.uuid }}"></div>
+<script type="module" src="/assets/console.js"></script>
+</body>
+{% endblock %}

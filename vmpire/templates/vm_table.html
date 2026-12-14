@@ -13,6 +13,7 @@
       <td class="num">{{ r.vm.memory() }}</td>
       <td>{% if r.vm.autostart %}yes{% else %}<span class="muted">no</span>{% endif %}</td>
       <td class="actions">
+        {% if r.vm.state.is_active() %}<a class="btn small" href="/vms/{{ r.vm.uuid }}/console" target="_blank" rel="noopener">Console</a>{% endif %}
         {% for b in r.buttons %}<button class="btn small{% if b.danger %} danger{% endif %}" hx-post="/vms/{{ r.vm.uuid }}/{{ b.slug }}" hx-target="#vm-table" hx-disabled-elt="this"{% if let Some(c) = b.confirm %} hx-confirm="{{ c }}"{% endif %}>{{ b.label }}</button>{% endfor %}
       </td>
     </tr>

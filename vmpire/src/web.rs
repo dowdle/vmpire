@@ -4,8 +4,9 @@ use crate::accounts::{self, Session};
 use crate::hv::{Action, Hypervisor, IsoFile, VmDetails, VmSummary};
 use crate::spec::{Firmware, Net, OsKind, VmSpec};
 use askama::Template;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{DefaultBodyLimit, Form, FromRequestParts, Multipart, Path, Query, State};
-use axum::http::{HeaderValue, Method, StatusCode, header, request::Parts};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header, request::Parts};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Router, middleware};
@@ -23,6 +24,8 @@ pub struct AppState {
     pub hv: Arc<Hypervisor>,
     /// Where uploaded ISO files go (the vmpire-iso pool's directory).
     pub isos_dir: PathBuf,
+    /// The system's noVNC (its core/ and vendor/ are served).
+    pub novnc_dir: PathBuf,
 }
 
 type S = Arc<AppState>;
@@ -39,11 +42,15 @@ pub fn router(state: S) -> Router {
         .route("/vms/{uuid}/status", get(vm_status))
         .route("/vms/{uuid}/delete", post(vm_delete))
         .route("/vms/{uuid}/{action}", post(vm_action))
+        .route("/vms/{uuid}/console", get(console_page))
+        .route("/vms/{uuid}/console/ws", get(console_ws))
+        .route("/novnc/{*path}", get(novnc_file))
         .route("/isos", get(isos_page))
         .route("/isos/upload", post(iso_upload).layer(DefaultBodyLimit::disable()))
         .route("/isos/delete", post(iso_delete))
         .route("/assets/htmx.min.js", get(|| asset("text/javascript", include_str!("../assets/htmx.min.js"))))
         .route("/favicon.ico", get(|| asset("image/svg+xml", include_str!("../assets/favicon.svg"))))
+        .route("/assets/console.js", get(|| asset("text/javascript", include_str!("../assets/console.js"))))
         .route("/assets/app.js", get(|| asset("text/javascript", include_str!("../assets/app.js"))))
         .route("/assets/style.css", get(|| asset("text/css", include_str!("../assets/style.css"))))
         .layer(middleware::map_response(security_headers))
@@ -577,5 +584,140 @@ async fn iso_delete(State(st): State<S>, _a: Auth, Form(f): Form<IsoDeleteForm>)
     match blocking(move || hv.delete_iso(&name)).await {
         Ok(()) => render(iso_list(&st, None, Some(format!("Deleted {}.", f.name))).await),
         Err(e) => render(iso_list(&st, Some(format!("{e:#}")), None).await),
+    }
+}
+
+// ---- console ----
+
+#[derive(Template)]
+#[template(path = "console.html")]
+struct ConsolePage {
+    csrf: String,
+    vm: VmSummary,
+}
+
+async fn console_page(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) -> Response {
+    let hv = st.hv.clone();
+    match blocking(move || hv.get(&uuid)).await {
+        Ok(vm) => render(ConsolePage { csrf: s.csrf, vm }),
+        Err(_) => Redirect::to("/vms").into_response(),
+    }
+}
+
+/// A WebSocket must come from VMpire's own pages (the cookie alone would
+/// also be sent by another site's page).
+fn same_origin(h: &HeaderMap) -> bool {
+    let host = h.get(header::HOST).and_then(|v| v.to_str().ok());
+    let origin = h.get(header::ORIGIN).and_then(|v| v.to_str().ok());
+    match (host, origin) {
+        (Some(host), Some(origin)) => origin == format!("https://{host}"),
+        _ => false,
+    }
+}
+
+async fn console_ws(
+    State(st): State<S>,
+    _a: Auth,
+    Path(uuid): Path<String>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Response {
+    if !same_origin(&headers) {
+        return (StatusCode::FORBIDDEN, "wrong origin").into_response();
+    }
+    let hv = st.hv.clone();
+    let stream = match blocking(move || hv.open_console(&uuid)).await {
+        Ok(s) => s,
+        Err(e) => return (StatusCode::CONFLICT, format!("{e:#}")).into_response(),
+    };
+    let stream = match stream.set_nonblocking(true).and_then(|_| tokio::net::UnixStream::from_std(stream)) {
+        Ok(s) => s,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    };
+    ws.protocols(["binary"]).on_upgrade(move |socket| relay(socket, stream))
+}
+
+/// Copies VNC bytes both ways until either side closes.
+async fn relay(socket: WebSocket, stream: tokio::net::UnixStream) {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio::io::AsyncReadExt;
+    let (mut ws_tx, mut ws_rx) = socket.split();
+    let (mut rd, mut wr) = stream.into_split();
+    let to_browser = async {
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            match rd.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if ws_tx.send(Message::Binary(buf[..n].to_vec().into())).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+        let _ = ws_tx.close().await;
+    };
+    let to_vm = async {
+        while let Some(Ok(m)) = ws_rx.next().await {
+            let data = match m {
+                Message::Binary(b) => b,
+                Message::Close(_) => break,
+                _ => continue,
+            };
+            if wr.write_all(&data).await.is_err() {
+                break;
+            }
+        }
+    };
+    tokio::select! { _ = to_browser => {}, _ = to_vm => {} }
+}
+
+/// noVNC's code from the system package: only core/ and vendor/, plain names.
+pub fn novnc_rel(path: &str) -> Option<&str> {
+    if !(path.starts_with("core/") || path.starts_with("vendor/")) {
+        return None;
+    }
+    if path.split('/').any(|c| c.is_empty() || c.starts_with('.') || c.contains(['\\', '%', '\0'])) {
+        return None;
+    }
+    Some(path)
+}
+
+async fn novnc_file(State(st): State<S>, _a: Auth, Path(path): Path<String>) -> Response {
+    let Some(rel) = novnc_rel(&path) else { return StatusCode::NOT_FOUND.into_response() };
+    let kind = match rel.rsplit('.').next() {
+        Some("js") | Some("mjs") => "text/javascript; charset=utf-8",
+        Some("css") => "text/css",
+        Some("svg") => "image/svg+xml",
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    match tokio::fs::read(st.novnc_dir.join(rel)).await {
+        Ok(b) => ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "max-age=3600")], b).into_response(),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn novnc_paths() {
+        assert_eq!(novnc_rel("core/rfb.js"), Some("core/rfb.js"));
+        assert_eq!(novnc_rel("vendor/pako/lib/zlib/inflate.js"), Some("vendor/pako/lib/zlib/inflate.js"));
+        for bad in ["vnc.html", "core/../../etc/passwd", "core//x.js", "core/.hidden", "core/%2e%2e/x", "app/ui.js"] {
+            assert_eq!(novnc_rel(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn origin() {
+        let mut h = HeaderMap::new();
+        h.insert(header::HOST, "vm.example:9443".parse().unwrap());
+        assert!(!same_origin(&h));
+        h.insert(header::ORIGIN, "https://vm.example:9443".parse().unwrap());
+        assert!(same_origin(&h));
+        h.insert(header::ORIGIN, "https://evil.example".parse().unwrap());
+        assert!(!same_origin(&h));
     }
 }

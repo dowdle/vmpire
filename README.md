@@ -10,9 +10,10 @@ graphical environment installed.
 
 Inspirations: Proxmox Virtual Environment and Cockpit's Machines add-on.
 
-**Status: early development (stage 1, parts 1–2 done).** The service runs,
+**Status: early development (stage 1, parts 1–3 done).** The service runs,
 logs in administrators, and creates, starts, stops, reboots, pauses,
-resumes and deletes VMs; ISO images can be uploaded from the browser. See [ROADMAP.md](ROADMAP.md) for the order of the work.
+resumes and deletes VMs; ISO images can be uploaded from the browser; each
+running VM has a console in the browser (noVNC). See [ROADMAP.md](ROADMAP.md) for the order of the work.
 
 ## Goals
 
@@ -132,7 +133,8 @@ from VMpire rather than rebuilt.
 
 ## Trying it (development)
 
-Needs Rust, `libvirt-devel` and a running libvirt.
+Needs Rust, `libvirt-devel`, a running libvirt and the `novnc` package
+(for the console).
 
 ```
 cargo build

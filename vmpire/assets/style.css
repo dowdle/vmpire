@@ -96,3 +96,13 @@ form.upload progress { width: 100%; }
 form.danger-zone { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; padding: 12px 16px; border: 1px solid #f0c2bc; border-radius: 8px; background: #fffafa; }
 form.danger-zone label { display: flex; gap: 8px; align-items: center; }
 .row3 label { align-content: start; }
+
+body.console { display: flex; flex-direction: column; height: 100vh; overflow: hidden; background: #16161d; }
+.consolebar { display: flex; align-items: center; gap: 14px; padding: 6px 14px; background: var(--brand); color: var(--brand-ink); }
+.consolebar .brand { color: var(--brand-ink); text-decoration: none; font-size: 17px; }
+.consolebar .status { opacity: .85; font-size: 13px; }
+.consolebar .status.bad { color: #ffd7d2; opacity: 1; }
+.consolebar .spacer { flex: 1; }
+.consolebar .btn { background: transparent; color: var(--brand-ink); border-color: rgba(255,255,255,.4); }
+.consolebar .toggle { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+#screen { flex: 1; min-height: 0; }

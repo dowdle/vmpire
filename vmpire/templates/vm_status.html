@@ -1,6 +1,7 @@
 {% if let Some(e) = error %}<div class="notice error">{{ e }}</div>{% endif %}
 <div class="statusbar">
   <span class="badge big {{ vm.state.class() }}">{{ vm.state.label() }}</span>
+  {% if vm.state.is_active() %}<a class="btn primary" href="/vms/{{ vm.uuid }}/console" target="_blank" rel="noopener">Console</a>{% endif %}
   <span class="actions">
   {% for b in buttons %}<button class="btn{% if b.danger %} danger{% endif %}" hx-post="/vms/{{ vm.uuid }}/{{ b.slug }}?view=status" hx-target="#vm-status" hx-disabled-elt="this"{% if let Some(cf) = b.confirm %} hx-confirm="{{ cf }}"{% endif %}>{{ b.label }}</button>{% endfor %}
   </span>

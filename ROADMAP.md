@@ -24,7 +24,7 @@ Parts:
    files under `/var/lib/vmpire`; ISO upload from the browser; a New VM
    form (name, OS type, firmware BIOS/UEFI, CPUs, memory, disk size,
    network, ISO); delete a VM with or without its disks.
-3. **Console.** noVNC (from the system's novnc package) in the browser;
+3. **Console** (done). noVNC (from the system's novnc package) in the browser;
    `vmpired` relays the WebSocket to the VM's display from libvirt
    (`virDomainOpenGraphicsFD`), no VNC port on the network.
 4. **Editing hardware.** CPUs and memory; add, remove and grow disks;
