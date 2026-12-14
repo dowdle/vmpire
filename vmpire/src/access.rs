@@ -47,50 +47,105 @@ fn key(uuid: &str) -> String {
     uuid.trim().to_ascii_lowercase()
 }
 
-/// The user's role on the VM with this UUID, if they have one.
+/// The user's role on the VM with this UUID, if they have one: the
+/// strongest of their own and their groups' roles.
 pub fn role(db: &Connection, user: &User, uuid: &str) -> Option<Role> {
     if user.is_admin() {
         return Some(Role::Manage);
     }
-    db.query_row(
-        "SELECT role FROM vm_access WHERE vm_uuid = ?1 AND user_id = ?2",
-        params![key(uuid), user.id],
-        |r| r.get::<_, String>(0),
-    )
-    .optional()
-    .ok()
-    .flatten()
-    .and_then(|r| Role::parse(&r))
+    let k = key(uuid);
+    let mut st = db
+        .prepare_cached(
+            "SELECT role FROM vm_access WHERE vm_uuid = ?1 AND user_id = ?2
+             UNION ALL
+             SELECT ga.role FROM vm_group_access ga JOIN group_members gm ON gm.group_id = ga.group_id
+             WHERE ga.vm_uuid = ?1 AND gm.user_id = ?2",
+        )
+        .ok()?;
+    let roles = st.query_map(params![k, user.id], |r| r.get::<_, String>(0)).ok()?;
+    roles.filter_map(|r| r.ok().and_then(|r| Role::parse(&r))).max()
+}
+
+/// Who a role is given to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    User,
+    Group,
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::User => "user",
+            Kind::Group => "group",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Kind> {
+        match s {
+            "user" => Some(Kind::User),
+            "group" => Some(Kind::Group),
+            _ => None,
+        }
+    }
 }
 
 /// An assignment as shown on a VM's page.
 #[derive(Debug, Clone)]
 pub struct Assignment {
-    pub user: User,
+    pub kind: Kind,
+    pub name: String,
     pub role: Role,
 }
 
-/// Who is assigned to a VM (administrators see every VM and are not listed).
+impl Assignment {
+    pub fn is_group(&self) -> bool {
+        self.kind == Kind::Group
+    }
+    /// The form value naming it: user:NAME or group:NAME.
+    pub fn target(&self) -> String {
+        format!("{}:{}", self.kind.as_str(), self.name)
+    }
+}
+
+/// Who is assigned to a VM, managers first (administrators see every VM
+/// and are not listed).
 pub fn for_vm(db: &Connection, uuid: &str) -> Result<Vec<Assignment>> {
-    let mut st = db.prepare("SELECT user_id, role FROM vm_access WHERE vm_uuid = ?1")?;
-    let rows: Vec<(i64, String)> =
-        st.query_map(params![key(uuid)], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
-    let users = accounts::list_users(db)?;
-    let mut out: Vec<Assignment> = rows
-        .into_iter()
-        .filter_map(|(id, role)| {
-            let user = users.iter().find(|u| u.id == id)?.clone();
-            Some(Assignment { user, role: Role::parse(&role)? })
-        })
-        .collect();
-    out.sort_by(|a, b| b.role.cmp(&a.role).then_with(|| a.user.username.to_lowercase().cmp(&b.user.username.to_lowercase())));
+    let k = key(uuid);
+    let mut out = Vec::new();
+    let mut st = db.prepare(
+        "SELECT 'user', u.username, a.role FROM vm_access a JOIN users u ON u.id = a.user_id WHERE a.vm_uuid = ?1
+         UNION ALL
+         SELECT 'group', g.name, a.role FROM vm_group_access a JOIN groups g ON g.id = a.group_id WHERE a.vm_uuid = ?1",
+    )?;
+    let rows = st.query_map(params![k], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
+    for r in rows {
+        let (kind, name, role) = r?;
+        if let (Some(kind), Some(role)) = (Kind::parse(&kind), Role::parse(&role)) {
+            out.push(Assignment { kind, name, role });
+        }
+    }
+    out.sort_by(|a, b| {
+        b.role
+            .cmp(&a.role)
+            .then_with(|| (a.kind == Kind::User).cmp(&(b.kind == Kind::User)))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
     Ok(out)
 }
 
-/// Every assignment of a user: (VM UUID, role).
+/// A user's own assignments: (VM UUID, role).
 pub fn for_user(db: &Connection, user_id: i64) -> Result<Vec<(String, Role)>> {
-    let mut st = db.prepare("SELECT vm_uuid, role FROM vm_access WHERE user_id = ?1")?;
-    let rows = st.query_map(params![user_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    collect(db, "SELECT vm_uuid, role FROM vm_access WHERE user_id = ?1", user_id)
+}
+
+/// A group's assignments: (VM UUID, role).
+pub fn for_group(db: &Connection, group_id: i64) -> Result<Vec<(String, Role)>> {
+    collect(db, "SELECT vm_uuid, role FROM vm_group_access WHERE group_id = ?1", group_id)
+}
+
+fn collect(db: &Connection, sql: &str, id: i64) -> Result<Vec<(String, Role)>> {
+    let mut st = db.prepare(sql)?;
+    let rows = st.query_map(params![id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
     let mut out = Vec::new();
     for r in rows {
         let (u, role) = r?;
@@ -101,47 +156,84 @@ pub fn for_user(db: &Connection, user_id: i64) -> Result<Vec<(String, Role)>> {
     Ok(out)
 }
 
-/// `by` gives `username` a role on a VM (replacing any role they had).
+/// The role a user or group has been given on a VM directly.
+fn given(db: &Connection, kind: Kind, id: i64, uuid: &str) -> Result<Option<Role>> {
+    let sql = match kind {
+        Kind::User => "SELECT role FROM vm_access WHERE vm_uuid = ?1 AND user_id = ?2",
+        Kind::Group => "SELECT role FROM vm_group_access WHERE vm_uuid = ?1 AND group_id = ?2",
+    };
+    Ok(db.query_row(sql, params![key(uuid), id], |r| r.get::<_, String>(0)).optional()?.and_then(|r| Role::parse(&r)))
+}
+
+/// Finds a user (not an administrator) or a group by name: (id, name).
+fn target(db: &Connection, kind: Kind, name: &str) -> Result<(i64, String)> {
+    match kind {
+        Kind::User => {
+            let u = accounts::get_user(db, name)?;
+            if u.is_admin() {
+                bail!("{} is an administrator and has every VM already", u.username);
+            }
+            Ok((u.id, u.username))
+        }
+        Kind::Group => {
+            let g = crate::groups::get_group(db, name)?;
+            Ok((g.id, g.name))
+        }
+    }
+}
+
+/// `by` gives a user or group a role on a VM (replacing any role it had).
 /// Administrators give either role; a VM's managers give only Use, and
-/// cannot change another manager's role.
-pub fn grant(db: &Connection, by: &User, uuid: &str, username: &str, role: Role) -> Result<()> {
-    let by_role = self::role(db, by, uuid);
-    if !by_role.is_some_and(Role::manages) {
+/// cannot change a role of Manage.
+pub fn grant(db: &Connection, by: &User, uuid: &str, kind: Kind, name: &str, role: Role) -> Result<()> {
+    if !self::role(db, by, uuid).is_some_and(Role::manages) {
         bail!("only the VM's managers and administrators choose its users");
     }
-    let target = accounts::get_user(db, username)?;
-    if target.is_admin() {
-        bail!("{} is an administrator and has every VM already", target.username);
-    }
+    let (id, name) = target(db, kind, name)?;
     if !by.is_admin() {
         if role == Role::Manage {
-            bail!("only administrators make other users managers");
+            bail!("only administrators give the manager role");
         }
-        if self::role(db, &target, uuid) == Some(Role::Manage) {
-            bail!("{} manages this VM; only administrators change that", target.username);
+        if given(db, kind, id, uuid)? == Some(Role::Manage) {
+            bail!("{name} manages this VM; only administrators change that");
         }
     }
-    db.execute(
-        "INSERT INTO vm_access (vm_uuid, user_id, role, granted_at) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT (vm_uuid, user_id) DO UPDATE SET role = excluded.role, granted_at = excluded.granted_at",
-        params![key(uuid), target.id, role.as_str(), now()],
-    )?;
+    let sql = match kind {
+        Kind::User => {
+            "INSERT INTO vm_access (vm_uuid, user_id, role, granted_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (vm_uuid, user_id) DO UPDATE SET role = excluded.role, granted_at = excluded.granted_at"
+        }
+        Kind::Group => {
+            "INSERT INTO vm_group_access (vm_uuid, group_id, role, granted_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (vm_uuid, group_id) DO UPDATE SET role = excluded.role, granted_at = excluded.granted_at"
+        }
+    };
+    db.execute(sql, params![key(uuid), id, role.as_str(), now()])?;
     Ok(())
 }
 
-/// `by` takes `username`'s role on a VM away (same rules as granting).
-pub fn revoke(db: &Connection, by: &User, uuid: &str, username: &str) -> Result<()> {
-    if !role(db, by, uuid).is_some_and(Role::manages) {
+/// `by` takes a user's or group's role on a VM away (same rules as granting).
+pub fn revoke(db: &Connection, by: &User, uuid: &str, kind: Kind, name: &str) -> Result<()> {
+    if !self::role(db, by, uuid).is_some_and(Role::manages) {
         bail!("only the VM's managers and administrators choose its users");
     }
-    let target = accounts::get_user(db, username)?;
-    if !by.is_admin() && role(db, &target, uuid) == Some(Role::Manage) {
-        bail!("{} manages this VM; only administrators change that", target.username);
+    let (id, name) = match kind {
+        Kind::User => {
+            let u = accounts::get_user(db, name)?;
+            (u.id, u.username)
+        }
+        Kind::Group => target(db, kind, name)?,
+    };
+    if !by.is_admin() && given(db, kind, id, uuid)? == Some(Role::Manage) {
+        bail!("{name} manages this VM; only administrators change that");
     }
-    db.execute("DELETE FROM vm_access WHERE vm_uuid = ?1 AND user_id = ?2", params![key(uuid), target.id])?;
+    let sql = match kind {
+        Kind::User => "DELETE FROM vm_access WHERE vm_uuid = ?1 AND user_id = ?2",
+        Kind::Group => "DELETE FROM vm_group_access WHERE vm_uuid = ?1 AND group_id = ?2",
+    };
+    db.execute(sql, params![key(uuid), id])?;
     Ok(())
 }
-
 
 /// A user who creates a VM manages it (administrators need no assignment).
 pub fn creator(db: &Connection, user: &User, uuid: &str) -> Result<()> {
@@ -158,6 +250,7 @@ pub fn creator(db: &Connection, user: &User, uuid: &str) -> Result<()> {
 /// A deleted VM's assignments go with it.
 pub fn forget_vm(db: &Connection, uuid: &str) -> Result<()> {
     db.execute("DELETE FROM vm_access WHERE vm_uuid = ?1", params![key(uuid)])?;
+    db.execute("DELETE FROM vm_group_access WHERE vm_uuid = ?1", params![key(uuid)])?;
     Ok(())
 }
 
@@ -182,26 +275,59 @@ mod tests {
         creator(&db, &mia, VM).unwrap();
         assert_eq!(role(&db, &mia, &VM.to_lowercase()), Some(Role::Manage));
         // a manager gives users Use, never Manage
-        grant(&db, &mia, VM, "ned", Role::Use).unwrap();
+        grant(&db, &mia, VM, Kind::User, "ned", Role::Use).unwrap();
         assert_eq!(role(&db, &ned, VM), Some(Role::Use));
-        assert!(grant(&db, &mia, VM, "ola", Role::Manage).is_err());
-        assert!(grant(&db, &mia, VM, "root", Role::Use).is_err(), "administrators need no assignment");
+        assert!(grant(&db, &mia, VM, Kind::User, "ola", Role::Manage).is_err());
+        assert!(grant(&db, &mia, VM, Kind::User, "root", Role::Use).is_err(), "administrators need no assignment");
         // a user cannot assign anyone
-        assert!(grant(&db, &ned, VM, "ola", Role::Use).is_err());
-        assert!(revoke(&db, &ned, VM, "mia").is_err());
+        assert!(grant(&db, &ned, VM, Kind::User, "ola", Role::Use).is_err());
+        assert!(revoke(&db, &ned, VM, Kind::User, "mia").is_err());
         // an administrator makes ned a manager; mia cannot take that back
-        grant(&db, &root, VM, "ned", Role::Manage).unwrap();
-        assert!(revoke(&db, &mia, VM, "ned").is_err());
-        assert!(grant(&db, &mia, VM, "ned", Role::Use).is_err());
-        revoke(&db, &root, VM, "ned").unwrap();
+        grant(&db, &root, VM, Kind::User, "ned", Role::Manage).unwrap();
+        assert!(revoke(&db, &mia, VM, Kind::User, "ned").is_err());
+        assert!(grant(&db, &mia, VM, Kind::User, "ned", Role::Use).is_err());
+        revoke(&db, &root, VM, Kind::User, "ned").unwrap();
         assert_eq!(role(&db, &ned, VM), None);
         assert_eq!(for_vm(&db, VM).unwrap().len(), 1);
         assert_eq!(for_user(&db, mia.id).unwrap(), vec![(VM.to_lowercase(), Role::Manage)]);
         // removing an account or deleting the VM removes assignments
         crate::accounts::remove_user(&db, "mia").unwrap();
         assert!(for_vm(&db, VM).unwrap().is_empty());
-        grant(&db, &root, VM, "ola", Role::Use).unwrap();
+        grant(&db, &root, VM, Kind::User, "ola", Role::Use).unwrap();
         forget_vm(&db, VM).unwrap();
         assert!(for_vm(&db, VM).unwrap().is_empty());
+    }
+
+    #[test]
+    fn group_roles() {
+        use crate::groups::{add_group, add_member, remove_group};
+        let db = crate::db::open_memory().unwrap();
+        add_user(&db, "root", "correct horse", Level::Admin, false).unwrap();
+        add_user(&db, "mia", "correct horse", Level::User, true).unwrap();
+        add_user(&db, "pat", "correct horse", Level::User, false).unwrap();
+        let (root, mia, pat) = (get_user(&db, "root").unwrap(), get_user(&db, "mia").unwrap(), get_user(&db, "pat").unwrap());
+        add_group(&db, "lab").unwrap();
+        add_group(&db, "staff").unwrap();
+        add_member(&db, "lab", "pat").unwrap();
+        add_member(&db, "staff", "pat").unwrap();
+        creator(&db, &mia, VM).unwrap();
+        // a manager lets a group use the VM; its members use it
+        grant(&db, &mia, VM, Kind::Group, "lab", Role::Use).unwrap();
+        assert_eq!(role(&db, &pat, VM), Some(Role::Use));
+        assert!(grant(&db, &mia, VM, Kind::Group, "staff", Role::Manage).is_err());
+        // the strongest role wins
+        grant(&db, &root, VM, Kind::Group, "staff", Role::Manage).unwrap();
+        assert_eq!(role(&db, &pat, VM), Some(Role::Manage));
+        assert!(revoke(&db, &mia, VM, Kind::Group, "staff").is_err(), "managers can't take Manage away");
+        // pat manages through the group, so may let others use it
+        assert!(grant(&db, &pat, VM, Kind::User, "mia", Role::Use).is_err(), "mia manages it already");
+        grant(&db, &pat, VM, Kind::Group, "lab", Role::Use).unwrap();
+        let list = for_vm(&db, VM).unwrap();
+        assert_eq!(list.iter().map(|a| a.target()).collect::<Vec<_>>(), vec!["group:staff", "user:mia", "group:lab"]);
+        remove_group(&db, "staff").unwrap();
+        assert_eq!(role(&db, &pat, VM), Some(Role::Use));
+        assert_eq!(for_group(&db, crate::groups::get_group(&db, "lab").unwrap().id).unwrap().len(), 1);
+        forget_vm(&db, VM).unwrap();
+        assert_eq!(role(&db, &pat, VM), None);
     }
 }

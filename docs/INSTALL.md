@@ -54,6 +54,9 @@ as the `vmpire` user, so the database stays the service's.)
   uses it). Assign users in the **Access** section of a VM's page.
 - A user an administrator lets **create VMs** manages the VMs they
   create and may upload ISO images.
+- **Groups** (the **Groups** page, or `vmpire-admin group add|remove|join|leave`)
+  can be given either role on a VM too; a user's role is the strongest of
+  their own and their groups'.
 
 ## 3. Start the service
 

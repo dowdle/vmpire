@@ -52,6 +52,8 @@ pub fn router(state: S) -> Router {
         .route("/novnc/{*path}", get(novnc_file))
         .route("/users", get(users_page))
         .route("/users/{op}", post(users_op))
+        .route("/groups", get(groups_page))
+        .route("/groups/{op}", post(groups_op))
         .route("/account", get(account_page))
         .route("/account/password", post(account_password))
         .route("/isos", get(isos_page))
@@ -348,8 +350,10 @@ struct VmAccess {
     uuid: String,
     admin: bool,
     list: Vec<access::Assignment>,
-    /// Users who could be assigned (not administrators, not already there).
-    candidates: Vec<String>,
+    /// Users and groups who could be assigned (not administrators, not
+    /// already there).
+    users: Vec<String>,
+    groups: Vec<String>,
     roles: [Role; 2],
     notice: Option<String>,
     error: Option<String>,
@@ -358,13 +362,20 @@ struct VmAccess {
 fn vm_access(st: &S, user: &User, uuid: &str, notice: Option<String>, error: Option<String>) -> VmAccess {
     let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
     let list = access::for_vm(&db, uuid).unwrap_or_default();
-    let candidates = accounts::list_users(&db)
+    let there = |kind: access::Kind, name: &str| list.iter().any(|a| a.kind == kind && a.name.eq_ignore_ascii_case(name));
+    let users = accounts::list_users(&db)
         .unwrap_or_default()
         .into_iter()
-        .filter(|u| !u.is_admin() && !list.iter().any(|a| a.user.id == u.id))
+        .filter(|u| !u.is_admin() && !there(access::Kind::User, &u.username))
         .map(|u| u.username)
         .collect();
-    VmAccess { uuid: uuid.to_string(), admin: user.is_admin(), list, candidates, roles: Role::ALL, notice, error }
+    let groups = crate::groups::list_groups(&db)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|g| !there(access::Kind::Group, &g.name))
+        .map(|g| g.name)
+        .collect();
+    VmAccess { uuid: uuid.to_string(), admin: user.is_admin(), list, users, groups, roles: Role::ALL, notice, error }
 }
 
 async fn vm_access_op(
@@ -376,18 +387,33 @@ async fn vm_access_op(
     if let Err(r) = vm_manager(&st, &s, &uuid) {
         return r;
     }
-    let name = f.get("name").map(|v| v.trim().to_string()).unwrap_or_default();
-    let r = {
+    // who = user:NAME or group:NAME
+    let who = f.get("who").map(|v| v.trim().to_string()).unwrap_or_default();
+    let r = (|| {
+        let (kind, name) = who.split_once(':').ok_or_else(|| anyhow::anyhow!("choose a user or group"))?;
+        let kind = access::Kind::parse(kind).ok_or_else(|| anyhow::anyhow!("choose a user or group"))?;
+        let label = if kind == access::Kind::Group { format!("The group {name}") } else { name.to_string() };
         let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
         match op.as_str() {
-            "grant" => match f.get("role").and_then(|r| Role::parse(r)) {
-                Some(role) => access::grant(&db, &s.user, &uuid, &name, role).map(|_| format!("{name} {} this VM now.", role.label().trim_end_matches(" it"))),
-                None => Err(anyhow::anyhow!("unknown role")),
-            },
-            "revoke" => access::revoke(&db, &s.user, &uuid, &name).map(|_| format!("{name} no longer has access to this VM.")),
-            _ => Err(anyhow::anyhow!("unknown change")),
+            "grant" => {
+                let role = f.get("role").and_then(|r| Role::parse(r)).ok_or_else(|| anyhow::anyhow!("unknown role"))?;
+                access::grant(&db, &s.user, &uuid, kind, name, role)?;
+                let verb = match (role, kind) {
+                    (Role::Use, access::Kind::User) => "uses",
+                    (Role::Use, access::Kind::Group) => "use",
+                    (Role::Manage, access::Kind::User) => "manages",
+                    (Role::Manage, access::Kind::Group) => "manage",
+                };
+                let who = if kind == access::Kind::Group { format!("Members of {name}") } else { name.to_string() };
+                Ok(format!("{who} {verb} this VM now."))
+            }
+            "revoke" => {
+                access::revoke(&db, &s.user, &uuid, kind, name)?;
+                Ok(format!("{label} no longer has access to this VM."))
+            }
+            _ => anyhow::bail!("unknown change"),
         }
-    };
+    })();
     let (notice, error) = match r {
         Ok(m) => (Some(m), None),
         Err(e) => (None, Some(format!("{e:#}"))),
@@ -865,6 +891,8 @@ async fn iso_delete(State(st): State<S>, Auth(s): Auth, Form(f): Form<IsoDeleteF
 struct UserList {
     /// (user id, VM UUID, VM name, manages)
     vms: Vec<(i64, String, String, bool)>,
+    /// (user id, group names)
+    groups: Vec<(i64, Vec<String>)>,
     users: Vec<User>,
     me_id: i64,
     levels: [Level; 2],
@@ -881,6 +909,9 @@ struct UsersPage {
 }
 
 impl UserList {
+    fn groups_of(&self, id: &i64) -> Vec<String> {
+        self.groups.iter().find(|g| g.0 == *id).map(|g| g.1.clone()).unwrap_or_default()
+    }
     /// A user's VMs: (UUID, name, manages), by name.
     fn vms_of(&self, id: &i64) -> Vec<(String, String, bool)> {
         self.vms.iter().filter(|v| v.0 == *id).map(|v| (v.1.clone(), v.2.clone(), v.3)).collect()
@@ -905,7 +936,8 @@ async fn user_list(st: &S, me_id: i64, notice: Option<String>, error: Option<Str
         }
     }
     vms.sort_by(|a, b| a.2.to_lowercase().cmp(&b.2.to_lowercase()));
-    UserList { vms, users, me_id, levels: Level::ALL, error, notice }
+    let groups = users.iter().map(|u| (u.id, crate::groups::of_user(&db, u).unwrap_or_default())).collect();
+    UserList { vms, groups, users, me_id, levels: Level::ALL, error, notice }
 }
 
 async fn users_page(State(st): State<S>, Auth(s): Auth) -> Response {
@@ -980,6 +1012,91 @@ async fn users_op(
         Err(e) => (None, Some(format!("{e:#}"))),
     };
     render(user_list(&st, s.user.id, notice, error).await)
+}
+
+#[derive(Template)]
+#[template(path = "group_list.html")]
+struct GroupList {
+    groups: Vec<crate::groups::Group>,
+    /// Users who are not administrators (administrators need no groups).
+    users: Vec<String>,
+    /// (group id, VM UUID, VM name, manage)
+    vms: Vec<(i64, String, String, bool)>,
+    error: Option<String>,
+    notice: Option<String>,
+}
+
+impl GroupList {
+    fn non_members(&self, g: &crate::groups::Group) -> Vec<String> {
+        self.users.iter().filter(|u| !g.has(u)).cloned().collect()
+    }
+    fn vms_of(&self, id: &i64) -> Vec<(String, String, bool)> {
+        self.vms.iter().filter(|v| v.0 == *id).map(|v| (v.1.clone(), v.2.clone(), v.3)).collect()
+    }
+}
+
+#[derive(Template)]
+#[template(path = "groups.html")]
+struct GroupsPage {
+    c: Chrome,
+    list: GroupList,
+}
+
+async fn group_list(st: &S, notice: Option<String>, error: Option<String>) -> GroupList {
+    let hv = st.hv.clone();
+    let all = blocking(move || hv.list()).await.unwrap_or_default();
+    let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+    let (groups, error) = match crate::groups::list_groups(&db) {
+        Ok(g) => (g, error),
+        Err(e) => (vec![], Some(format!("{e:#}"))),
+    };
+    let users = accounts::list_users(&db).unwrap_or_default().into_iter().filter(|u| !u.is_admin()).map(|u| u.username).collect();
+    let mut vms = Vec::new();
+    for g in &groups {
+        for (uuid, role) in access::for_group(&db, g.id).unwrap_or_default() {
+            if let Some(vm) = all.iter().find(|v| v.uuid.eq_ignore_ascii_case(&uuid)) {
+                vms.push((g.id, vm.uuid.clone(), vm.name.clone(), role.manages()));
+            }
+        }
+    }
+    vms.sort_by(|a, b| a.2.to_lowercase().cmp(&b.2.to_lowercase()));
+    GroupList { groups, users, vms, error, notice }
+}
+
+async fn groups_page(State(st): State<S>, Auth(s): Auth) -> Response {
+    if !s.user.is_admin() {
+        return denied();
+    }
+    let list = group_list(&st, None, None).await;
+    render(GroupsPage { c: chrome(&st, s, "groups").await, list })
+}
+
+async fn groups_op(
+    State(st): State<S>,
+    Auth(s): Auth,
+    Path(op): Path<String>,
+    Form(f): Form<std::collections::HashMap<String, String>>,
+) -> Response {
+    if !s.user.is_admin() {
+        return denied();
+    }
+    let get = |k: &str| f.get(k).map(|v| v.trim().to_string()).unwrap_or_default();
+    let r = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        let (name, group, user) = (get("name"), get("group"), get("user"));
+        match op.as_str() {
+            "add" => crate::groups::add_group(&db, &name).map(|_| format!("Added the group {name}.")),
+            "remove" => crate::groups::remove_group(&db, &name).map(|_| format!("Removed the group {name}.")),
+            "join" => crate::groups::add_member(&db, &group, &user).map(|_| format!("Added {user} to {group}.")),
+            "leave" => crate::groups::remove_member(&db, &group, &user).map(|_| format!("Took {user} out of {group}.")),
+            _ => Err(anyhow::anyhow!("unknown change")),
+        }
+    };
+    let (notice, error) = match r {
+        Ok(m) => (Some(m), None),
+        Err(e) => (None, Some(format!("{e:#}"))),
+    };
+    render(group_list(&st, notice, error).await)
 }
 
 #[derive(Template)]

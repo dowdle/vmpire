@@ -5,6 +5,7 @@ pub mod accounts;
 pub mod config;
 pub mod db;
 pub mod edit;
+pub mod groups;
 pub mod hv;
 pub mod service_user;
 pub mod spec;

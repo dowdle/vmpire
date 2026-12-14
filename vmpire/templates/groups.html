@@ -1,0 +1,11 @@
+{% extends "page.html" %}
+{% block title %}Groups · VMpire{% endblock %}
+{% block content %}
+  <h1>Groups</h1>
+  <p class="muted">Groups of users. Give a group a role in a VM's <strong>Access</strong> section and every member has it; a user's role is the strongest of their own and their groups'.</p>
+  <div id="group-list">{{ list|safe }}</div>
+  <form class="panel form inline addgroup" data-clear-after="#group-list" hx-post="/groups/add" hx-target="#group-list" hx-disabled-elt="find button">
+    <label>New group <input name="name" required maxlength="64" pattern="[A-Za-z0-9._@\-]+" autocomplete="off"></label>
+    <button class="btn primary" type="submit">Add group</button>
+  </form>
+{% endblock %}

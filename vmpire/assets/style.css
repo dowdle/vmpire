@@ -125,3 +125,9 @@ table.users form.mini input[type=password] { width: 170px; }
 table.users td { vertical-align: middle; }
 td.num, th.num { white-space: nowrap; }
 form.form label > input:not([type=checkbox]), form.form label > select { min-width: 0; width: 100%; box-sizing: border-box; }
+.tag { display: inline-block; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; padding: 1px 6px; border-radius: 4px; background: #ece8f4; color: var(--brand); vertical-align: 1px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 9px; border: 1px solid var(--line); border-radius: 999px; background: #fff; font-size: 13px; }
+.chip button { border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 15px; line-height: 1; padding: 0 4px; border-radius: 50%; }
+.chip button:hover { color: #b3261e; background: #fbeae8; }
+.nowrap { white-space: nowrap; }

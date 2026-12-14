@@ -57,11 +57,30 @@ user manages the VMs they create and may upload ISO images.
    role, managers assign users); VMs a user creates are theirs to manage;
    assignments go when a VM is deleted.
 
-## Stage 3: templates and pools
+## Stage 3: groups, templates and pools
 
-- Turn a VM into a template (its disk becomes a read-only base image).
-- Create pools of VMs from a template, each VM a qcow2 overlay on the base.
-- Assign pools, or VMs within them, to users and groups.
+1. **Groups** (done). Administrators make groups of users (a Groups page, and
+   vmpire-admin). A group can be given either role on a VM, like a user;
+   a user's role is the strongest of their own and their groups'. Access
+   sections offer groups as well as users (managers let groups use their
+   VMs).
+2. **Templates.** A shut-off VM becomes a template: its disks move to a
+   read-only template store (the `vmpire-templates` pool) and the VM is
+   no longer listed or startable. Administrators can make a template of
+   any VM; users who can create VMs, of VMs they manage. A Templates page
+   lists them (with their hardware and size) and deletes unused ones.
+   Guests should be generalized first (Windows: sysprep; Linux:
+   virt-sysprep or clearing machine-id): the guide says how.
+3. **VMs from templates.** The New VM form can start from a template:
+   the VM gets the template's hardware and a qcow2 overlay on its base
+   (a linked clone, made in a moment), fresh UEFI variables, TPM and MAC
+   addresses. A VM made this way can be **reset** to the template
+   (its overlay replaced). A template stays while VMs use it.
+4. **Pools.** Administrators create a pool from a template: N VMs named
+   `PREFIX-01`... in one go. A pool is assigned to users and groups (a
+   role on the pool is a role on each of its VMs), and single pool VMs
+   can be assigned too. The pool's page grows or shrinks it, starts or
+   shuts down all its VMs, resets them, and deletes it with its VMs.
 
 ## Stage 4: guest awareness
 

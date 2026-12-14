@@ -33,6 +33,25 @@ const SCHEMA: &[&str] = &[
         PRIMARY KEY (vm_uuid, user_id)
     );
     CREATE INDEX vm_access_user ON vm_access(user_id);",
+    // version 4: groups of users, and their roles on VMs
+    "CREATE TABLE groups (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        created_at INTEGER NOT NULL
+    );
+    CREATE TABLE group_members (
+        group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        PRIMARY KEY (group_id, user_id)
+    );
+    CREATE INDEX group_members_user ON group_members(user_id);
+    CREATE TABLE vm_group_access (
+        vm_uuid TEXT NOT NULL,
+        group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+        role TEXT NOT NULL,
+        granted_at INTEGER NOT NULL,
+        PRIMARY KEY (vm_uuid, group_id)
+    );",
 ];
 
 /// Opens (creating if needed) the database and brings its schema up to date.

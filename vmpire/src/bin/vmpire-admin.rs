@@ -4,6 +4,7 @@ use anyhow::{Result, bail};
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 use vmpire::accounts::{self, Level};
+use vmpire::groups;
 use vmpire::config::Config;
 
 const USAGE: &str = "usage: vmpire-admin [--config FILE] COMMAND
@@ -19,6 +20,12 @@ commands:
                        allow or stop a user creating VMs
   remove NAME          delete an account
   list                 list accounts
+  groups               list groups and their members
+  group add NAME       make a group
+  group remove NAME    delete a group (its members keep their accounts)
+  group join GROUP USER
+  group leave GROUP USER
+                       put a user in a group, or take them out
 The password is read from the terminal, or from standard input if it is not one.
 The last administrator cannot be removed or made a user.";
 
@@ -87,6 +94,27 @@ fn run() -> Result<()> {
         ["remove", name] => {
             accounts::remove_user(&db, name)?;
             println!("removed {name}");
+        }
+        ["groups"] => {
+            for g in groups::list_groups(&db)? {
+                println!("{}: {}", g.name, if g.members.is_empty() { "(no members)".to_string() } else { g.members.join(", ") });
+            }
+        }
+        ["group", "add", name] => {
+            groups::add_group(&db, name)?;
+            println!("added the group {name}");
+        }
+        ["group", "remove", name] => {
+            groups::remove_group(&db, name)?;
+            println!("removed the group {name}");
+        }
+        ["group", "join", group, user] => {
+            groups::add_member(&db, group, user)?;
+            println!("added {user} to {group}");
+        }
+        ["group", "leave", group, user] => {
+            groups::remove_member(&db, group, user)?;
+            println!("took {user} out of {group}");
         }
         ["list"] => {
             let users = accounts::list_users(&db)?;

@@ -12,10 +12,9 @@ document.addEventListener("htmx:afterRequest", () => {
   if (p) { p.hidden = true; p.value = 0; }
 });
 
-// Clear the Add user form after the account was added.
+// Clear an add form (data-clear-after="#list") once the addition worked.
 document.addEventListener('htmx:afterSwap', (e) => {
   const form = e.detail.requestConfig && e.detail.requestConfig.elt;
-  if (form && form.matches && form.matches('form.adduser') && !document.querySelector('#user-list .notice.error')) {
-    form.reset();
-  }
+  if (!form || !form.dataset || !form.dataset.clearAfter) return;
+  if (!document.querySelector(form.dataset.clearAfter + ' .notice.error')) form.reset();
 });
