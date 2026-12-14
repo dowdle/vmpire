@@ -10,7 +10,8 @@ graphical environment installed.
 
 Inspirations: Proxmox Virtual Environment and Cockpit's Machines add-on.
 
-**Status: early development (stage 1, parts 1–4 done).** The service runs,
+**Status: early development (stage 1 done; packages for Fedora, Debian
+and Ubuntu: see [docs/INSTALL.md](docs/INSTALL.md)).** The service runs,
 logs in administrators, and creates, starts, stops, reboots, pauses,
 resumes and deletes VMs; ISO images can be uploaded from the browser; each
 running VM has a console in the browser (noVNC); a VM's CPUs, memory,
@@ -133,6 +134,17 @@ A much later option: RDP in the browser through Apache Guacamole, linked
 from VMpire rather than rebuilt.
 
 
+## Installing
+
+[docs/INSTALL.md](docs/INSTALL.md) covers installing the package,
+creating the first administrator, the firewall and the settings. The
+packages are built from this tree:
+
+```
+packaging/build-rpm.sh     # Fedora (Enterprise Linux 10 untested): target/packages/*.rpm
+packaging/build-deb.sh     # Debian 13, Ubuntu 24.04+:   target/packages/*.deb
+```
+
 ## Trying it (development)
 
 Needs Rust, `libvirt-devel`, a running libvirt and the `novnc` package
@@ -141,8 +153,8 @@ Needs Rust, `libvirt-devel`, a running libvirt and the `novnc` package
 ```
 cargo build
 cp data/vmpire.conf my.conf          # set state_dir to a folder you can write,
-                                     # libvirt_uri to qemu:///session or test:///default
-                                     # (images_dir and iso_dir default to state_dir)
+                                     # libvirt_uri to qemu:///session or test:///default,
+                                     # images_dir and iso_dir to folders you can write
 target/debug/vmpire-admin --config my.conf add admin
 target/debug/vmpired --config my.conf
 ```

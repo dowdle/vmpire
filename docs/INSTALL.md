@@ -1,0 +1,114 @@
+# Installing VMpire
+
+VMpire is a web interface for the KVM virtual machines on one host. It
+runs as a service, `vmpired`, under its own account (`vmpire`), talks to
+libvirt, and serves HTTPS on port 9443.
+
+## Requirements
+
+- A 64-bit x86 host with hardware virtualization (Intel VT-x or AMD-V)
+  turned on in its firmware: `ls /dev/kvm` should show the device.
+- Fedora, Debian 13 or Ubuntu 24.04 or newer. (Enterprise Linux 10
+  should work with EPEL, which has noVNC, but has not been tried yet.)
+- libvirt, QEMU, UEFI firmware (OVMF), swtpm (for Windows 11's TPM) and
+  noVNC. The packages pull these in.
+
+## 1. Install the package
+
+Fedora and Enterprise Linux:
+
+    sudo dnf install ./vmpire-0.1.0-1.fc45.x86_64.rpm
+
+Debian and Ubuntu:
+
+    sudo apt install ./vmpire_0.1.0-1_amd64.deb
+
+The package creates the `vmpire` account and adds it to the `libvirt`
+group, which is what allows it to manage VMs.
+
+On Fedora and Enterprise Linux, make sure libvirt runs (Debian starts it
+when it is installed):
+
+    sudo systemctl enable --now virtqemud.socket virtstoraged.socket virtnetworkd.socket
+
+## 2. Create an administrator
+
+VMpire's accounts are its own, unrelated to the system's accounts:
+
+    sudo vmpire-admin add alice
+
+It asks for the password twice. `vmpire-admin list`, `passwd NAME` and
+`remove NAME` manage the accounts later. (Run as root, vmpire-admin works
+as the `vmpire` user, so the database stays the service's.)
+
+## 3. Start the service
+
+    sudo systemctl enable --now vmpired
+
+On its first start vmpired:
+
+- creates two libvirt storage pools: `vmpire-images` for the VMs' qcow2
+  disks (`/var/lib/libvirt/images/vmpire`) and `vmpire-iso` for
+  installation ISOs (`/var/lib/libvirt/images/vmpire-iso`);
+- makes a self-signed certificate (in `/var/lib/vmpire`) unless you
+  give it your own (see below).
+
+Check it with `systemctl status vmpired` and `journalctl -u vmpired`.
+
+## 4. Open the firewall
+
+With firewalld (Fedora, Enterprise Linux):
+
+    sudo firewall-cmd --permanent --add-service=vmpire
+    sudo firewall-cmd --reload
+
+With ufw (Ubuntu): `sudo ufw allow 9443/tcp`.
+
+Then browse to `https://HOST:9443/` and log in. With the self-signed
+certificate the browser warns the first time; check the fingerprint
+against the one the server shows:
+
+    sudo openssl x509 -in /var/lib/vmpire/vmpire.crt -noout -fingerprint -sha256
+
+## Settings
+
+`/etc/vmpire/vmpire.conf` lists every setting with its default. After
+changing it, `sudo systemctl restart vmpired`.
+
+- **Your own certificate:** set `certificate` and `key` to PEM files the
+  `vmpire` user can read.
+- **Another port or address:** `port` and `listen`. Ports below 1024
+  are not allowed for the service's account.
+- **Other storage folders:** `images_dir` and `iso_dir`. They become
+  the storage pools the first time vmpired starts with them. QEMU must be
+  able to reach them, and with SELinux they need the label for VM images
+  (folders under `/var/lib/libvirt/images` have it). An existing pool
+  keeps its folder: to move one, remove the pool first
+  (`virsh pool-destroy vmpire-iso; virsh pool-undefine vmpire-iso`).
+
+## VMs that existed before VMpire
+
+VMpire lists and manages every VM libvirt has on the system connection,
+including ones created with virt-manager or Cockpit. Disks outside
+VMpire's storage are never deleted by VMpire, even when a VM is deleted
+with its disks.
+
+## Upgrading and removing
+
+Upgrading the package restarts vmpired if it runs. Removing it stops the
+service; VMs, their disks and the storage pools stay (they belong to
+libvirt). On Debian, `apt purge vmpire` also removes `/etc/vmpire` and
+`/var/lib/vmpire` (VMpire's accounts and certificate).
+
+## Troubleshooting
+
+- **"authentication unavailable" or "permission denied" connecting to
+  libvirt:** the `vmpire` account must be in the `libvirt` group
+  (`id vmpire`). If you added it by hand, restart vmpired.
+- **The console says it cannot connect:** the VM must be running. The
+  console needs the `novnc` package; vmpired warns in its log when it is
+  missing.
+- **Creating a Windows 11 VM fails:** it needs UEFI firmware with Secure
+  Boot (`edk2-ovmf` or `ovmf`) and `swtpm`.
+- **ISO uploads fail:** the ISO folder must belong to the `vmpire` user
+  (`ls -ld /var/lib/libvirt/images/vmpire-iso`).

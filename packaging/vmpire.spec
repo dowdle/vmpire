@@ -1,0 +1,95 @@
+# VMpire RPM (Fedora, Enterprise Linux 10). Built offline from the source
+# tarball and a tarball of the Rust crates it uses (cargo vendor):
+# packaging/build-rpm.sh makes both and runs rpmbuild.
+
+Name:           vmpire
+Version:        0.1.0
+Release:        1%{?dist}
+Summary:        Web-based manager for KVM virtual machines
+# VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
+License:        GPL-3.0-or-later AND 0BSD
+URL:            https://github.com/dowdle/vmpire
+Source0:        %{name}-%{version}.tar.gz
+Source1:        %{name}-%{version}-vendor.tar.gz
+
+BuildRequires:  cargo >= 1.88
+BuildRequires:  rust >= 1.88
+BuildRequires:  cargo-rpm-macros
+BuildRequires:  gcc
+BuildRequires:  pkgconfig(libvirt)
+BuildRequires:  systemd-rpm-macros
+
+Requires:       libvirt-daemon-driver-qemu
+Requires:       libvirt-daemon-driver-storage-core
+Requires:       qemu-kvm-core
+Requires:       edk2-ovmf
+Requires:       swtpm
+Requires:       novnc
+Requires:       polkit
+Recommends:     libvirt-daemon-config-network
+Recommends:     passt
+Recommends:     firewalld-filesystem
+%{?systemd_requires}
+
+%description
+VMpire manages KVM virtual machines from a web browser: create, start,
+stop and delete them, change their hardware, upload installation ISOs and
+use each VM's console in the browser. It has its own accounts, unrelated
+to the system's. Off until enabled: systemctl enable --now vmpired
+
+%prep
+%autosetup -p1
+tar -xzf %{SOURCE1}
+mkdir -p .cargo
+cat > .cargo/config.toml <<'CFG'
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "vendor"
+CFG
+
+%build
+export RUSTFLAGS="%{build_rustflags}"
+cargo build --release --frozen --offline
+
+%install
+packaging/stage.sh %{buildroot}
+install -D -m 644 docs/INSTALL.md %{buildroot}%{_docdir}/%{name}/INSTALL.md
+
+%check
+export RUSTFLAGS="%{build_rustflags}"
+cargo test --release --frozen --offline
+
+%post
+# (Newer rpm makes the user from the sysusers file itself; this covers older.)
+systemd-sysusers %{_sysusersdir}/vmpire.conf >/dev/null 2>&1 || :
+systemd-tmpfiles --create %{_tmpfilesdir}/vmpire.conf >/dev/null 2>&1 || :
+%systemd_post vmpired.service
+
+%preun
+%systemd_preun vmpired.service
+
+%postun
+%systemd_postun_with_restart vmpired.service
+
+%files
+%license LICENSE vmpire/assets/htmx-LICENSE
+%doc README.md
+%{_docdir}/%{name}/INSTALL.md
+%{_bindir}/vmpired
+%{_bindir}/vmpire-admin
+%{_unitdir}/vmpired.service
+%{_sysusersdir}/vmpire.conf
+%{_tmpfilesdir}/vmpire.conf
+%dir %{_prefix}/lib/firewalld
+%dir %{_prefix}/lib/firewalld/services
+%{_prefix}/lib/firewalld/services/vmpire.xml
+%dir %{_sysconfdir}/vmpire
+%config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
+
+%changelog
+* Sun Dec 13 2026 VMpire developers - 0.1.0-1
+- First packages: VMs created, started, stopped and deleted from the web;
+  hardware editing; ISO uploads; the console in the browser (noVNC);
+  administrator accounts (vmpire-admin).

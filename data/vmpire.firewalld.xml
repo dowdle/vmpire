@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<service>
+  <short>VMpire</short>
+  <description>VMpire's web interface (HTTPS) for managing virtual machines.</description>
+  <port protocol="tcp" port="9443"/>
+</service>

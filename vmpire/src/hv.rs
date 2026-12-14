@@ -356,8 +356,16 @@ impl Hypervisor {
                 let pool = match c.lookup_storage_pool_by_name(name) {
                     Ok(p) => p,
                     Err(_) => {
+                        // The ISO folder belongs to VMpire's own user: uploads are
+                        // written there by vmpired itself.
+                        let perms = if name == ISO_POOL {
+                            let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
+                            format!("<permissions><mode>0755</mode><owner>{uid}</owner><group>{gid}</group></permissions>")
+                        } else {
+                            String::new()
+                        };
                         let xml = format!(
-                            "<pool type='dir'><name>{name}</name><target><path>{}</path></target></pool>",
+                            "<pool type='dir'><name>{name}</name><target><path>{}</path>{perms}</target></pool>",
                             esc(&dir.to_string_lossy())
                         );
                         let p = c.define_storage_pool_xml(&xml, 0).map_err(err).with_context(|| format!("cannot define storage pool {name}"))?;

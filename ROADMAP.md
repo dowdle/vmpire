@@ -29,7 +29,7 @@ Parts:
    (`virDomainOpenGraphicsFD`), no VNC port on the network.
 4. **Editing hardware** (done). CPUs and memory; add, remove and grow disks;
    change or eject the CD; network interfaces; boot order; autostart.
-5. **Packaging.** systemd service, RPM and .deb, firewall notes, a short
+5. **Packaging** (done). systemd service, RPM and .deb, firewall notes, a short
    guide.
 
 ## Stage 2: users and permissions

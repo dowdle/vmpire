@@ -1,0 +1,2 @@
+# VMpire's database and certificate (also made by vmpired.service).
+d /var/lib/vmpire 0750 vmpire vmpire -

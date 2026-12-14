@@ -1,0 +1,42 @@
+[Unit]
+Description=VMpire virtual machine manager (web interface)
+Documentation=file:///usr/share/doc/vmpire/INSTALL.md
+Wants=network-online.target
+After=network-online.target libvirtd.service virtqemud.service virtstoraged.service
+
+[Service]
+Type=simple
+User=vmpire
+Group=vmpire
+ExecStart=/usr/bin/vmpired
+Restart=on-failure
+RestartSec=5
+StateDirectory=vmpire
+StateDirectoryMode=0750
+UMask=0022
+
+# vmpired talks to libvirt over its socket and serves HTTPS; it needs no
+# privileges. ISO uploads are written to iso_dir, under /var (writable).
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

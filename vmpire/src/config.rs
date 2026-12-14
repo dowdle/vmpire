@@ -13,10 +13,12 @@ pub struct Config {
     pub libvirt_uri: String,
     /// Where VMpire keeps its database and generated certificate.
     pub state_dir: PathBuf,
-    /// qcow2 disk images (a libvirt storage pool VMpire manages).
-    pub images_dir: Option<PathBuf>,
+    /// qcow2 disk images (a libvirt storage pool VMpire manages). Under
+    /// /var/lib/libvirt/images by default, where QEMU can reach them and
+    /// SELinux already labels files for VMs.
+    pub images_dir: PathBuf,
     /// Installation ISO files (a second storage pool).
-    pub iso_dir: Option<PathBuf>,
+    pub iso_dir: PathBuf,
     /// The system's noVNC, for the console.
     pub novnc_dir: PathBuf,
     /// A certificate and key to use instead of the self-signed one (PEM).
@@ -31,8 +33,8 @@ impl Default for Config {
             port: 9443,
             libvirt_uri: "qemu:///system".into(),
             state_dir: "/var/lib/vmpire".into(),
-            images_dir: None,
-            iso_dir: None,
+            images_dir: "/var/lib/libvirt/images/vmpire".into(),
+            iso_dir: "/var/lib/libvirt/images/vmpire-iso".into(),
             novnc_dir: "/usr/share/novnc".into(),
             certificate: None,
             key: None,
@@ -66,8 +68,8 @@ impl Config {
                 "port" => c.port = v.parse().with_context(|| format!("line {}: bad port", n + 1))?,
                 "libvirt_uri" => c.libvirt_uri = v.into(),
                 "state_dir" => c.state_dir = v.into(),
-                "images_dir" => c.images_dir = Some(v.into()),
-                "iso_dir" => c.iso_dir = Some(v.into()),
+                "images_dir" => c.images_dir = v.into(),
+                "iso_dir" => c.iso_dir = v.into(),
                 "novnc_dir" => c.novnc_dir = v.into(),
                 "certificate" => c.certificate = Some(v.into()),
                 "key" => c.key = Some(v.into()),
@@ -81,11 +83,11 @@ impl Config {
     }
 
     pub fn images(&self) -> PathBuf {
-        self.images_dir.clone().unwrap_or_else(|| self.state_dir.join("images"))
+        self.images_dir.clone()
     }
 
     pub fn isos(&self) -> PathBuf {
-        self.iso_dir.clone().unwrap_or_else(|| self.state_dir.join("iso"))
+        self.iso_dir.clone()
     }
 
     pub fn database(&self) -> PathBuf {

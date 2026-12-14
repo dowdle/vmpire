@@ -33,6 +33,8 @@ fn run() -> Result<()> {
         }
     }
     let config = Config::load(&config_path)?;
+    // as root: work as vmpired's user, so the database stays the service's
+    vmpire::service_user::become_service_user()?;
     let db = vmpire::db::open(&config.database())?;
     match rest.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["add", name] => {

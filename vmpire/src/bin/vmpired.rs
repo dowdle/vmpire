@@ -34,11 +34,14 @@ fn run() -> Result<()> {
         }
     }
     let config = Config::load(&config_path)?;
+    if vmpire::service_user::become_service_user()? {
+        eprintln!("vmpired: running as the {} user", vmpire::service_user::SERVICE_USER);
+    }
 
     let db = vmpire::db::open(&config.database())?;
     let users = vmpire::accounts::list_users(&db)?;
     if users.is_empty() {
-        eprintln!("vmpired: no VMpire accounts yet; create one with: vmpire-admin add NAME");
+        eprintln!("vmpired: no VMpire accounts yet; create one with: sudo vmpire-admin add NAME");
     }
     let hv = Arc::new(Hypervisor::new(&config.libvirt_uri));
     match hv.list() {
