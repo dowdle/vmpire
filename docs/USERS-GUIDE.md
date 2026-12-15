@@ -46,7 +46,10 @@ virtual machines are what VMpire rules over.
   users who only use the VMs given to them. Groups make it easy to give a
   whole class or team the same VMs.
 - **Turns a VM into a template** and makes new VMs from it in a moment
-  (*clones*), each storing only its own changes.
+  (*clones*), each storing only its own changes. A clone can be changed
+  and made into a new template.
+- **Puts VMs on your network:** on a libvirt network, or straight on one
+  of the host's bridges, so that they get addresses on your LAN.
 - **Makes pools:** numbered sets of VMs from one template (`lab-01`,
   `lab-02`, …) handed out together, for a class or a team.
 - **Knows what runs inside a VM** through the QEMU guest agent: its
@@ -375,7 +378,8 @@ remembers the login in this browser until you log out.
 ### 4.2 Around the pages
 
 The bar at the top has the pages you may use, the host's name, your user
-name (it opens **My account**) and **Log out**.
+name (it opens **My account**) and **Log out**. The penguin and the name
+VMpire go back to the list of VMs.
 
 ![The VM list, as an administrator sees it](images/vms.png)
 
@@ -416,7 +420,7 @@ administrator can also copy ISO files straight into
 
 **New VM** on the Virtual machines page opens the form:
 
-![The New VM form, for Windows 11](images/new-vm.png)
+<p align="center"><img src="images/new-vm.png" alt="The New VM form, for a Windows 11 VM on the host's bridge" width="560"></p>
 
 - **Name:** letters, digits and `. _ -`.
 - **Operating system** picks suitable virtual hardware:
@@ -431,9 +435,11 @@ administrator can also copy ISO files straight into
 - **Firmware:** UEFI, UEFI with Secure Boot, or BIOS (legacy).
 - **CPUs**, **Memory** and **Disk** (GiB). The disk is a qcow2 file that
   grows as it is used.
-- **Network:** one of libvirt's networks or the host's bridges
-  ([section 3.2](#32-how-people-reach-the-vms)),
-  user-mode (passt), or none.
+- **Network:** one of libvirt's networks (**Virtual network: default**),
+  one of the host's bridges (**Host bridge: br0**), user-mode (passt), or
+  none. It decides who can reach the VM
+  ([section 3.2](#32-how-people-reach-the-vms)); a bridge is never chosen
+  for you.
 - **Install from:** an ISO image, or none.
 - **Add a TPM 2.0** (for other systems that want one) and **Start it
   after creating**.
@@ -468,14 +474,18 @@ Below them:
   **Add disk** adds one; **Remove** detaches one. The CD drive takes any
   ISO image (**Insert**, **Eject**). **Boot from** chooses the disk or
   the CD first.
-- **Network:** the VM's network cards, with **Add** and **Remove**.
+- **Network:** the VM's network cards, with **Add** and **Remove**. To
+  move a VM to another network, add a card on the new one, then remove
+  the old card.
 - **Access:** who uses or manages it ([section 5.8](#58-access-to-a-vm)).
 
 ![Hardware settings](images/hardware.png)
 
 On a running VM, the CD and adding a virtio disk take effect at once;
 CPU and memory changes, and most others, when the VM is next started.
-VMpire's message after each change says which.
+VMpire's message after each change says which. A network card can be
+removed from a running VM too, if its system lets go of it; otherwise the
+VM keeps the card until it is next started, and the message says so.
 
 A shut-off VM's page also has **Make a template**
 ([section 6.2](#62-making-a-template)) and **Delete VM**, which can also
@@ -523,11 +533,12 @@ is on one of libvirt's NAT networks.
 **Entanglement**'s web page (port 8443), **SSH** (22) and **Remote
 Desktop** (3389), and shows a link to Entanglement with its version, the
 `ssh` command, or a `.rdp` file to download. It looks again every minute.
-Entanglement without its web access is found through the guest agent,
-and shown with the command for its client
-([section 9.2](#92-finding-it-in-vmpire)).
 
 ![Ways in: Entanglement and SSH found in a desktop VM](images/ways-in.png)
+
+Entanglement without its web access is found through the guest agent
+instead, and shown with the command for its client
+([section 9.2](#92-finding-it-in-vmpire)).
 
 VMpire only looks at addresses on the subnet the host itself has on the
 VM's network or bridge, and never at the host's own addresses: the guest
@@ -723,12 +734,17 @@ To get a changed template, make a new one from a clone:
    start it and make the changes.
 2. Generalize it again ([section 6.1](#61-preparing-a-vm-to-become-a-template))
    and shut it down.
-3. On its page, **Make a template** with a new name, such as
-   `class-desktop-v2`.
+3. On its page, **Make a template** with a new name. Here `server-update`,
+   a clone of `fedora-45-server`, becomes `fedora-45-server-v2`:
+
+![Making a new template from a clone](images/clone-template.png)
 
 VMpire merges the clone's changes with the old template's images into new,
 complete images, so the new template does not need the old one. That takes
-the disk space of a full template. As always, the VM itself goes away.
+the disk space of a full template. As always, the VM itself goes away; a
+VM of a pool leaves its pool.
+
+![The Templates page with the old and the new template](images/templates-two.png)
 
 VMs and pools made from the old template stay on it: make new ones from
 the new template, and delete the old template when no VM uses it.
@@ -775,6 +791,8 @@ The pool's page controls all its VMs together:
    instead (`lab-01` to carol, `lab-02` to dave, …).
 6. After the course, **Shut down all** and **Reset all to template**: the
    next class starts fresh.
+7. When the software needs updating, make `class-desktop-v2` from a clone
+   ([section 6.4](#64-changing-a-template)) and the next pool from that.
 
 Each student also needs an account **inside** the VMs to log in to the
 desktop (VMpire's accounts are separate from the guests' accounts): put
@@ -802,8 +820,10 @@ Such a user:
   template and deletes them;
 - gives other users or groups the role **uses it** on the VMs they
   manage (in the Access section);
-- **makes templates** from the VMs they manage, and deletes the templates
-  they made.
+- **makes templates** from the VMs they manage, clones included, and
+  deletes the templates they made;
+- puts their VMs on any network VMpire offers, the host's bridges (and so
+  your LAN) included.
 
 They see only their own VMs and those assigned to them; not other
 people's VMs, the accounts, or pools.
@@ -841,7 +861,9 @@ the controls for changing them:
 - **Entanglement:** the link under **Ways in** opens the VM's
   Entanglement web page; log in with your account **on the VM** and your
   desktop opens in the browser ([section 9](#9-remote-desktops-with-entanglement)).
-  The Entanglement client connects to the same address.
+  With the Entanglement client, connect to the same address. When Ways in
+  shows a command instead of a link, such as `entanglement
+  192.168.122.142`, only the client can be used.
 - **SSH:** the command under Ways in, such as `ssh 192.168.122.142`.
 - **Remote Desktop** (Windows VMs): download the `.rdp` file under Ways
   in and open it with a Remote Desktop client.
@@ -886,14 +908,18 @@ the address of its web page and its version (VMpire asks Entanglement's
 web service for its `/about.json`). Older Entanglement versions show
 without a version.
 
+![Ways in shows Entanglement 0.2.1](images/ways-in.png)
+
 Web access (`entanglement-web`) is optional. Without it, nothing on the
 network shows that Entanglement is there, because its client connects over
 SSH; VMpire then asks the VM's guest agent whether the Entanglement server
-is installed, and shows the command for the client, such as
-`entanglement 192.168.1.50`. This needs the guest agent and a running SSH
-server in the VM.
+is installed, and shows the command for the client, without
+a version:
 
-![Ways in shows Entanglement 0.2.1](images/ways-in.png)
+![Ways in with the command for the Entanglement client](images/ways-in-client.png)
+
+This needs the guest agent and a running SSH server in the VM. If only SSH
+is missing, Ways in says so.
 
 ### 9.3 Connecting
 
@@ -908,8 +934,8 @@ Your desktop opens in the browser tab and follows the size of the window:
 ![carol's GNOME desktop in carol-desktop, through Entanglement](images/entanglement-session.jpg)
 
 The session keeps running when you close the tab, and the Entanglement
-client (`entanglement-connect`) connects to the same session at the VM's
-address. Entanglement's User's Guide explains its client, menu, sound,
+client (`entanglement USER@ADDRESS`) connects to the same session at the
+VM's address. Entanglement's User's Guide explains its client, menu, sound,
 clipboard and shared folders.
 
 The link works from wherever the VM can be reached: anywhere on the LAN
@@ -956,6 +982,13 @@ Desktop*; Windows Pro, Enterprise or Server), and **Ways in** offers an
 - **Ways in finds Entanglement, but the link does not open:** your
   computer cannot reach the VM's address; a VM on the default NAT network
   is reachable only from the host ([section 3.2](#32-how-people-reach-the-vms)).
+- **Ways in shows only SSH, but Entanglement is installed:** without its
+  web access VMpire has to ask the guest agent, which must be running in
+  the VM ([section 5.5](#55-guest-information-and-ways-in)).
+- **A bridge is not among the network choices:** it must have a network
+  card, bond or VLAN of the host in it. A bridge that a running
+  libvirt network uses is offered under that network's name
+  ([section 3.3](#33-a-bridged-network)).
 - **Making a template fails:** the VM must be shut off, its disks must be
   in VMpire's storage, and there must be room for a full copy of them.
 - **Logs:** `journalctl -u vmpired`, and libvirt's own logs in
@@ -1016,7 +1049,8 @@ template's image: reads of unchanged data come from the template, and
 every write goes to the clone's own small file. QEMU opens the template
 image read-only, and libvirt's SELinux or AppArmor protection allows the
 clone only to read it. **Reset to template** replaces the clone's file
-with a new empty one on the same backing file.
+with a new empty one on the same backing file. **A template made from a
+clone** is a copy of both files merged into one, with no backing file.
 
 So a pool of 20 VMs from a 10 GiB template uses 10 GiB plus what the 20
 VMs have changed, and is made in seconds.
@@ -1034,8 +1068,12 @@ connection.
 
 The **guest agent** talks to QEMU over a private channel (a virtio
 serial port), not the network. VMpire asks libvirt for the guest's
-operating system, host name, time zone, users and network addresses. It
-never asks the agent to run commands in the guest.
+operating system, host name, time zone, users and network addresses. To
+find Entanglement without its web access, it asks the agent to open the
+file `/usr/bin/entanglement-agent` and close it again, which shows whether
+it is there; nothing in it is read. (libvirt may note in its log that the
+VM is *tainted* by a custom agent command; that is harmless.) VMpire never
+asks the agent to run commands in the guest.
 
 **Ways in** connects from the host to the guest's addresses: for
 Entanglement it fetches `https://ADDRESS:8443/about.json`, which
