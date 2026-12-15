@@ -262,9 +262,11 @@ accounts and certificate).
 VMpire's web interface is on **TCP port 9443** (HTTPS).
 
 **firewalld** (Fedora, Enterprise Linux): the package includes a
-firewalld service called `vmpire`:
+firewalld service called `vmpire`. The first reload makes firewalld see
+newly installed services:
 
 ```
+sudo firewall-cmd --reload
 sudo firewall-cmd --permanent --add-service=vmpire
 sudo firewall-cmd --reload
 ```
@@ -282,6 +284,7 @@ each VM whose desktop is opened, from 9500 to 9599. Open them if people
 should reach desktops through the host:
 
 ```
+sudo firewall-cmd --reload
 sudo firewall-cmd --permanent --add-service=vmpire-desktops
 sudo firewall-cmd --reload
 ```
@@ -693,9 +696,10 @@ identity (machine ID, SSH host keys, Windows' security identifier):
   /oobe /shutdown` inside the VM. It shuts down when it is done. Each copy
   runs Windows' first-start setup.
 - **Linux:** shut the VM down and, on the host, run
-  `sudo virt-sysprep -d NAME` (package `guestfs-tools` or
-  `libguestfs-tools`). It clears the machine ID, SSH host keys, logs and
-  more. Without it, at least empty `/etc/machine-id` and remove
+  `sudo virt-sysprep -d NAME --operations defaults,-customize` (package
+  `guestfs-tools` or `libguestfs-tools`). It clears the machine ID, SSH
+  host keys, logs and more. (Without `--operations`, newer versions write
+  a new machine ID at the end, which every copy would then share.) Without it, at least empty `/etc/machine-id` and remove
   `/etc/ssh/ssh_host_*` inside the VM before shutting it down. A
   cloud-init image can use `sudo cloud-init clean --logs --machine-id`.
 
@@ -1013,6 +1017,9 @@ Desktop*; Windows Pro, Enterprise or Server), and **Ways in** offers an
   the ports for desktops are not open in the host's firewall
   ([section 3.1](#31-open-vmpires-port)). Otherwise the page says what is
   wrong, such as a VM that is still starting.
+- **The desktop is black:** GNOME blanks and locks the screen when nobody
+  has used it for five minutes. Move the mouse or press a key, and log in
+  with the account's password on the VM.
 - **Ways in finds Entanglement, but the direct link does not open:** your
   computer cannot reach the VM's address; a VM on the default NAT network
   is reachable only from the host ([section 3.2](#32-how-people-reach-the-vms)).

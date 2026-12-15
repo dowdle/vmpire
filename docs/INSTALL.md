@@ -85,6 +85,7 @@ Check it with `systemctl status vmpired` and `journalctl -u vmpired`.
 
 With firewalld (Fedora, Enterprise Linux):
 
+    sudo firewall-cmd --reload
     sudo firewall-cmd --permanent --add-service=vmpire
     sudo firewall-cmd --reload
 
@@ -167,7 +168,7 @@ share its identity:
   /oobe /shutdown` inside the VM. It shuts down when done; then make the
   template. Each copy runs Windows' first-start setup.
 - **Linux:** shut the VM down and, on the host, run
-  `sudo virt-sysprep -d NAME` (package `guestfs-tools` or
+  `sudo virt-sysprep -d NAME --operations defaults,-customize` (package `guestfs-tools` or
   `libguestfs-tools`); it clears the machine ID, SSH host keys, logs and
   more. Without it, at least clear `/etc/machine-id` (empty the file) and
   remove `/etc/ssh/ssh_host_*` inside the VM before shutting it down.
