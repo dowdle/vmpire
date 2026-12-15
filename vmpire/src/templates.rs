@@ -117,7 +117,8 @@ pub fn remove(db: &Connection, name: &str) -> Result<()> {
 
 /// The VM's inactive definition made into a template's: no UUID, MAC
 /// addresses, UEFI variable store or firmware paths (each new VM gets its
-/// own), an empty CD, and each disk's source replaced by `bases[target]`.
+/// own), no template it was made from, an empty CD, and each disk's source
+/// replaced by `bases[target]`.
 pub fn template_xml(xml: &str, name: &str, bases: &[(String, String)]) -> Result<String> {
     let doc = Document::parse(xml)?;
     let root = doc.root_element();
@@ -132,6 +133,10 @@ pub fn template_xml(xml: &str, name: &str, bases: &[(String, String)]) -> Result
         for n in os.children().filter(|n| is(n, "nvram") || is(n, "loader")) {
             edits.push((n.range(), String::new()));
         }
+    }
+    // a clone's own template: the new one does not depend on it
+    for n in doc.descendants().filter(|n| is_made_from(n)) {
+        edits.push((n.range(), String::new()));
     }
     let devs = devices(&doc)?;
     for n in devs.children() {
@@ -162,6 +167,16 @@ pub fn template_xml(xml: &str, name: &str, bases: &[(String, String)]) -> Result
     Ok(splice(xml, edits))
 }
 
+/// The image a volume is an overlay on, from its description.
+fn backing_path(vol_xml: &str) -> Option<String> {
+    let doc = Document::parse(vol_xml).ok()?;
+    doc.descendants()
+        .find(|n| n.has_tag_name("backingStore"))
+        .and_then(|b| b.children().find(|n| n.has_tag_name("path")))
+        .and_then(|p| p.text())
+        .map(String::from)
+}
+
 /// The disks of a VM: (target, source file).
 fn vm_disks(xml: &str) -> Result<Vec<(String, String)>> {
     let doc = Document::parse(xml)?;
@@ -188,7 +203,8 @@ pub struct Made {
 
 impl Hypervisor {
     /// Copies a shut-off VM's disks into read-only base images and builds
-    /// the template's definition. Nothing changes for the VM yet: finish
+    /// the template's definition. A clone's disks are merged with its
+    /// template's images, so the new template stands alone. Nothing changes for the VM yet: finish
     /// with `retire_vm`, or `discard` if the template cannot be recorded.
     pub fn make_template(&self, uuid: &str, name: &str) -> Result<Made> {
         if !valid_vm_name(name) {
@@ -205,8 +221,9 @@ impl Hypervisor {
             let images = Self::pool(c, IMAGES_POOL)?;
             let images_name = images.name().map_err(err)?;
             let pool = Self::pool(c, TEMPLATES_POOL)?;
-            // every disk must be one of VMpire's images (an overlay of a
-            // template cannot itself become one yet)
+            let pool_name = pool.name().map_err(err)?;
+            // every disk must be one of VMpire's images, alone or an overlay
+            // on a template's (the copy below holds both, merged)
             let mut sources = Vec::new();
             for (target, file) in &disks {
                 let v = c.lookup_storage_vol_by_path(file).map_err(|_| anyhow!("{file} is not in a storage pool"))?;
@@ -214,8 +231,15 @@ impl Hypervisor {
                     bail!("{file} is not in VMpire's storage, so it cannot become a template");
                 }
                 let vx = v.xml_desc(0).map_err(err)?;
-                if Document::parse(&vx)?.descendants().any(|n| n.has_tag_name("backingStore") && n.children().any(|c| c.has_tag_name("path"))) {
-                    bail!("{target} is an overlay on another image; a VM made from a template cannot become a template");
+                if let Some(b) = backing_path(&vx) {
+                    let of_template = c
+                        .lookup_storage_vol_by_path(&b)
+                        .and_then(|v| v.lookup_storage_pool())
+                        .and_then(|p| p.name())
+                        .is_ok_and(|p| p == pool_name);
+                    if !of_template {
+                        bail!("{target} is an overlay on {b}, which is not one of VMpire's template images");
+                    }
                 }
                 let base = format!("{name}-{target}.qcow2");
                 if pool.lookup_storage_vol_by_name(&base).is_ok() {
@@ -335,13 +359,7 @@ impl Hypervisor {
             let mut out = Vec::new();
             for v in pool.list_all_volumes(0).map_err(err)? {
                 let Ok(x) = v.xml_desc(0) else { continue };
-                let Ok(doc) = Document::parse(&x) else { continue };
-                let backing = doc
-                    .descendants()
-                    .find(|n| n.has_tag_name("backingStore"))
-                    .and_then(|b| b.children().find(|n| n.has_tag_name("path")))
-                    .and_then(|p| p.text());
-                if backing.is_some_and(|b| bases.iter().any(|base| base == b)) {
+                if backing_path(&x).is_some_and(|b| bases.contains(&b)) {
                     out.push((v.path().map_err(err)?, v.name().map_err(err)?));
                 }
             }
@@ -481,16 +499,6 @@ impl Hypervisor {
         })
     }
 
-    /// The template a VM was made from, if any.
-    pub fn vm_template(&self, uuid: &str) -> Option<String> {
-        self.with(|c| {
-            let d = c.lookup_domain_by_uuid_string(uuid).map_err(err)?;
-            Ok(made_from(&d.xml_desc(sys::VIR_DOMAIN_XML_INACTIVE).map_err(err)?))
-        })
-        .ok()
-        .flatten()
-    }
-
     /// Deletes a template's base images (none may be in use).
     pub fn delete_template_images(&self, t: &Template) -> Result<()> {
         let users = self.overlays_on(&t.disks)?;
@@ -546,11 +554,16 @@ pub fn vm_xml(template_xml: &str, name: &str, template: &str, overlays: &[(Strin
     Ok(splice(template_xml, edits))
 }
 
+/// VMpire's metadata element naming the template a VM was made from.
+fn is_made_from(n: &roxmltree::Node) -> bool {
+    n.tag_name().name() == "template" && n.tag_name().namespace() == Some("https://github.com/dowdle/vmpire")
+}
+
 /// The template a VM was made from, from VMpire's metadata.
 pub fn made_from(domain_xml: &str) -> Option<String> {
     let doc = Document::parse(domain_xml).ok()?;
     doc.descendants()
-        .find(|n| n.tag_name().name() == "template" && n.tag_name().namespace() == Some("https://github.com/dowdle/vmpire"))
+        .find(is_made_from)
         .and_then(|n| n.text())
         .map(String::from)
 }
@@ -597,5 +610,18 @@ mod tests {
         assert!(!v.contains("/t/base-"));
         assert_eq!(made_from(&v).as_deref(), Some("base"));
         assert_eq!(made_from(VM), None);
+        // a template made from that clone names no template; its clones name it alone
+        let t2 = template_xml(&v, "base2", &bases).unwrap();
+        assert_eq!(made_from(&t2), None);
+        let v2 = vm_xml(&t2, "new2", "base2", &ov).unwrap();
+        assert_eq!(made_from(&v2).as_deref(), Some("base2"));
+        assert_eq!(v2.matches("vmpire:template>").count(), 2);
+    }
+
+    #[test]
+    fn backing() {
+        assert_eq!(backing_path("<volume><name>a</name><target/></volume>"), None);
+        assert_eq!(backing_path("<volume><backingStore/></volume>"), None);
+        assert_eq!(backing_path("<volume><backingStore><path>/t/b.qcow2</path></backingStore></volume>").as_deref(), Some("/t/b.qcow2"));
     }
 }

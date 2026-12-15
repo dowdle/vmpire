@@ -461,9 +461,9 @@ struct VmHw {
 
 async fn status(st: &S, user: &User, role: Role, uuid: String, error: Option<String>) -> Result<VmStatus, Response> {
     let hv = st.hv.clone();
-    let may = may_template(user, role);
-    match blocking(move || Ok((hv.get(&uuid)?, may && hv.vm_template(&uuid).is_none()))).await {
-        Ok((vm, can_template)) => Ok(VmStatus { buttons: buttons(&vm), vm, error, manage: role.manages(), can_template }),
+    let can_template = may_template(user, role);
+    match blocking(move || hv.get(&uuid)).await {
+        Ok(vm) => Ok(VmStatus { buttons: buttons(&vm), vm, error, manage: role.manages(), can_template }),
         Err(_) => Err(hx_redirect("/vms")),
     }
 }
@@ -524,7 +524,7 @@ async fn vm_page(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) -
         vm: hw.d.summary.clone(),
         error: None,
         manage: role.manages(),
-        can_template: may_template(&s.user, role) && hw.d.template.is_none(),
+        can_template: may_template(&s.user, role),
     };
     render(VmPage { c: chrome(&st, s, "vms").await, name: hw.d.summary.name.clone(), uuid: hw.d.summary.uuid.clone(), status, hw, access })
 }

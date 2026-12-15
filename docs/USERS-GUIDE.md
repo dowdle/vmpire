@@ -2,7 +2,7 @@
 
 # VMpire User's Guide
 
-Version 0.2.2 · December 2026
+Version 0.2.3 · December 2026
 
 VMpire is free software under the GNU General Public License, version 3
 or later.
@@ -140,10 +140,10 @@ remote desktops they use Entanglement's web page or its client (see
 
 | System | Package | Tested |
 |---|---|---|
-| **Fedora** | `vmpire-0.2.2-1.fc45.x86_64.rpm` | Fedora 45 |
-| **Enterprise Linux 10** (RHEL 10, AlmaLinux 10, Rocky Linux 10) | `vmpire-0.2.2-1.el10.x86_64.rpm` | AlmaLinux 10.3 |
-| **Debian 13** | `vmpire_0.2.2-1_amd64.deb` | Debian 13 |
-| **Ubuntu 24.04 LTS or newer** | `vmpire_0.2.2-1_amd64.deb` (the Debian package) | not yet |
+| **Fedora** | `vmpire-0.2.3-1.fc45.x86_64.rpm` | Fedora 45 |
+| **Enterprise Linux 10** (RHEL 10, AlmaLinux 10, Rocky Linux 10) | `vmpire-0.2.3-1.el10.x86_64.rpm` | AlmaLinux 10.3 |
+| **Debian 13** | `vmpire_0.2.3-1_amd64.deb` | Debian 13 |
+| **Ubuntu 24.04 LTS or newer** | `vmpire_0.2.3-1_amd64.deb` (the Debian package) | not yet |
 
 Enterprise Linux 10 needs **EPEL** for noVNC. Enterprise Linux 9 is not
 supported. The packages are on the project's releases page:
@@ -161,20 +161,20 @@ host, with `sudo`.
 **Fedora:**
 
 ```
-sudo dnf install ./vmpire-0.2.2-1.fc45.x86_64.rpm
+sudo dnf install ./vmpire-0.2.3-1.fc45.x86_64.rpm
 ```
 
 **Enterprise Linux 10** (turn on EPEL first, for noVNC):
 
 ```
 sudo dnf install epel-release
-sudo dnf install ./vmpire-0.2.2-1.el10.x86_64.rpm
+sudo dnf install ./vmpire-0.2.3-1.el10.x86_64.rpm
 ```
 
 **Debian and Ubuntu:**
 
 ```
-sudo apt install ./vmpire_0.2.2-1_amd64.deb
+sudo apt install ./vmpire_0.2.3-1_amd64.deb
 ```
 
 The package manager installs libvirt, QEMU, OVMF, swtpm and noVNC with
@@ -712,10 +712,28 @@ template's state again; its size, any disks added later, its UEFI
 variables and TPM are kept. That is handy for classrooms, tests and
 demonstrations.
 
-A template cannot be deleted while VMs use it, and a clone cannot itself
-become a template.
+A template cannot be deleted while VMs use it.
 
-### 6.4 Pools
+### 6.4 Changing a template
+
+A template's images are never changed, because its clones read from them.
+To get a changed template, make a new one from a clone:
+
+1. Make a VM from the template ([section 6.3](#63-vms-from-a-template-clones)),
+   start it and make the changes.
+2. Generalize it again ([section 6.1](#61-preparing-a-vm-to-become-a-template))
+   and shut it down.
+3. On its page, **Make a template** with a new name, such as
+   `class-desktop-v2`.
+
+VMpire merges the clone's changes with the old template's images into new,
+complete images, so the new template does not need the old one. That takes
+the disk space of a full template. As always, the VM itself goes away.
+
+VMs and pools made from the old template stay on it: make new ones from
+the new template, and delete the old template when no VM uses it.
+
+### 6.5 Pools
 
 A **pool** (the **Pools** page, administrators only) makes a numbered
 set of clones in one step: a pool named `lab` with 3 VMs has `lab-01`,
@@ -743,7 +761,7 @@ The pool's page controls all its VMs together:
 - **Delete pool** deletes the pool with all its VMs and their disks (all
   shut off).
 
-### 6.5 Example: a classroom
+### 6.6 Example: a classroom
 
 1. Make a desktop VM, install Entanglement and the class's software, and
    generalize it ([section 6.1](#61-preparing-a-vm-to-become-a-template)).
@@ -938,8 +956,8 @@ Desktop*; Windows Pro, Enterprise or Server), and **Ways in** offers an
 - **Ways in finds Entanglement, but the link does not open:** your
   computer cannot reach the VM's address; a VM on the default NAT network
   is reachable only from the host ([section 3.2](#32-how-people-reach-the-vms)).
-- **Making a template fails:** the VM must be shut off, and may not be a
-  clone itself.
+- **Making a template fails:** the VM must be shut off, its disks must be
+  in VMpire's storage, and there must be room for a full copy of them.
 - **Logs:** `journalctl -u vmpired`, and libvirt's own logs in
   `/var/log/libvirt/qemu/` for a VM that will not start.
 

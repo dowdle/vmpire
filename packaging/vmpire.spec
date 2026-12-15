@@ -3,7 +3,7 @@
 # packaging/build-rpm.sh makes both and runs rpmbuild.
 
 Name:           vmpire
-Version:        0.2.2
+Version:        0.2.3
 Release:        1%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
@@ -103,6 +103,10 @@ systemctl try-restart virtqemud.service libvirtd.service >/dev/null 2>&1 || :
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
+* Mon Dec 14 2026 VMpire developers - 0.2.3-1
+- A VM made from a template can become a template itself: its changes are
+  merged with the old template's images into new, complete ones.
+
 * Mon Dec 14 2026 VMpire developers - 0.2.2-1
 - VMs can be put on the host's own bridges, chosen like a network, without
   defining a libvirt network first.
