@@ -8,11 +8,13 @@
     <ul class="ways">
     {% for f in found %}
       {% if f.is_entanglement() %}<li><span class="tag">Entanglement</span> <a href="{{ f.entanglement_url() }}" target="_blank" rel="noopener">{{ f.entanglement_url() }}</a>{% if let Some(v) = f.entanglement_version() %} <span class="muted">version {{ v }}</span>{% endif %}</li>{% endif %}
+      {% if client_only && f.ssh.is_some() %}<li><span class="tag">Entanglement</span> <code>entanglement {{ f.host() }}</code> <span class="muted">with the Entanglement client; its web page is not running</span></li>{% endif %}
       {% if let Some(b) = f.ssh %}<li><span class="tag">SSH</span> <code>ssh {{ f.host() }}</code> <span class="muted">{{ b }}</span></li>{% endif %}
       {% if f.rdp %}<li><span class="tag">Remote Desktop</span> <code>{{ f.host() }}:{{ crate::reach::RDP_PORT }}</code> <a class="btn small" href="/vms/{{ uuid }}/rdp?addr={{ f.addr.to_string()|urlencode }}">Download .rdp file</a></li>{% endif %}
       {% if f.other_web() %}<li><span class="tag">HTTPS</span> <code>{{ f.host() }}:{{ crate::reach::ENTANGLEMENT_PORT }}</code> <span class="muted">a web server that is not Entanglement</span></li>{% endif %}
     {% endfor %}
     </ul>
+    {% if client_only && !any_ssh() %}<p class="muted">Entanglement is installed, but its client needs SSH, which does not answer: start the SSH server in the guest, and open it in the guest's firewall.</p>{% endif %}
     {% if user_net %}<p class="muted">Its user-mode (passt) card cannot be reached from the host; these are on its other cards.</p>{% endif %}
   {% endif %}
 </section>

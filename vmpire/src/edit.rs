@@ -259,6 +259,10 @@ impl Hypervisor {
                             "<interface type='network'><source network='{}'/><model type='{model}'/></interface>",
                             esc(n)
                         ),
+                        crate::spec::Net::Bridge(b) => format!(
+                            "<interface type='bridge'><source bridge='{}'/><model type='{model}'/></interface>",
+                            esc(b)
+                        ),
                         crate::spec::Net::User => {
                             format!("<interface type='user'><backend type='passt'/><model type='{model}'/></interface>")
                         }
@@ -279,16 +283,20 @@ impl Hypervisor {
                         .children()
                         .find(|n| is(n, "interface") && child(*n, "mac").and_then(|m| m.attribute("address")) == Some(mac.as_str()))
                         .ok_or_else(|| anyhow!("no network card {mac}"))?;
-                    // type and MAC are enough for libvirt to find the card (the
-                    // running VM's description carries details it won't match)
-                    let kind = nic.attribute("type").unwrap_or("network");
-                    let dev = format!("<interface type='{}'><mac address='{}'/></interface>", esc(kind), esc(&mac));
+                    let dev = detach_nic_xml(&xml, nic, &mac);
                     d.detach_device_flags(&dev, sys::VIR_DOMAIN_DEVICE_MODIFY_CONFIG).map_err(err)?;
                     if running {
                         if let Err(e) = d.detach_device_flags(&dev, sys::VIR_DOMAIN_DEVICE_MODIFY_LIVE) {
                             return Ok(format!(
                                 "Removed the network card {mac}; the running VM keeps it until it is next started ({}).",
                                 e.message()
+                            ));
+                        }
+                        // libvirt reports success even when the guest has not let go of it
+                        let live = d.xml_desc(0).map_err(err)?;
+                        if has_nic(&Document::parse(&live)?, &mac) {
+                            return Ok(format!(
+                                "Removed the network card {mac}; the running VM has not released it yet, and keeps it until it does or is next started."
                             ));
                         }
                     }
@@ -340,6 +348,19 @@ fn define(c: &Connect, xml: &str) -> Result<Domain> {
     c.define_domain_xml(xml).map_err(err).context("libvirt refused the change")
 }
 
+fn has_nic(doc: &Document, mac: &str) -> bool {
+    doc.descendants().any(|n| is(&n, "interface") && child(n, "mac").and_then(|m| m.attribute("address")) == Some(mac))
+}
+
+/// What libvirt needs to find a card to remove: its type, MAC address and,
+/// for all but user-mode cards, its source (libvirt refuses the description
+/// without one). Not the rest, which need not match the running VM's.
+fn detach_nic_xml(xml: &str, nic: Node, mac: &str) -> String {
+    let kind = nic.attribute("type").unwrap_or("network");
+    let source = child(nic, "source").map(|s| &xml[s.range()]).unwrap_or("");
+    format!("<interface type='{}'><mac address='{}'/>{source}</interface>", esc(kind), esc(mac))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -350,5 +371,30 @@ mod tests {
         let doc = Document::parse("<domain><devices><disk><target dev='vda' bus='virtio'/></disk></devices></domain>").unwrap();
         assert_eq!(next_target(&doc, "virtio").unwrap(), "vdb");
         assert_eq!(next_target(&doc, "sata").unwrap(), "sda");
+    }
+
+    #[test]
+    fn detaching_a_nic_names_its_source() {
+        let x = "<domain><devices>\
+            <interface type='network'><mac address='52:54:00:00:00:01'/><source network='default'/><model type='virtio'/></interface>\
+            <interface type='bridge'><mac address='52:54:00:00:00:02'/><source bridge='br0'/><model type='virtio'/></interface>\
+            <interface type='user'><mac address='52:54:00:00:00:03'/><backend type='passt'/></interface>\
+            </devices></domain>";
+        let doc = Document::parse(x).unwrap();
+        assert!(has_nic(&doc, "52:54:00:00:00:02") && !has_nic(&doc, "52:54:00:00:00:09"));
+        let got: Vec<String> = devices(&doc)
+            .unwrap()
+            .children()
+            .filter(|n| is(n, "interface"))
+            .map(|n| detach_nic_xml(x, n, child(n, "mac").unwrap().attribute("address").unwrap()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                "<interface type='network'><mac address='52:54:00:00:00:01'/><source network='default'/></interface>",
+                "<interface type='bridge'><mac address='52:54:00:00:00:02'/><source bridge='br0'/></interface>",
+                "<interface type='user'><mac address='52:54:00:00:00:03'/></interface>",
+            ]
+        );
     }
 }

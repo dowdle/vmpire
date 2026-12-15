@@ -3,7 +3,7 @@
 # packaging/build-rpm.sh makes both and runs rpmbuild.
 
 Name:           vmpire
-Version:        0.2.1
+Version:        0.2.2
 Release:        1%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
@@ -103,6 +103,15 @@ systemctl try-restart virtqemud.service libvirtd.service >/dev/null 2>&1 || :
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
+* Mon Dec 14 2026 VMpire developers - 0.2.2-1
+- VMs can be put on the host's own bridges, chosen like a network, without
+  defining a libvirt network first.
+- Removing a network card works for virtual network and bridge cards, and
+  says when the running VM has not released the card yet.
+- Ways in finds Entanglement without its web access, through the guest
+  agent, and shows the command for its client.
+- The logo in the web interface: login page, header, console, browser tab.
+
 * Mon Dec 14 2026 VMpire developers - 0.2.1-1
 - Ways in works under the packaged service: it may now read the host's
   own addresses (netlink), which it needs to find a VM's subnet.

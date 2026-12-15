@@ -3,7 +3,7 @@
 {% block body %}
 <body class="login">
 <main class="card">
-  <div class="brand big">VM<span>pire</span></div>
+  <h1 class="logo"><img src="/assets/wordmark.png" alt="VMpire" width="270" height="106"></h1>
   <p class="muted">Virtual machine management</p>
   {% if let Some(e) = error %}<div class="notice error">{{ e }}</div>{% endif %}
   <form method="post" action="/login">

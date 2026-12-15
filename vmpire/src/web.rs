@@ -72,7 +72,10 @@ pub fn router(state: S) -> Router {
         .route("/isos/upload", post(iso_upload).layer(DefaultBodyLimit::disable()))
         .route("/isos/delete", post(iso_delete))
         .route("/assets/htmx.min.js", get(|| asset("text/javascript", include_str!("../assets/htmx.min.js"))))
-        .route("/favicon.ico", get(|| asset("image/svg+xml", include_str!("../assets/favicon.svg"))))
+        .route("/favicon.ico", get(|| asset("image/svg+xml", include_str!("../../data/logo/vmpire-mark.svg"))))
+        .route("/assets/touch-icon.png", get(|| asset("image/png", &include_bytes!("../assets/touch-icon.png")[..])))
+        .route("/assets/wordmark.png", get(|| asset("image/png", &include_bytes!("../assets/wordmark.png")[..])))
+        .route("/assets/mark.svg", get(|| asset("image/svg+xml", include_str!("../../data/logo/vmpire-mark.svg"))))
         .route("/assets/console.js", get(|| asset("text/javascript", include_str!("../assets/console.js"))))
         .route("/assets/app.js", get(|| asset("text/javascript", include_str!("../assets/app.js"))))
         .route("/assets/style.css", get(|| asset("text/css", include_str!("../assets/style.css"))))
@@ -80,7 +83,7 @@ pub fn router(state: S) -> Router {
         .with_state(state)
 }
 
-async fn asset(kind: &'static str, body: &'static str) -> Response {
+async fn asset(kind: &'static str, body: impl IntoResponse) -> Response {
     ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "max-age=3600")], body).into_response()
 }
 
@@ -465,22 +468,40 @@ async fn status(st: &S, user: &User, role: Role, uuid: String, error: Option<Str
     }
 }
 
-fn net_choices(networks: &[String]) -> Vec<(String, String)> {
+/// The networks to choose from, as (form value, label).
+fn net_choices(hv: &crate::hv::Hypervisor) -> Vec<(String, String)> {
     let mut nets: Vec<(String, String)> =
-        networks.iter().map(|n| (format!("net:{n}"), format!("Virtual network: {n}"))).collect();
+        hv.networks().unwrap_or_default().iter().map(|n| (format!("net:{n}"), format!("Virtual network: {n}"))).collect();
+    nets.extend(
+        hv.bridges().unwrap_or_default().iter().map(|b| (format!("bridge:{b}"), format!("Host bridge: {b} (the host's own network)"))),
+    );
     nets.push(("user".into(), "User-mode (passt): outgoing access only, no setup".into()));
     nets
 }
 
+/// The network a form value from `net_choices` (or "none") means. Only
+/// bridges that are offered are accepted.
+fn parse_net(hv: &crate::hv::Hypervisor, v: &str) -> anyhow::Result<Net> {
+    Ok(match v {
+        "none" => Net::None,
+        "user" => Net::User,
+        v => match v.strip_prefix("bridge:") {
+            Some(b) if hv.bridges()?.iter().any(|x| x == b) => Net::Bridge(b.to_string()),
+            Some(b) => anyhow::bail!("no host bridge {b} that VMs can use"),
+            None => Net::Network(v.strip_prefix("net:").unwrap_or(v).to_string()),
+        },
+    })
+}
+
 async fn hw(st: &S, role: Role, uuid: String, notice: Option<String>, error: Option<String>) -> Result<VmHw, Response> {
     let hv = st.hv.clone();
-    let r = blocking(move || Ok((hv.details(&uuid)?, hv.isos().unwrap_or_default(), hv.networks().unwrap_or_default()))).await;
+    let r = blocking(move || Ok((hv.details(&uuid)?, hv.isos().unwrap_or_default(), net_choices(&hv)))).await;
     match r {
-        Ok((d, isos, networks)) => Ok(VmHw {
+        Ok((d, isos, nets)) => Ok(VmHw {
             manage: role.manages(),
             d,
             isos: isos.iter().map(|f| (f.name.clone(), f.name.clone())).collect(),
-            nets: net_choices(&networks),
+            nets,
             notice,
             error,
         }),
@@ -571,10 +592,7 @@ async fn vm_edit(
                 let iso = get("iso");
                 Edit::Cd { target: get("target"), iso: if iso.is_empty() { None } else { Some(hv.iso_path(&iso)?) } }
             }
-            "nic-add" => {
-                let n = get("net");
-                Edit::AddNic { net: if n == "user" { Net::User } else { Net::Network(n.strip_prefix("net:").unwrap_or(&n).to_string()) } }
-            }
+            "nic-add" => Edit::AddNic { net: parse_net(&hv, &get("net"))? },
             "nic-remove" => Edit::RemoveNic { mac: get("mac") },
             "boot" => Edit::BootCdFirst(get("first") == "cd"),
             "reset" => return hv.reset_to_template(&u),
@@ -792,12 +810,9 @@ struct NewVmInput {
 
 async fn new_vm_form(st: &S, input: Option<NewVmInput>, error: Option<String>) -> NewVmForm {
     let hv = st.hv.clone();
-    let (networks, isos) = blocking(move || Ok((hv.networks().unwrap_or_default(), hv.isos().unwrap_or_default())))
+    let (mut nets, isos) = blocking(move || Ok((net_choices(&hv), hv.isos().unwrap_or_default())))
         .await
         .unwrap_or_default();
-    let mut nets: Vec<(String, String)> =
-        networks.iter().map(|n| (format!("net:{n}"), format!("Virtual network: {n}"))).collect();
-    nets.push(("user".into(), "User-mode (passt): outgoing access only, no setup".into()));
     nets.push(("none".into(), "No network".into()));
     let i = input.unwrap_or(NewVmInput {
         name: String::new(),
@@ -806,7 +821,8 @@ async fn new_vm_form(st: &S, input: Option<NewVmInput>, error: Option<String>) -
         vcpus: 2,
         memory_gib: "4".into(),
         disk_gib: 40,
-        net: nets[0].0.clone(),
+        // a VM goes on the host's own network only when that is chosen
+        net: nets.iter().find(|n| !n.0.starts_with("bridge:")).map(|n| n.0.clone()).unwrap_or_default(),
         iso: String::new(),
         tpm: None,
         start: Some("yes".into()),
@@ -849,11 +865,7 @@ async fn new_vm(State(st): State<S>, Auth(s): Auth, Form(input): Form<NewVmInput
         let os = OsKind::parse(&i.os).ok_or_else(|| anyhow::anyhow!("unknown operating system type"))?;
         let firmware = Firmware::parse(&i.firmware).ok_or_else(|| anyhow::anyhow!("unknown firmware"))?;
         let gib: f64 = i.memory_gib.trim().parse().map_err(|_| anyhow::anyhow!("memory must be a number of GiB"))?;
-        let net = match i.net.as_str() {
-            "none" => Net::None,
-            "user" => Net::User,
-            n => Net::Network(n.strip_prefix("net:").unwrap_or(n).to_string()),
-        };
+        let net = parse_net(&hv, &i.net)?;
         let iso = if i.iso.is_empty() { None } else { Some(hv.iso_path(&i.iso)?) };
         let spec = VmSpec {
             name: i.name.trim().to_string(),
@@ -917,6 +929,9 @@ struct VmReach {
     /// Only user-mode cards: nothing can be reached.
     only_user_net: bool,
     found: Vec<crate::reach::Found>,
+    /// Entanglement's server is installed, but its web page was not found:
+    /// its client connects over SSH.
+    client_only: bool,
     /// Addresses tried where nothing answered.
     silent: Vec<String>,
     error: Option<String>,
@@ -925,6 +940,9 @@ struct VmReach {
 impl VmReach {
     fn anything(&self) -> bool {
         self.found.iter().any(|f| f.any())
+    }
+    fn any_ssh(&self) -> bool {
+        self.found.iter().any(|f| f.ssh.is_some())
     }
 }
 
@@ -944,12 +962,20 @@ async fn vm_reach(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) 
                 user_net: false,
                 only_user_net: false,
                 found: vec![],
+                client_only: false,
                 silent: vec![],
                 error: Some(format!("{e:#}")),
             });
         }
     };
     let found = if g.running { crate::reach::look(g.reachable.clone()).await } else { vec![] };
+    let client_only = if g.running && g.agent() && !g.windows && !g.reachable.is_empty() && !found.iter().any(|f| f.is_entanglement()) {
+        let hv = st.hv.clone();
+        let u = uuid.clone();
+        blocking(move || hv.has_entanglement(&u)).await.unwrap_or(false)
+    } else {
+        false
+    };
     let (found, silent): (Vec<_>, Vec<_>) = found.into_iter().partition(|f| f.any());
     render(VmReach {
         uuid,
@@ -958,6 +984,7 @@ async fn vm_reach(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) 
         user_net: g.user_net,
         only_user_net: g.user_net && !g.other_net,
         found,
+        client_only,
         silent: silent.into_iter().map(|f| f.addr.to_string()).collect(),
         error: None,
     })

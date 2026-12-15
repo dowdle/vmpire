@@ -3,7 +3,7 @@
 {% block body %}
 <body class="console" hx-headers='{"X-CSRF-Token": "{{ csrf }}"}'>
 <header class="consolebar">
-  <a class="brand" href="/vms/{{ vm.uuid }}" title="Back to the VM">VM<span>pire</span></a>
+  <a class="brand" href="/vms/{{ vm.uuid }}" title="Back to the VM"><img src="/assets/mark.svg" alt="" width="26" height="26"><b>VM<span>pire</span></b></a>
   <strong class="vmname">{{ vm.name }}</strong>
   <span id="status" class="status">Connecting…</span>
   <span class="spacer"></span>

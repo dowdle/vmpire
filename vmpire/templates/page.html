@@ -2,7 +2,7 @@
 {% block body %}
 <body hx-headers='{"X-CSRF-Token": "{{ c.csrf }}"}'>
 <header class="top">
-  <div class="brand">VM<span>pire</span></div>
+  <a class="brand" href="/vms"><img src="/assets/mark.svg" alt="" width="32" height="32"><b>VM<span>pire</span></b></a>
   <nav>
     <a href="/vms"{% if c.nav == "vms" %} class="here"{% endif %}>Virtual machines</a>
     {% if c.admin %}<a href="/pools"{% if c.nav == "pools" %} class="here"{% endif %}>Pools</a>{% endif %}

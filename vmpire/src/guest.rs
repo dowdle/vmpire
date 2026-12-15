@@ -110,7 +110,28 @@ fn useful(addr: &str) -> bool {
     !(addr.starts_with("127.") || addr == "::1" || addr.to_ascii_lowercase().starts_with("fe80:"))
 }
 
+/// Entanglement's server program, the same path in all its packages.
+const ENTANGLEMENT_SERVER: &str = "/usr/bin/entanglement-agent";
+
 impl Hypervisor {
+    /// Whether Entanglement's server is installed in the running guest. Its
+    /// client connects over SSH, so without entanglement-web nothing on the
+    /// network tells; the guest agent is asked to open the program for
+    /// reading (nothing is read or run). False when the agent cannot say.
+    pub fn has_entanglement(&self, uuid: &str) -> Result<bool> {
+        self.with(|c| {
+            let d = c.lookup_domain_by_uuid_string(uuid).map_err(|_| anyhow!("no such VM"))?;
+            let open = serde_json::json!({"execute": "guest-file-open", "arguments": {"path": ENTANGLEMENT_SERVER, "mode": "r"}});
+            let Ok(answer) = d.qemu_agent_command(&open.to_string(), AGENT_SECONDS, 0) else { return Ok(false) };
+            let Some(handle) = file_handle(&answer) else { return Ok(false) };
+            let close = serde_json::json!({"execute": "guest-file-close", "arguments": {"handle": handle}});
+            if let Err(e) = d.qemu_agent_command(&close.to_string(), AGENT_SECONDS, 0) {
+                eprintln!("vmpired: the guest agent of {uuid} did not close a file: {}", e.message());
+            }
+            Ok(true)
+        })
+    }
+
     /// What the guest reports. Never fails for a missing agent: that is
     /// `agent_error`.
     pub fn guest(&self, uuid: &str) -> Result<GuestInfo> {
@@ -255,6 +276,14 @@ pub fn host_addrs() -> Vec<(String, std::net::IpAddr, u8)> {
     out
 }
 
+/// How long the guest agent gets to answer.
+const AGENT_SECONDS: i32 = 3;
+
+/// The handle in guest-file-open's answer.
+fn file_handle(answer: &str) -> Option<i64> {
+    serde_json::from_str::<serde_json::Value>(answer).ok()?.get("return")?.as_i64()
+}
+
 /// libvirt's agent errors, said plainly.
 fn agent_reason(e: &str) -> String {
     if e.contains("not connected") || e.contains("not configured") {
@@ -304,6 +333,8 @@ mod tests {
         assert!(same_subnet(ip("fd00:1::5"), ip("fd00:1::1"), 64) && !same_subnet(ip("fd00:2::5"), ip("fd00:1::1"), 64));
         assert!(!same_subnet(ip("fd00:1::5"), ip("192.168.122.1"), 24));
         assert!(host_addrs().iter().any(|h| h.1 == ip("127.0.0.1") && h.2 == 8));
+        assert_eq!(file_handle(r#"{"return":1000}"#), Some(1000));
+        assert_eq!(file_handle(r#"{"error":{"class":"GenericError"}}"#), None);
         assert!(agent_reason("Guest agent is not responding: QEMU guest agent is not connected").contains("not running"));
     }
 }

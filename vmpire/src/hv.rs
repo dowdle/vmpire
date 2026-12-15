@@ -445,6 +445,22 @@ impl Hypervisor {
         })
     }
 
+    /// The host's bridges that VMs can be put on: those connected to a
+    /// network card of the host, without those a running virtual network
+    /// uses (that network is offered instead).
+    pub fn bridges(&self) -> Result<Vec<String>> {
+        let used: Vec<String> = self.with(|c| {
+            Ok(c.list_all_networks(sys::VIR_CONNECT_LIST_NETWORKS_ACTIVE)
+                .map_err(err)?
+                .iter()
+                .filter_map(|n| n.bridge_name().ok())
+                .collect())
+        })?;
+        let mut v = uplinked_bridges(std::path::Path::new("/sys/class/net"));
+        v.retain(|b| !used.contains(b));
+        Ok(v)
+    }
+
     /// Creates the VM's disk and defines it; returns its UUID.
     pub fn create_vm(&self, spec: &VmSpec, start: bool) -> Result<String> {
         spec.check()?;
@@ -657,9 +673,46 @@ pub(crate) fn summary(d: &Domain) -> Result<VmSummary> {
     })
 }
 
+/// The bridges under `net` (/sys/class/net) with a port that is a network
+/// card, or a bond, team or VLAN on one. VMs' and containers' own ports do not
+/// count, so the private bridges of container engines are left out.
+fn uplinked_bridges(net: &std::path::Path) -> Vec<String> {
+    let names = |p: &std::path::Path| -> Vec<String> {
+        std::fs::read_dir(p).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok()).collect()
+    };
+    let mut v: Vec<String> = names(net)
+        .into_iter()
+        .filter(|b| net.join(b).join("bridge").is_dir())
+        .filter(|b| {
+            names(&net.join(b).join("brif")).iter().any(|port| {
+                let port = net.join(port);
+                port.join("device").exists() || names(&port).iter().any(|f| f.starts_with("lower_"))
+            })
+        })
+        .collect();
+    v.sort();
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bridges_with_an_uplink() {
+        let t = std::env::temp_dir().join(format!("vmpire-bridges-{}", std::process::id()));
+        let dir = |p: &str| std::fs::create_dir_all(t.join(p)).unwrap();
+        // br0: a network card; br1: a VLAN; docker0: a container; br2: nothing
+        for d in [
+            "enp1s0/device", "vlan5/lower_enp1s0", "veth1", "br0/bridge", "br0/brif/enp1s0", "br0/brif/veth1",
+            "br1/bridge", "br1/brif/vlan5", "docker0/bridge", "docker0/brif/veth1", "br2/bridge", "br2/brif",
+        ] {
+            dir(d);
+        }
+        let found = uplinked_bridges(&t);
+        std::fs::remove_dir_all(&t).unwrap();
+        assert_eq!(found, ["br0", "br1"]);
+    }
 
     /// libvirt's built-in test driver has one running VM named "test".
     #[test]

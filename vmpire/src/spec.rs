@@ -80,6 +80,8 @@ pub enum Net {
     None,
     /// A libvirt virtual network (such as "default").
     Network(String),
+    /// A bridge of the host (such as "br0"), which puts the VM on its network.
+    Bridge(String),
     /// User-mode networking through passt: outgoing access, no setup.
     User,
 }
@@ -199,6 +201,9 @@ impl VmSpec {
             Net::Network(n) => {
                 x += &format!("    <interface type='network'><source network='{}'/><model type='{nic}'/></interface>\n", esc(n));
             }
+            Net::Bridge(b) => {
+                x += &format!("    <interface type='bridge'><source bridge='{}'/><model type='{nic}'/></interface>\n", esc(b));
+            }
             Net::User => {
                 x += &format!("    <interface type='user'><backend type='passt'/><model type='{nic}'/></interface>\n");
             }
@@ -262,6 +267,11 @@ mod tests {
         assert!(l.contains("/isos/a&amp;b.iso"));
         assert!(l.contains("<listen type='none'/>"));
         assert!(roxmltree::Document::parse(&l).is_ok());
+        let mut b = spec(OsKind::Linux);
+        b.net = Net::Bridge("br0".into());
+        let b = b.domain_xml("/img/web-1.qcow2");
+        assert!(b.contains("<interface type='bridge'><source bridge='br0'/><model type='virtio'/>"));
+        assert!(roxmltree::Document::parse(&b).is_ok());
         let w = spec(OsKind::Windows11).normalized();
         assert_eq!(w.firmware, Firmware::UefiSecureBoot);
         let w = w.domain_xml("/img/w.qcow2");

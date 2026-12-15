@@ -2,7 +2,7 @@
 
 # VMpire User's Guide
 
-Version 0.2.1 · December 2026
+Version 0.2.2 · December 2026
 
 VMpire is free software under the GNU General Public License, version 3
 or later.
@@ -140,10 +140,10 @@ remote desktops they use Entanglement's web page or its client (see
 
 | System | Package | Tested |
 |---|---|---|
-| **Fedora** | `vmpire-0.2.1-1.fc45.x86_64.rpm` | Fedora 45 |
-| **Enterprise Linux 10** (RHEL 10, AlmaLinux 10, Rocky Linux 10) | `vmpire-0.2.1-1.el10.x86_64.rpm` | AlmaLinux 10.3 |
-| **Debian 13** | `vmpire_0.2.1-1_amd64.deb` | Debian 13 |
-| **Ubuntu 24.04 LTS or newer** | `vmpire_0.2.1-1_amd64.deb` (the Debian package) | not yet |
+| **Fedora** | `vmpire-0.2.2-1.fc45.x86_64.rpm` | Fedora 45 |
+| **Enterprise Linux 10** (RHEL 10, AlmaLinux 10, Rocky Linux 10) | `vmpire-0.2.2-1.el10.x86_64.rpm` | AlmaLinux 10.3 |
+| **Debian 13** | `vmpire_0.2.2-1_amd64.deb` | Debian 13 |
+| **Ubuntu 24.04 LTS or newer** | `vmpire_0.2.2-1_amd64.deb` (the Debian package) | not yet |
 
 Enterprise Linux 10 needs **EPEL** for noVNC. Enterprise Linux 9 is not
 supported. The packages are on the project's releases page:
@@ -161,20 +161,20 @@ host, with `sudo`.
 **Fedora:**
 
 ```
-sudo dnf install ./vmpire-0.2.1-1.fc45.x86_64.rpm
+sudo dnf install ./vmpire-0.2.2-1.fc45.x86_64.rpm
 ```
 
 **Enterprise Linux 10** (turn on EPEL first, for noVNC):
 
 ```
 sudo dnf install epel-release
-sudo dnf install ./vmpire-0.2.1-1.el10.x86_64.rpm
+sudo dnf install ./vmpire-0.2.2-1.el10.x86_64.rpm
 ```
 
 **Debian and Ubuntu:**
 
 ```
-sudo apt install ./vmpire_0.2.1-1_amd64.deb
+sudo apt install ./vmpire_0.2.2-1_amd64.deb
 ```
 
 The package manager installs libvirt, QEMU, OVMF, swtpm and noVNC with
@@ -307,8 +307,16 @@ sudo nmcli connection up br0
 
 The host's address moves to `br0` (from DHCP, as before, or set it on
 `br0`). Do this from the host's own console, not over SSH: the network
-drops for a moment. Then tell libvirt about the bridge, as a network
-called `lan`:
+drops for a moment.
+
+That is all: VMpire's network choices now include **Host bridge: br0**.
+Pick it for new VMs, or add a card on it to existing ones. (VMpire offers
+the host's bridges that have a network card, bond or VLAN in them; not the
+private bridges of container engines.) Anyone who may create VMs, or
+manages one, can choose it.
+
+If you would rather give the bridge a name of its own, define it as a
+libvirt network, here called `lan`:
 
 ```
 cat > lan.xml <<'EOF'
@@ -323,8 +331,7 @@ sudo virsh net-autostart lan
 sudo virsh net-start lan
 ```
 
-VMpire's network choices now include **Virtual network: lan**: pick it
-for new VMs, or add a card on it to existing ones.
+VMpire then offers **Virtual network: lan** in place of the bridge.
 
 ### 3.4 Firewalls inside the VMs
 
@@ -424,7 +431,8 @@ administrator can also copy ISO files straight into
 - **Firmware:** UEFI, UEFI with Secure Boot, or BIOS (legacy).
 - **CPUs**, **Memory** and **Disk** (GiB). The disk is a qcow2 file that
   grows as it is used.
-- **Network:** one of libvirt's networks ([section 3.2](#32-how-people-reach-the-vms)),
+- **Network:** one of libvirt's networks or the host's bridges
+  ([section 3.2](#32-how-people-reach-the-vms)),
   user-mode (passt), or none.
 - **Install from:** an ISO image, or none.
 - **Add a TPM 2.0** (for other systems that want one) and **Start it
@@ -515,6 +523,9 @@ is on one of libvirt's NAT networks.
 **Entanglement**'s web page (port 8443), **SSH** (22) and **Remote
 Desktop** (3389), and shows a link to Entanglement with its version, the
 `ssh` command, or a `.rdp` file to download. It looks again every minute.
+Entanglement without its web access is found through the guest agent,
+and shown with the command for its client
+([section 9.2](#92-finding-it-in-vmpire)).
 
 ![Ways in: Entanglement and SSH found in a desktop VM](images/ways-in.png)
 
@@ -856,6 +867,13 @@ While the VM runs, its **Ways in** section shows **Entanglement** with
 the address of its web page and its version (VMpire asks Entanglement's
 web service for its `/about.json`). Older Entanglement versions show
 without a version.
+
+Web access (`entanglement-web`) is optional. Without it, nothing on the
+network shows that Entanglement is there, because its client connects over
+SSH; VMpire then asks the VM's guest agent whether the Entanglement server
+is installed, and shows the command for the client, such as
+`entanglement 192.168.1.50`. This needs the guest agent and a running SSH
+server in the VM.
 
 ![Ways in shows Entanglement 0.2.1](images/ways-in.png)
 

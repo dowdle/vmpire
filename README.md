@@ -1,4 +1,7 @@
-<p align="center"><img src="data/logo/vmpire-wordmark-flat.png" alt="VMpire" width="440"></p>
+<p align="center"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="data/logo/vmpire-wordmark-dark.png">
+  <img src="data/logo/vmpire-wordmark-flat.png" alt="VMpire" width="440">
+</picture></p>
 
 # VMpire
 
