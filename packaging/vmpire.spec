@@ -3,7 +3,7 @@
 # packaging/build-rpm.sh makes both and runs rpmbuild.
 
 Name:           vmpire
-Version:        0.2.3
+Version:        0.3.0
 Release:        1%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
@@ -99,10 +99,17 @@ systemctl try-restart virtqemud.service libvirtd.service >/dev/null 2>&1 || :
 %dir %{_prefix}/lib/firewalld
 %dir %{_prefix}/lib/firewalld/services
 %{_prefix}/lib/firewalld/services/vmpire.xml
+%{_prefix}/lib/firewalld/services/vmpire-desktops.xml
 %dir %{_sysconfdir}/vmpire
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
+* Mon Dec 14 2026 VMpire developers - 0.3.0-1
+- Open desktop: Entanglement's web page in a VM through the host, also for
+  VMs on a NAT network. Each VM opened gets a port on the host, 9500-9599
+  (desktop_ports in vmpire.conf); VMpire checks the login and the role.
+- A firewalld service for those ports, vmpire-desktops.
+
 * Mon Dec 14 2026 VMpire developers - 0.2.3-1
 - A VM made from a template can become a template itself: its changes are
   merged with the old template's images into new, complete ones.

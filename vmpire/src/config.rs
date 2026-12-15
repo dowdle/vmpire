@@ -9,6 +9,9 @@ pub struct Config {
     pub listen: String,
     /// HTTPS port.
     pub port: u16,
+    /// Ports for VMs' desktops through this host, one for each VM whose
+    /// desktop is opened; None: turned off.
+    pub desktop_ports: Option<std::ops::RangeInclusive<u16>>,
     /// libvirt connection URI.
     pub libvirt_uri: String,
     /// Where VMpire keeps its database and generated certificate.
@@ -33,6 +36,7 @@ impl Default for Config {
         Config {
             listen: "::".into(),
             port: 9443,
+            desktop_ports: Some(9500..=9599),
             libvirt_uri: "qemu:///system".into(),
             state_dir: "/var/lib/vmpire".into(),
             images_dir: "/var/lib/libvirt/images/vmpire".into(),
@@ -69,6 +73,16 @@ impl Config {
             match k {
                 "listen" => c.listen = v.into(),
                 "port" => c.port = v.parse().with_context(|| format!("line {}: bad port", n + 1))?,
+                "desktop_ports" => {
+                    c.desktop_ports = match v {
+                        "off" => None,
+                        v => {
+                            let r = v.split_once('-').and_then(|(a, b)| Some(a.trim().parse().ok()?..=b.trim().parse::<u16>().ok()?));
+                            let ok = r.filter(|r| *r.start() >= 1024 && !r.is_empty());
+                            Some(ok.with_context(|| format!("line {}: desktop_ports is a range such as 9500-9599, from 1024, or off", n + 1))?)
+                        }
+                    }
+                }
                 "libvirt_uri" => c.libvirt_uri = v.into(),
                 "state_dir" => c.state_dir = v.into(),
                 "images_dir" => c.images_dir = v.into(),
@@ -82,6 +96,14 @@ impl Config {
         }
         if c.certificate.is_some() != c.key.is_some() {
             bail!("certificate and key go together");
+        }
+        if c.desktop_ports.as_ref().is_some_and(|r| r.contains(&c.port)) {
+            // (a port chosen before desktop_ports existed must keep working)
+            if text.lines().any(|l| l.trim_start().starts_with("desktop_ports")) {
+                bail!("desktop_ports must not include VMpire's own port, {}", c.port);
+            }
+            eprintln!("vmpired: VMpire's port {} is among the default ports for desktops: they are off; set desktop_ports to turn them on", c.port);
+            c.desktop_ports = None;
         }
         Ok(c)
     }
@@ -110,5 +132,13 @@ mod tests {
         assert_eq!(c.libvirt_uri, "test:///default");
         assert!(Config::parse("bogus = 1").is_err());
         assert!(Config::parse("certificate = /a").is_err());
+        assert_eq!(c.desktop_ports, Some(9500..=9599));
+        assert_eq!(Config::parse("desktop_ports = 9700 - 9710").unwrap().desktop_ports, Some(9700..=9710));
+        assert_eq!(Config::parse("desktop_ports = off").unwrap().desktop_ports, None);
+        assert_eq!(Config::parse("port = 9550").unwrap().desktop_ports, None);
+        assert!(Config::parse("port = 9550\ndesktop_ports = 9500-9599").is_err());
+        for bad in ["9500", "80-90", "9600-9500", "9400-9500", "a-b"] {
+            assert!(Config::parse(&format!("desktop_ports = {bad}")).is_err(), "{bad}");
+        }
     }
 }

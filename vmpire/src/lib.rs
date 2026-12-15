@@ -4,6 +4,7 @@ pub mod access;
 pub mod accounts;
 pub mod config;
 pub mod db;
+pub mod desktop;
 pub mod edit;
 pub mod groups;
 pub mod hv;

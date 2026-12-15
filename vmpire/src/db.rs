@@ -89,6 +89,11 @@ const SCHEMA: &[&str] = &[
         role TEXT NOT NULL,
         PRIMARY KEY (pool_id, group_id)
     );",
+    // version 7: each VM's port on the host for its desktop
+    "CREATE TABLE desktop_ports (
+        port INTEGER PRIMARY KEY,
+        vm_uuid TEXT NOT NULL UNIQUE
+    );",
 ];
 
 /// Opens (creating if needed) the database and brings its schema up to date.

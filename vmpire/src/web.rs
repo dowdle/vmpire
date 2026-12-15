@@ -9,7 +9,7 @@ use anyhow::Context;
 use askama::Template;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{DefaultBodyLimit, Form, FromRequestParts, Multipart, Path, Query, State};
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header, request::Parts};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header, request::Parts};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Router, middleware};
@@ -20,7 +20,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tokio::io::AsyncWriteExt;
 
-const COOKIE: &str = "vmpire_session";
+pub(crate) const COOKIE: &str = "vmpire_session";
 
 pub struct AppState {
     pub db: Mutex<Connection>,
@@ -29,6 +29,8 @@ pub struct AppState {
     pub isos_dir: PathBuf,
     /// The system's noVNC (its core/ and vendor/ are served).
     pub novnc_dir: PathBuf,
+    /// Desktops through this host, unless turned off.
+    pub desktops: Option<crate::desktop::Desktops>,
 }
 
 type S = Arc<AppState>;
@@ -47,6 +49,7 @@ pub fn router(state: S) -> Router {
         .route("/vms/{uuid}/guest", get(vm_guest))
         .route("/vms/{uuid}/reach", get(vm_reach))
         .route("/vms/{uuid}/rdp", get(vm_rdp))
+        .route("/vms/{uuid}/desktop", get(vm_desktop))
         .route("/vms/{uuid}/hw/{op}", post(vm_edit))
         .route("/vms/{uuid}/delete", post(vm_delete))
         .route("/vms/{uuid}/access/{op}", post(vm_access_op))
@@ -106,7 +109,7 @@ async fn security_headers(mut r: Response) -> Response {
 }
 
 /// Runs blocking work (libvirt calls) off the async threads.
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> anyhow::Result<T> + Send + 'static) -> anyhow::Result<T> {
+pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> anyhow::Result<T> + Send + 'static) -> anyhow::Result<T> {
     tokio::task::spawn_blocking(f).await.map_err(|e| anyhow::anyhow!("{e}"))?
 }
 
@@ -921,6 +924,8 @@ async fn vm_guest(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) 
 #[derive(Template)]
 #[template(path = "vm_reach.html")]
 struct VmReach {
+    /// Desktops through this host are on.
+    relay: bool,
     uuid: String,
     running: bool,
     /// The guest reports no address the host can try.
@@ -956,6 +961,7 @@ async fn vm_reach(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) 
         Ok(g) => g,
         Err(e) => {
             return render(VmReach {
+                relay: false,
                 uuid,
                 running: false,
                 no_address: false,
@@ -978,6 +984,7 @@ async fn vm_reach(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) 
     };
     let (found, silent): (Vec<_>, Vec<_>) = found.into_iter().partition(|f| f.any());
     render(VmReach {
+        relay: st.desktops.is_some(),
         uuid,
         running: g.running,
         no_address: g.reachable.is_empty(),
@@ -988,6 +995,24 @@ async fn vm_reach(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) 
         silent: silent.into_iter().map(|f| f.addr.to_string()).collect(),
         error: None,
     })
+}
+
+/// Opens the VM's desktop (Entanglement's web page) through this host.
+async fn vm_desktop(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>, uri: Uri, headers: HeaderMap) -> Response {
+    if let Err(r) = vm_role(&st, &s, &uuid) {
+        return r;
+    }
+    let (hv, u) = (st.hv.clone(), uuid.clone());
+    if blocking(move || hv.get(&u)).await.is_err() {
+        return Redirect::to("/vms").into_response();
+    }
+    match crate::desktop::open(&st, &uuid).await {
+        Ok(port) => match crate::desktop::address(&uri, &headers, port) {
+            Some(a) => Redirect::to(&format!("{a}/")).into_response(),
+            None => (StatusCode::BAD_REQUEST, "bad Host header").into_response(),
+        },
+        Err(e) => (StatusCode::SERVICE_UNAVAILABLE, format!("Cannot open the desktop: {e:#}")).into_response(),
+    }
 }
 
 #[derive(Deserialize)]
@@ -1913,7 +1938,7 @@ async fn console_page(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<Strin
 
 /// A WebSocket must come from VMpire's own pages (the cookie alone would
 /// also be sent by another site's page).
-fn same_origin(h: &HeaderMap) -> bool {
+pub(crate) fn same_origin(h: &HeaderMap) -> bool {
     let host = h.get(header::HOST).and_then(|v| v.to_str().ok());
     let origin = h.get(header::ORIGIN).and_then(|v| v.to_str().ok());
     match (host, origin) {

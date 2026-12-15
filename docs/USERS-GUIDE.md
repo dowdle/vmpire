@@ -2,7 +2,7 @@
 
 # VMpire User's Guide
 
-Version 0.2.3 · December 2026
+Version 0.3.0 · December 2026
 
 VMpire is free software under the GNU General Public License, version 3
 or later.
@@ -143,10 +143,10 @@ remote desktops they use Entanglement's web page or its client (see
 
 | System | Package | Tested |
 |---|---|---|
-| **Fedora** | `vmpire-0.2.3-1.fc45.x86_64.rpm` | Fedora 45 |
-| **Enterprise Linux 10** (RHEL 10, AlmaLinux 10, Rocky Linux 10) | `vmpire-0.2.3-1.el10.x86_64.rpm` | AlmaLinux 10.3 |
-| **Debian 13** | `vmpire_0.2.3-1_amd64.deb` | Debian 13 |
-| **Ubuntu 24.04 LTS or newer** | `vmpire_0.2.3-1_amd64.deb` (the Debian package) | not yet |
+| **Fedora** | `vmpire-0.3.0-1.fc45.x86_64.rpm` | Fedora 45 |
+| **Enterprise Linux 10** (RHEL 10, AlmaLinux 10, Rocky Linux 10) | `vmpire-0.3.0-1.el10.x86_64.rpm` | AlmaLinux 10.3 |
+| **Debian 13** | `vmpire_0.3.0-1_amd64.deb` | Debian 13 |
+| **Ubuntu 24.04 LTS or newer** | `vmpire_0.3.0-1_amd64.deb` (the Debian package) | not yet |
 
 Enterprise Linux 10 needs **EPEL** for noVNC. Enterprise Linux 9 is not
 supported. The packages are on the project's releases page:
@@ -164,20 +164,20 @@ host, with `sudo`.
 **Fedora:**
 
 ```
-sudo dnf install ./vmpire-0.2.3-1.fc45.x86_64.rpm
+sudo dnf install ./vmpire-0.3.0-1.fc45.x86_64.rpm
 ```
 
 **Enterprise Linux 10** (turn on EPEL first, for noVNC):
 
 ```
 sudo dnf install epel-release
-sudo dnf install ./vmpire-0.2.3-1.el10.x86_64.rpm
+sudo dnf install ./vmpire-0.3.0-1.el10.x86_64.rpm
 ```
 
 **Debian and Ubuntu:**
 
 ```
-sudo apt install ./vmpire_0.2.3-1_amd64.deb
+sudo apt install ./vmpire_0.3.0-1_amd64.deb
 ```
 
 The package manager installs libvirt, QEMU, OVMF, swtpm and noVNC with
@@ -274,26 +274,38 @@ sudo firewall-cmd --reload
 **Debian** has no firewall unless you installed one; open 9443/tcp in
 yours if you did.
 
-Only port 9443 is needed for VMpire, consoles included: the console's
+Port 9443 is all that VMpire's pages and the consoles need: the console's
 picture comes through VMpire's own connection, and no VNC port is opened.
+
+**Open desktop** ([section 9.3](#93-connecting)) needs more ports, one for
+each VM whose desktop is opened, from 9500 to 9599. Open them if people
+should reach desktops through the host:
+
+```
+sudo firewall-cmd --permanent --add-service=vmpire-desktops
+sudo firewall-cmd --reload
+```
+
+With ufw: `sudo ufw allow 9500:9599/tcp`
 
 ### 3.2 How people reach the VMs
 
-The console needs nothing more. To log in to a VM's desktop with
-Entanglement, or to it with SSH or Remote Desktop, people connect
-**straight to the VM**, so the VM must be reachable from their computers.
-That depends on its network card:
+The console needs nothing more. Neither does **Open desktop**, which
+brings Entanglement's web page to people **through the host**, so it also
+works for VMs on the default NAT network. For everything else (the
+Entanglement client, SSH, Remote Desktop) people connect **straight to the
+VM**, so the VM must be reachable from their computers. That depends on its
+network card:
 
 | Network | VMs get | Reachable from |
 |---|---|---|
-| **libvirt's default network** (NAT) | an address on `192.168.122.0/24`, internet access through the host | the host only |
+| **libvirt's default network** (NAT) | an address on `192.168.122.0/24`, internet access through the host | the host only; desktops from anywhere the host can be reached, with **Open desktop** |
 | **A bridged network** (see below) | an address on your LAN from its DHCP server | the whole LAN |
-| **User-mode (passt)** | outgoing access only, with no setup | nowhere: use the console |
+| **User-mode (passt)** | outgoing access only, with no setup | nowhere, **Open desktop** included: use the console |
 
-For desktop VMs that people log in to from their own computers, use a
-**bridged network**. With the default network only the host itself can
-reach the VMs, which is fine for servers reached through the console or
-for testing.
+So desktop VMs can stay on the default network when people use them in the
+browser. Use a **bridged network** when people need the Entanglement
+client, SSH or Remote Desktop from their own computers.
 
 ### 3.3 A bridged network
 
@@ -531,8 +543,8 @@ is on one of libvirt's NAT networks.
 
 **Ways in** looks, from the host, at the guest's addresses for
 **Entanglement**'s web page (port 8443), **SSH** (22) and **Remote
-Desktop** (3389), and shows a link to Entanglement with its version, the
-`ssh` command, or a `.rdp` file to download. It looks again every minute.
+Desktop** (3389), and shows **Open desktop** and a direct link for
+Entanglement with its version, the `ssh` command, or a `.rdp` file to download. It looks again every minute.
 
 ![Ways in: Entanglement and SSH found in a desktop VM](images/ways-in.png)
 
@@ -641,6 +653,11 @@ changing it, `sudo systemctl restart vmpired`.
   `vmpire` user can read.
 - **Another port or address:** `port` and `listen`. Ports below 1024 are
   not allowed for the service's account.
+- **Ports for desktops:** `desktop_ports`, the range for **Open desktop**
+  (default `9500-9599`), or `off`. Each VM whose desktop is opened keeps a
+  port, so the range limits how many VMs can have one. The firewalld
+  service `vmpire-desktops` has the default range; for another, open the
+  ports yourself.
 - **Other storage folders:** `images_dir`, `iso_dir` and `templates_dir`.
   They become the storage pools the first time vmpired starts with them.
   QEMU must be able to reach them, and with SELinux they need the label
@@ -784,9 +801,11 @@ The pool's page controls all its VMs together:
 2. Make it a template called `class-desktop`.
 3. Make a group `class` with the students (**Groups** page, or
    `vmpire-admin group add class` and `group join`).
-4. Make a pool `lab` from `class-desktop`, one VM per student, on a
-   bridged network ([section 3.3](#33-a-bridged-network)), and give the
-   group `class` the role **use the VMs**.
+4. Make a pool `lab` from `class-desktop`, one VM per student, and give
+   the group `class` the role **use the VMs**. The default NAT network will
+   do: students use **Open desktop** ([section 9.3](#93-connecting)), and
+   only the host needs an address they can reach. Open its ports for
+   desktops ([section 3.1](#31-open-vmpires-port)).
 5. For one VM per person, assign each student their own VM on its page
    instead (`lab-01` to carol, `lab-02` to dave, …).
 6. After the course, **Shut down all** and **Reset all to template**: the
@@ -858,10 +877,11 @@ the controls for changing them:
 - **The console** (**Console**): the VM's screen in the browser, always
   available while it runs ([section 5.4](#54-the-console)). Good for
   starting up and for problems; not for daily work.
-- **Entanglement:** the link under **Ways in** opens the VM's
-  Entanglement web page; log in with your account **on the VM** and your
+- **Entanglement:** **Open desktop** under **Ways in** opens the VM's
+  Entanglement web page through the host; log in with your account **on the VM** and your
   desktop opens in the browser ([section 9](#9-remote-desktops-with-entanglement)).
-  With the Entanglement client, connect to the same address. When Ways in
+  With the Entanglement client, connect to the VM's own address, if your
+  computer can reach it. When Ways in
   shows a command instead of a link, such as `entanglement
   192.168.122.142`, only the client can be used.
 - **SSH:** the command under Ways in, such as `ssh 192.168.122.142`.
@@ -923,9 +943,8 @@ is missing, Ways in says so.
 
 ### 9.3 Connecting
 
-Click the link (the browser warns about Entanglement's self-signed
-certificate the first time). Entanglement's page shows the VM's address;
-log in with an account **on the VM**:
+Click **Open desktop**. Entanglement's page opens in a new tab, through the
+host; log in with an account **on the VM**:
 
 <p align="center"><img src="images/entanglement-login.jpg" alt="Entanglement's login page in the VM" width="300"></p>
 
@@ -938,9 +957,20 @@ client (`entanglement USER@ADDRESS`) connects to the same session at the
 VM's address. Entanglement's User's Guide explains its client, menu, sound,
 clipboard and shared folders.
 
-The link works from wherever the VM can be reached: anywhere on the LAN
-for a VM on a bridged network, only on the host itself for one on the
-default NAT network ([section 3.2](#32-how-people-reach-the-vms)).
+**Open desktop** works from anywhere VMpire itself does, whatever network
+the VM is on (except user-mode networking). Each VM has a port of its own
+on the host, such as `https://vmhost.example.org:9500/`, which it keeps, so
+the address can be bookmarked. It only works while you are logged in to
+VMpire in the same browser and have a role on the VM; when you log out or
+lose the role, an open desktop closes within half a minute, and its
+session goes on in the VM. With VMpire's self-signed certificate, the
+browser may warn once for each port. The VM needs Entanglement's web access
+(`entanglement-web`).
+
+The **direct** link beside it goes straight to the VM, and so does the
+Entanglement client. They work only where the VM can be reached: anywhere
+on the LAN for a VM on a bridged network, only on the host itself for one
+on the default NAT network ([section 3.2](#32-how-people-reach-the-vms)).
 
 ### 9.4 Windows VMs
 
@@ -979,9 +1009,14 @@ Desktop*; Windows Pro, Enterprise or Server), and **Ways in** offers an
   firewall must allow it; the VM must be on a libvirt network or bridge
   (not user-mode); and VMpire must know an address (the guest agent, or
   DHCP on a NAT network).
-- **Ways in finds Entanglement, but the link does not open:** your
+- **Open desktop does not open:** if the browser cannot connect at all,
+  the ports for desktops are not open in the host's firewall
+  ([section 3.1](#31-open-vmpires-port)). Otherwise the page says what is
+  wrong, such as a VM that is still starting.
+- **Ways in finds Entanglement, but the direct link does not open:** your
   computer cannot reach the VM's address; a VM on the default NAT network
   is reachable only from the host ([section 3.2](#32-how-people-reach-the-vms)).
+  Use **Open desktop**.
 - **Ways in shows only SSH, but Entanglement is installed:** without its
   web access VMpire has to ask the guest agent, which must be running in
   the VM ([section 5.5](#55-guest-information-and-ways-in)).
@@ -1094,6 +1129,11 @@ on that VM's network or bridge, and never to the host's own.
   users cannot see VMs they have no role on.
 - The console is relayed through VMpire after the same check; VNC is not
   on the network.
+- **Open desktop** checks the login and the role on every request, and
+  every half minute while a desktop is open. VMpire's login cookie is never
+  passed on to the VM, and cookies from the VM are not passed back.
+  What people type there, their password on the VM included, passes through
+  vmpired on the host. VMpire does not check the VM's own certificate.
 - vmpired runs as an ordinary user with a systemd sandbox. Its power over
   VMs comes from the `libvirt` group: treat the VMpire administrator
   accounts as having full control of the host's VMs.

@@ -16,5 +16,6 @@ install -D -m 644 data/vmpired.service "$D/usr/lib/systemd/system/vmpired.servic
 install -D -m 644 data/vmpire.sysusers "$D/usr/lib/sysusers.d/vmpire.conf"
 install -D -m 644 data/vmpire.tmpfiles "$D/usr/lib/tmpfiles.d/vmpire.conf"
 install -D -m 644 data/vmpire.firewalld.xml "$D/usr/lib/firewalld/services/vmpire.xml"
+install -D -m 644 data/vmpire-desktops.firewalld.xml "$D/usr/lib/firewalld/services/vmpire-desktops.xml"
 install -D -m 644 data/vmpire.conf "$D/etc/vmpire/vmpire.conf"
 install -D -m 644 data/vmpire-admin.bash-completion "$D/usr/share/bash-completion/completions/vmpire-admin"

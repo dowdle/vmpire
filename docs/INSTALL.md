@@ -20,16 +20,16 @@ PDF on the releases page) covers everything, with screenshots.
 
 Fedora:
 
-    sudo dnf install ./vmpire-0.2.3-1.fc45.x86_64.rpm
+    sudo dnf install ./vmpire-0.3.0-1.fc45.x86_64.rpm
 
 Enterprise Linux 10 (EPEL first, for noVNC):
 
     sudo dnf install epel-release
-    sudo dnf install ./vmpire-0.2.3-1.el10.x86_64.rpm
+    sudo dnf install ./vmpire-0.3.0-1.el10.x86_64.rpm
 
 Debian and Ubuntu:
 
-    sudo apt install ./vmpire_0.2.3-1_amd64.deb
+    sudo apt install ./vmpire_0.3.0-1_amd64.deb
 
 The package creates the `vmpire` account and adds it to the `libvirt`
 group, which is what allows it to manage VMs.
@@ -90,6 +90,9 @@ With firewalld (Fedora, Enterprise Linux):
 
 With ufw (Ubuntu): `sudo ufw allow 9443/tcp`.
 
+To let people open VMs' desktops through the host (**Open desktop**), also
+add the service `vmpire-desktops` (TCP ports 9500-9599).
+
 Then browse to `https://HOST:9443/` and log in. With the self-signed
 certificate the browser warns the first time; check the fingerprint
 against the one the server shows:
@@ -105,6 +108,7 @@ changing it, `sudo systemctl restart vmpired`.
   `vmpire` user can read.
 - **Another port or address:** `port` and `listen`. Ports below 1024
   are not allowed for the service's account.
+- **Ports for desktops:** `desktop_ports` (default `9500-9599`), or `off`.
 - **Other storage folders:** `images_dir` and `iso_dir`. They become
   the storage pools the first time vmpired starts with them. QEMU must be
   able to reach them, and with SELinux they need the label for VM images
@@ -132,7 +136,8 @@ networks when there are any.
 
 A running VM's page also has a **Ways in** section: VMpire looks, from the
 host, for Entanglement's web page (port 8443), SSH (22) and Remote
-Desktop (3389) at the guest's addresses, and shows a link to Entanglement,
+Desktop (3389) at the guest's addresses, and shows **Open desktop** (its
+Entanglement page through the host, also for VMs on a NAT network),
 the `ssh` command, and a `.rdp` file to download. It looks again every
 minute.
 

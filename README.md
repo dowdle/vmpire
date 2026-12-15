@@ -40,7 +40,8 @@ page (live where QEMU allows it, otherwise at its next start). See [ROADMAP.md](
   power-on (installers, broken networks).
 - **Remote desktop through Entanglement** for Linux desktop VMs, and for
   server VMs with a graphical environment, set up by the VM's manager if
-  wanted; VMpire reports whether it is available.
+  wanted; VMpire reports whether it is available, and **Open desktop** brings
+  it to the browser through the host, also for VMs on a NAT network.
 
 ### Users and permissions
 

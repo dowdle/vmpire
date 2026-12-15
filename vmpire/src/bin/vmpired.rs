@@ -55,13 +55,14 @@ fn run() -> Result<()> {
     if !config.novnc_dir.join("core/rfb.js").is_file() {
         eprintln!("vmpired: warning: noVNC is not in {} (install the novnc package); the console will not work", config.novnc_dir.display());
     }
-    let state = Arc::new(AppState { db: Mutex::new(db), hv, isos_dir: config.isos(), novnc_dir: config.novnc_dir.clone() });
-    let app = router(state);
-
     let addr: SocketAddr = format!("[{}]:{}", config.listen.trim_matches(['[', ']']), config.port)
         .parse()
         .or_else(|_| format!("{}:{}", config.listen, config.port).parse())
         .with_context(|| format!("bad listen address {}", config.listen))?;
+
+    let desktops = config.desktop_ports.clone().map(|r| vmpire::desktop::Desktops::new(r, addr, tls.clone()));
+    let state = Arc::new(AppState { db: Mutex::new(db), hv, isos_dir: config.isos(), novnc_dir: config.novnc_dir.clone(), desktops });
+    let app = router(state.clone());
 
     let rt = tokio::runtime::Runtime::new()?;
     rt.block_on(async move {
@@ -72,6 +73,7 @@ fn run() -> Result<()> {
             tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = term.recv() => {} }
             h.graceful_shutdown(Some(std::time::Duration::from_secs(5)));
         });
+        vmpire::desktop::start(&state).await;
         eprintln!("vmpired: listening on https://{addr}/");
         let tls = axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(tls));
         axum_server::bind_rustls(addr, tls).handle(handle).serve(app.into_make_service()).await

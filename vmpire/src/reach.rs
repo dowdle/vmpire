@@ -142,9 +142,10 @@ impl rustls::client::danger::ServerCertVerifier for AnyCert {
     }
 }
 
-/// GET `path` over HTTPS: (status, body), or None if nothing speaks TLS.
-async fn https_get(addr: IpAddr, port: u16, path: &str) -> Option<(u16, String)> {
+/// A TLS connection, whatever the certificate.
+pub async fn tls(addr: IpAddr, port: u16) -> Option<tokio_rustls::client::TlsStream<TcpStream>> {
     let s = connect(addr, port).await?;
+    let _ = s.set_nodelay(true);
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
@@ -153,8 +154,13 @@ async fn https_get(addr: IpAddr, port: u16, path: &str) -> Option<(u16, String)>
         .with_custom_certificate_verifier(Arc::new(AnyCert(provider)))
         .with_no_client_auth();
     let name = rustls::pki_types::ServerName::IpAddress(addr.into());
+    timeout(ANSWER, tokio_rustls::TlsConnector::from(Arc::new(config)).connect(name, s)).await.ok()?.ok()
+}
+
+/// GET `path` over HTTPS: (status, body), or None if nothing speaks TLS.
+async fn https_get(addr: IpAddr, port: u16, path: &str) -> Option<(u16, String)> {
+    let mut tls = tls(addr, port).await?;
     let r = timeout(ANSWER, async {
-        let mut tls = tokio_rustls::TlsConnector::from(Arc::new(config)).connect(name, s).await.ok()?;
         let host = match addr {
             IpAddr::V6(a) => format!("[{a}]:{port}"),
             a => format!("{a}:{port}"),

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<service>
+  <short>VMpire desktops</short>
+  <description>Desktops of VMpire's virtual machines through the host (Open desktop, HTTPS): one port for each VM, desktop_ports in vmpire.conf.</description>
+  <port protocol="tcp" port="9500-9599"/>
+</service>
