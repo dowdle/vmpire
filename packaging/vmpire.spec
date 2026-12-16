@@ -3,7 +3,7 @@
 # packaging/build-rpm.sh makes both and runs rpmbuild.
 
 Name:           vmpire
-Version:        0.4.0
+Version:        0.5.0
 Release:        1%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
@@ -106,6 +106,18 @@ systemctl try-restart virtqemud.service libvirtd.service >/dev/null 2>&1 || :
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
+* Tue Dec 15 2026 VMpire developers - 0.5.0-1
+- A dashboard for administrators: the host, its VMs, pools and storage, with
+  graphs of the last hour, day and month. VM and pool pages show the same
+  figures for themselves.
+- Current activity: who is logged in to VMpire, the host and the VMs, and
+  who has which console or desktop open. Administrators can end a login.
+- An activity log of who did what, when and from where.
+- Monthly reports, mailed if report_to is set in vmpire.conf.
+- Storage locations: VM disks and templates on more than one disk
+  (vmpire-admin storage add), and moving them, also while VMs run.
+- Consoles close when the login ends or access to the VM is taken away.
+
 * Tue Dec 15 2026 VMpire developers - 0.4.0-1
 - A VM's CPU type can be chosen: host model, host passthrough, a baseline
   that many hosts share (x86-64-v2 to v4) or a named model.
