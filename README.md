@@ -9,7 +9,7 @@ A web-based manager for KVM virtual machines, built for two kinds of
 machines: **server VMs** and **end-user desktop VMs**. The name puts "VM"
 and "Empire" together.
 
-VMpire is a companion to [Entanglement](../entanglement), which provides
+VMpire is a companion to [Entanglement](https://github.com/dowdle/entanglement), which provides
 the remote graphical access: to desktop VMs, and to server VMs that have a
 graphical environment installed.
 

@@ -118,6 +118,10 @@ form.inline input[type=number] { width: 110px; }
 form.mini { display: inline-flex; gap: 6px; align-items: center; }
 form.mini input, form.mini select { padding: 3px 7px; font-size: 13px; }
 form.mini input.num { width: 80px; text-align: right; }
+/* long ISO and file names must not push the buttons out of the panel */
+#vm-hw form.mini select { max-width: 200px; text-overflow: ellipsis; }
+#vm-hw table.list .actions { white-space: normal; }
+#vm-hw table.list code { overflow-wrap: anywhere; }
 .formrow { display: flex; gap: 40px; flex-wrap: wrap; margin-top: 8px; }
 
 .row4 { display: grid; grid-template-columns: 1.2fr 1.2fr 1fr auto; gap: 14px; align-items: end; }

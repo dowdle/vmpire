@@ -3,7 +3,7 @@
 # packaging/build-rpm.sh makes both and runs rpmbuild.
 
 Name:           vmpire
-Version:        0.3.0
+Version:        0.4.0
 Release:        1%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
@@ -104,6 +104,14 @@ systemctl try-restart virtqemud.service libvirtd.service >/dev/null 2>&1 || :
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
+* Tue Dec 15 2026 VMpire developers - 0.4.0-1
+- A VM's CPU type can be chosen: host model, host passthrough, a baseline
+  that many hosts share (x86-64-v2 to v4) or a named model.
+- The CD drive of a shut-off VM can be removed, and put back.
+- Making a template can keep the VM.
+- The VM page no longer resets its forms every few seconds.
+- The .deb packages are gone: Fedora and Enterprise Linux 10 only.
+
 * Mon Dec 14 2026 VMpire developers - 0.3.0-1
 - Open desktop: Entanglement's web page in a VM through the host, also for
   VMs on a NAT network. Each VM opened gets a port on the host, 9500-9599

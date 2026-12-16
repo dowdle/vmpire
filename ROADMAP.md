@@ -336,8 +336,7 @@ What until now is done by hand on the host with `virt-sysprep`,
      they can fill the host's disk.
    - **To settle first,** by testing on every supported system: libvirt's
      internal snapshots (inside the qcow2 file) or external ones (a new
-     overlay each). UEFI and TPM VMs, and the older libvirt of
-     Enterprise Linux 10, decide it.
+     overlay each). UEFI and TPM VMs decide it.
 
 2. **Backup and restore.** Full copies of a VM, kept apart from its
    disks, that can be restored on this host or another one.
