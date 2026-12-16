@@ -92,6 +92,7 @@ pub struct VmSpec {
     pub os: OsKind,
     pub firmware: Firmware,
     pub vcpus: u32,
+    pub cpu: crate::cpu::CpuType,
     pub memory_mib: u64,
     pub disk_gib: u64,
     pub net: Net,
@@ -172,7 +173,7 @@ impl VmSpec {
                   <frequencies state='on'/><tlbflush state='on'/><ipi state='on'/></hyperv>\n  ";
         }
         x += "</features>\n";
-        x += "  <cpu mode='host-model'/>\n";
+        x += &format!("  {}\n", self.cpu.xml(""));
         if win {
             x += "  <clock offset='localtime'><timer name='rtc' tickpolicy='catchup'/><timer name='pit' tickpolicy='delay'/>\
                   <timer name='hpet' present='no'/><timer name='hypervclock' present='yes'/></clock>\n";
@@ -252,6 +253,7 @@ mod tests {
             os,
             firmware: Firmware::Uefi,
             vcpus: 2,
+            cpu: Default::default(),
             memory_mib: 2048,
             disk_gib: 20,
             net: Net::Network("default".into()),

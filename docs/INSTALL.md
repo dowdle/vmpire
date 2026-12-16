@@ -12,7 +12,7 @@ PDF on the releases page) covers everything, with screenshots.
 - A 64-bit x86 host with hardware virtualization (Intel VT-x or AMD-V)
   turned on in its firmware: `ls /dev/kvm` should show the device.
 - Fedora, Enterprise Linux 10 (AlmaLinux, Rocky Linux, RHEL; with EPEL,
-  which has noVNC), Debian 13 or Ubuntu 24.04 or newer.
+  which has noVNC).
 - libvirt, QEMU, UEFI firmware (OVMF), swtpm (for Windows 11's TPM) and
   noVNC. The packages pull these in.
 
@@ -27,15 +27,10 @@ Enterprise Linux 10 (EPEL first, for noVNC):
     sudo dnf install epel-release
     sudo dnf install ./vmpire-0.3.0-1.el10.x86_64.rpm
 
-Debian and Ubuntu:
-
-    sudo apt install ./vmpire_0.3.0-1_amd64.deb
-
 The package creates the `vmpire` account and adds it to the `libvirt`
 group, which is what allows it to manage VMs.
 
-On Fedora and Enterprise Linux, make sure libvirt runs (Debian starts it
-when it is installed):
+Make sure libvirt runs:
 
     sudo systemctl enable --now virtqemud.socket virtstoraged.socket virtnetworkd.socket
 
@@ -83,13 +78,11 @@ Check it with `systemctl status vmpired` and `journalctl -u vmpired`.
 
 ## 4. Open the firewall
 
-With firewalld (Fedora, Enterprise Linux):
+With firewalld:
 
     sudo firewall-cmd --reload
     sudo firewall-cmd --permanent --add-service=vmpire
     sudo firewall-cmd --reload
-
-With ufw (Ubuntu): `sudo ufw allow 9443/tcp`.
 
 To let people open VMs' desktops through the host (**Open desktop**), also
 add the service `vmpire-desktops` (TCP ports 9500-9599).
@@ -155,7 +148,8 @@ A shut-off VM can be turned into a **template** from its page (*Make a
 template*): its disks are copied into the template store
 (`/var/lib/libvirt/images/vmpire-templates`, the `vmpire-templates` pool;
 setting `templates_dir`) as read-only base images, compacted on the way,
-and the VM itself is removed. Administrators can do this with any VM;
+and the VM itself is kept or removed, as
+you choose. Administrators can do this with any VM;
 users who can create VMs, with VMs they manage. The **Templates** page
 lists templates and deletes ones no VM is using (administrators delete
 any; others the ones they made).
@@ -168,8 +162,7 @@ share its identity:
   /oobe /shutdown` inside the VM. It shuts down when done; then make the
   template. Each copy runs Windows' first-start setup.
 - **Linux:** shut the VM down and, on the host, run
-  `sudo virt-sysprep -d NAME --operations defaults,-customize` (package `guestfs-tools` or
-  `libguestfs-tools`); it clears the machine ID, SSH host keys, logs and
+  `sudo virt-sysprep -d NAME --operations defaults,-customize` (package `guestfs-tools`); it clears the machine ID, SSH host keys, logs and
   more. Without it, at least clear `/etc/machine-id` (empty the file) and
   remove `/etc/ssh/ssh_host_*` inside the VM before shutting it down.
 
@@ -217,8 +210,9 @@ with its disks.
 
 Upgrading the package restarts vmpired if it runs. Removing it stops the
 service; VMs, their disks and the storage pools stay (they belong to
-libvirt). On Debian, `apt purge vmpire` also removes `/etc/vmpire` and
-`/var/lib/vmpire` (VMpire's accounts and certificate).
+libvirt). VMpire's
+accounts and certificate stay in `/var/lib/vmpire`: delete it, and
+`/etc/vmpire`, if you are done with them.
 
 ## Troubleshooting
 

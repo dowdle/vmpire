@@ -16,12 +16,15 @@ use virt::sys;
 #[derive(Debug, Clone)]
 pub enum Edit {
     CpuMemory { vcpus: u32, memory_mib: u64 },
+    Cpu(crate::cpu::CpuType),
     Autostart(bool),
     AddDisk { gib: u64 },
     GrowDisk { target: String, gib: u64 },
     RemoveDisk { target: String, delete_image: bool },
     /// Insert an ISO (its path) or, with None, eject.
     Cd { target: String, iso: Option<String> },
+    RemoveCd { target: String },
+    AddCd,
     AddNic { net: crate::spec::Net },
     RemoveNic { mac: String },
     /// Boot from the CD first instead of the first disk.
@@ -110,6 +113,11 @@ impl Hypervisor {
                     }
                     define(c, &splice(&xml, edits))?;
                     Ok(format!("Set {vcpus} CPUs and {} of memory.{later}", crate::hv::size_label(memory_mib * 1024 * 1024)))
+                }
+                Edit::Cpu(cpu) => {
+                    let e = crate::cpu::edit(&xml, doc.root_element(), &cpu)?;
+                    define(c, &splice(&xml, vec![e]))?;
+                    Ok(format!("Set the CPU type.{later}"))
                 }
                 Edit::Autostart(on) => {
                     d.set_autostart(on).map_err(err)?;
@@ -201,7 +209,7 @@ impl Hypervisor {
                     }
                     let disk = find_disk(&doc, &target)?;
                     if disk.attribute("device") == Some("cdrom") {
-                        bail!("{target} is a CD drive; eject it instead");
+                        bail!("{target} is a CD drive, not a disk");
                     }
                     let path = child(disk, "source").and_then(|s| s.attribute("file")).map(String::from);
                     d.detach_device_flags(&xml[disk.range()], sys::VIR_DOMAIN_DEVICE_MODIFY_CONFIG).map_err(err)?;
@@ -240,6 +248,21 @@ impl Hypervisor {
                         Some(p) => format!("Inserted {}.", p.rsplit('/').next().unwrap_or(&p)),
                         None => "Ejected the CD.".into(),
                     })
+                }
+                Edit::RemoveCd { target } => {
+                    if running {
+                        bail!("shut the VM down before removing its CD drive");
+                    }
+                    // (an ISO in it is only let go of, never deleted)
+                    define(c, &without_cd(&xml, &target)?)?;
+                    Ok(format!("Removed the CD drive {target}."))
+                }
+                Edit::AddCd => {
+                    if running {
+                        bail!("shut the VM down before adding a CD drive");
+                    }
+                    define(c, &with_cd(&xml)?)?;
+                    Ok("Added a CD drive.".into())
                 }
                 Edit::AddNic { net } => {
                     // the same model as the VM's other cards, else by its disk bus
@@ -348,6 +371,56 @@ fn define(c: &Connect, xml: &str) -> Result<Domain> {
     c.define_domain_xml(xml).map_err(err).context("libvirt refused the change")
 }
 
+/// The definition without a CD drive. If the VM booted only from it, it
+/// boots from its disk.
+fn without_cd(xml: &str, target: &str) -> Result<String> {
+    let doc = Document::parse(xml)?;
+    let cd = find_disk(&doc, target)?;
+    if cd.attribute("device") != Some("cdrom") {
+        bail!("{target} is not a CD drive");
+    }
+    let mut edits = vec![(cd.range(), String::new())];
+    let drives = |kind: &str| devices(&doc).map(|d| d.children().filter(|n| is(n, "disk") && n.attribute("device") == Some(kind)).collect::<Vec<_>>());
+    if drives("cdrom")?.len() == 1 {
+        // boot entries by kind of device, as virt-manager may write them
+        let os = child(doc.root_element(), "os").ok_or_else(|| anyhow!("no os element"))?;
+        let boots: Vec<Node> = os.children().filter(|n| is(n, "boot")).collect();
+        let (cds, others): (Vec<&Node>, Vec<&Node>) = boots.iter().partition(|b| b.attribute("dev") == Some("cdrom"));
+        for (i, b) in cds.iter().enumerate() {
+            let new = if i == 0 && others.is_empty() { "<boot dev='hd'/>" } else { "" };
+            edits.push((b.range(), new.into()));
+        }
+        // or an order on each device
+        let ordered = devices(&doc)?.children().any(|n| n != cd && child(n, "boot").is_some());
+        if child(cd, "boot").is_some() && !ordered {
+            if let Some(d) = drives("disk")?.first() {
+                let r = d.range();
+                let end = xml[..r.end].rfind("</").unwrap_or(r.end);
+                edits.push((end..end, "<boot order='1'/>".into()));
+            }
+        }
+    }
+    Ok(splice(xml, edits))
+}
+
+/// The definition with an empty CD drive, last in the boot order.
+fn with_cd(xml: &str) -> Result<String> {
+    let doc = Document::parse(xml)?;
+    let devs = devices(&doc)?;
+    if devs.children().any(|n| is(&n, "disk") && n.attribute("device") == Some("cdrom")) {
+        bail!("the VM already has a CD drive");
+    }
+    let target = next_target(&doc, "sata")?;
+    let last = devs.children().filter_map(|n| child(n, "boot")).filter_map(|b| b.attribute("order")?.parse::<u32>().ok()).max();
+    let boot = last.map(|o| format!("<boot order='{}'/>", o + 1)).unwrap_or_default();
+    let r = devs.range();
+    let end = xml[..r.end].rfind("</").ok_or_else(|| anyhow!("the VM has no devices"))?;
+    let cd = format!(
+        "<disk type='file' device='cdrom'><driver name='qemu' type='raw'/><target dev='{target}' bus='sata'/><readonly/>{boot}</disk>"
+    );
+    Ok(splice(xml, vec![(end..end, cd)]))
+}
+
 fn has_nic(doc: &Document, mac: &str) -> bool {
     doc.descendants().any(|n| is(&n, "interface") && child(n, "mac").and_then(|m| m.attribute("address")) == Some(mac))
 }
@@ -371,6 +444,27 @@ mod tests {
         let doc = Document::parse("<domain><devices><disk><target dev='vda' bus='virtio'/></disk></devices></domain>").unwrap();
         assert_eq!(next_target(&doc, "virtio").unwrap(), "vdb");
         assert_eq!(next_target(&doc, "sata").unwrap(), "sda");
+    }
+
+    #[test]
+    fn removing_and_adding_a_cd() {
+        let disk = "<disk type='file' device='disk'><target dev='vda' bus='virtio'/>";
+        let cd = "<disk type='file' device='cdrom'><source file='/iso/x.iso'/><target dev='sda' bus='sata'/>";
+        let x = format!("<domain><os/><devices>{disk}<boot order='2'/></disk>{cd}<boot order='1'/></disk></devices></domain>");
+        let gone = without_cd(&x, "sda").unwrap();
+        assert_eq!(gone, format!("<domain><os/><devices>{disk}<boot order='2'/></disk></devices></domain>"));
+        assert!(without_cd(&x, "vda").is_err() && with_cd(&x).is_err());
+        let back = with_cd(&gone).unwrap();
+        assert!(back.contains("<target dev='sda' bus='sata'/><readonly/><boot order='3'/></disk></devices>"), "{back}");
+        // only the CD was in the boot order
+        let x = format!("<domain><os/><devices>{disk}</disk>{cd}<boot order='1'/></disk></devices></domain>");
+        assert!(without_cd(&x, "sda").unwrap().contains(&format!("{disk}<boot order='1'/></disk>")));
+        // boot entries by kind
+        let x = format!("<domain><os><boot dev='cdrom'/></os><devices>{disk}</disk>{cd}</disk></devices></domain>");
+        assert!(without_cd(&x, "sda").unwrap().contains("<os><boot dev='hd'/></os>"));
+        let x = x.replace("<boot dev='cdrom'/>", "<boot dev='cdrom'/><boot dev='hd'/>");
+        assert!(without_cd(&x, "sda").unwrap().contains("<os><boot dev='hd'/></os>"));
+        assert!(!with_cd(&without_cd(&x, "sda").unwrap()).unwrap().contains("order="));
     }
 
     #[test]

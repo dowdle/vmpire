@@ -13,6 +13,9 @@
     <label>Disk (GiB) <input name="disk_gib" type="number" min="1" value="{{ disk_gib }}" required>
       <small>qcow2, grows as used.</small></label>
   </div>
+  <label>CPU type
+    <select name="cpu">{% for o in cpus.main %}<option value="{{ o.0 }}"{% if o.0 == *cpu %} selected{% endif %}>{{ o.1 }}</option>{% endfor %}{% if !cpus.models.is_empty() %}<optgroup label="Specific model (advanced)">{% for o in cpus.models %}<option value="{{ o.0 }}"{% if o.0 == *cpu %} selected{% endif %}>{{ o.1 }}</option>{% endfor %}</optgroup>{% endif %}</select>
+    <small>Keep the host model unless the VM will move to a host with another CPU: then choose a baseline both can run.</small></label>
   <label>Network
     <select name="net">{% for n in nets %}<option value="{{ n.0 }}"{% if n.0 == net %} selected{% endif %}>{{ n.1 }}</option>{% endfor %}</select></label>
   <label>Install from

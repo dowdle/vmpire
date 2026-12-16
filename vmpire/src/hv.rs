@@ -293,6 +293,10 @@ pub struct VmDetails {
     /// values it started with until it is started again).
     pub config_vcpus: u32,
     pub config_memory_mib: u64,
+    /// The CPU type in the stored definition: its form value (empty if it
+    /// is none of the choices) and how it is shown.
+    pub cpu: String,
+    pub cpu_label: String,
     /// The CD boots before the disk.
     pub cd_first: bool,
     /// The template the VM was made from.
@@ -589,7 +593,10 @@ impl Hypervisor {
             let first_disk = disks.iter().filter(|d| !d.cdrom).filter_map(|d| d.boot_order).min();
             let cd_first = matches!((first_cd, first_disk), (Some(a), Some(b)) if a < b) || (first_cd.is_some() && first_disk.is_none());
             let template = crate::templates::made_from(&xml);
-            Ok(VmDetails { summary: sum, os: vmos, firmware, machine, tpm, disks, nics, config_vcpus, config_memory_mib, cd_first, template })
+            let cpu = crate::cpu::CpuType::of(root);
+            let cpu_label = cpu.as_ref().map(|t| t.label()).unwrap_or_else(|| crate::cpu::describe(root));
+            let cpu = cpu.map(|t| t.slug()).unwrap_or_default();
+            Ok(VmDetails { summary: sum, os: vmos, firmware, machine, tpm, disks, nics, config_vcpus, config_memory_mib, cpu, cpu_label, cd_first, template })
         })
     }
 

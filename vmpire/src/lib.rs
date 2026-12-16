@@ -3,6 +3,7 @@
 pub mod access;
 pub mod accounts;
 pub mod config;
+pub mod cpu;
 pub mod db;
 pub mod desktop;
 pub mod edit;

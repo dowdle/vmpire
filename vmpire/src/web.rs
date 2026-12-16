@@ -458,6 +458,7 @@ struct VmHw {
     d: VmDetails,
     isos: Vec<(String, String)>,
     nets: Vec<(String, String)>,
+    cpus: crate::cpu::CpuChoices,
     notice: Option<String>,
     error: Option<String>,
 }
@@ -498,9 +499,13 @@ fn parse_net(hv: &crate::hv::Hypervisor, v: &str) -> anyhow::Result<Net> {
 
 async fn hw(st: &S, role: Role, uuid: String, notice: Option<String>, error: Option<String>) -> Result<VmHw, Response> {
     let hv = st.hv.clone();
-    let r = blocking(move || Ok((hv.details(&uuid)?, hv.isos().unwrap_or_default(), net_choices(&hv)))).await;
+    let r = blocking(move || {
+        Ok((hv.details(&uuid)?, hv.isos().unwrap_or_default(), net_choices(&hv), hv.cpu_choices().unwrap_or_default()))
+    })
+    .await;
     match r {
-        Ok((d, isos, nets)) => Ok(VmHw {
+        Ok((d, isos, nets, cpus)) => Ok(VmHw {
+            cpus,
             manage: role.manages(),
             d,
             isos: isos.iter().map(|f| (f.name.clone(), f.name.clone())).collect(),
@@ -547,6 +552,10 @@ async fn vm_status(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>,
     match status(&st, &s.user, role, uuid, None).await {
         Ok(t) => {
             let changed = q.was.as_deref().is_some_and(|w| w != t.vm.state.slug());
+            if q.was.is_some() && !changed {
+                // nothing new: leave the page, and what is being typed in it
+                return StatusCode::NO_CONTENT.into_response();
+            }
             let mut r = render(t);
             if changed {
                 r.headers_mut().insert("hx-trigger", HeaderValue::from_static("vm-changed"));
@@ -587,6 +596,7 @@ async fn vm_edit(
                 let gib: f64 = get("memory_gib").parse().map_err(|_| anyhow::anyhow!("memory must be a number of GiB"))?;
                 Edit::CpuMemory { vcpus: num("vcpus")? as u32, memory_mib: (gib * 1024.0).round() as u64 }
             }
+            "cpu-type" => Edit::Cpu(hv.parse_cpu(&get("cpu"))?),
             "autostart" => Edit::Autostart(get("on") == "yes"),
             "disk-add" => Edit::AddDisk { gib: num("gib")? },
             "disk-grow" => Edit::GrowDisk { target: get("target"), gib: num("gib")? },
@@ -595,6 +605,8 @@ async fn vm_edit(
                 let iso = get("iso");
                 Edit::Cd { target: get("target"), iso: if iso.is_empty() { None } else { Some(hv.iso_path(&iso)?) } }
             }
+            "cd-remove" => Edit::RemoveCd { target: get("target") },
+            "cd-add" => Edit::AddCd,
             "nic-add" => Edit::AddNic { net: parse_net(&hv, &get("net"))? },
             "nic-remove" => Edit::RemoveNic { mac: get("mac") },
             "boot" => Edit::BootCdFirst(get("first") == "cd"),
@@ -704,6 +716,8 @@ struct NewVmForm {
     os: String,
     firmware: String,
     vcpus: u32,
+    cpu: String,
+    cpus: crate::cpu::CpuChoices,
     memory_gib: String,
     disk_gib: u64,
     net: String,
@@ -803,6 +817,7 @@ struct NewVmInput {
     os: String,
     firmware: String,
     vcpus: u32,
+    cpu: String,
     memory_gib: String,
     disk_gib: u64,
     net: String,
@@ -813,7 +828,7 @@ struct NewVmInput {
 
 async fn new_vm_form(st: &S, input: Option<NewVmInput>, error: Option<String>) -> NewVmForm {
     let hv = st.hv.clone();
-    let (mut nets, isos) = blocking(move || Ok((net_choices(&hv), hv.isos().unwrap_or_default())))
+    let (mut nets, isos, cpus) = blocking(move || Ok((net_choices(&hv), hv.isos().unwrap_or_default(), hv.cpu_choices().unwrap_or_default())))
         .await
         .unwrap_or_default();
     nets.push(("none".into(), "No network".into()));
@@ -822,6 +837,7 @@ async fn new_vm_form(st: &S, input: Option<NewVmInput>, error: Option<String>) -
         os: "linux".into(),
         firmware: "uefi".into(),
         vcpus: 2,
+        cpu: crate::cpu::CpuType::default().slug(),
         memory_gib: "4".into(),
         disk_gib: 40,
         // a VM goes on the host's own network only when that is chosen
@@ -836,6 +852,8 @@ async fn new_vm_form(st: &S, input: Option<NewVmInput>, error: Option<String>) -
         os: i.os,
         firmware: i.firmware,
         vcpus: i.vcpus,
+        cpu: i.cpu,
+        cpus,
         memory_gib: i.memory_gib,
         disk_gib: i.disk_gib,
         net: i.net,
@@ -875,6 +893,7 @@ async fn new_vm(State(st): State<S>, Auth(s): Auth, Form(input): Form<NewVmInput
             os,
             firmware,
             vcpus: i.vcpus,
+            cpu: hv.parse_cpu(&i.cpu)?,
             memory_mib: (gib * 1024.0).round() as u64,
             disk_gib: i.disk_gib,
             net,
@@ -1048,7 +1067,14 @@ struct TemplateForm {
     name: String,
 }
 
-async fn vm_make_template(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>, Form(f): Form<TemplateForm>) -> Response {
+#[derive(Deserialize)]
+struct MakeTemplateForm {
+    name: String,
+    /// Keep the VM, rather than turning it into the template.
+    keep: Option<String>,
+}
+
+async fn vm_make_template(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>, Form(f): Form<MakeTemplateForm>) -> Response {
     let role = match vm_role(&st, &s, &uuid) {
         Ok(r) => r,
         Err(r) => return r,
@@ -1057,6 +1083,7 @@ async fn vm_make_template(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<S
         return denied();
     }
     let name = f.name.trim().to_string();
+    let keep = f.keep.as_deref() == Some("yes");
     let (st2, user, u) = (st.clone(), s.user.clone(), uuid.clone());
     let r = blocking(move || {
         let taken = {
@@ -1075,6 +1102,9 @@ async fn vm_make_template(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<S
         if let Err(e) = recorded {
             st2.hv.discard(&made);
             return Err(e.context("cannot record the template"));
+        }
+        if keep {
+            return Ok(name);
         }
         st2.hv.retire_vm(&made).context("the template was made, but its VM could not be removed")?;
         let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());

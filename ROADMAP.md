@@ -29,7 +29,7 @@ Parts:
    (`virDomainOpenGraphicsFD`), no VNC port on the network.
 4. **Editing hardware** (done). CPUs and memory; add, remove and grow disks;
    change or eject the CD; network interfaces; boot order; autostart.
-5. **Packaging** (done). systemd service, RPM and .deb, firewall notes, a short
+5. **Packaging** (done). systemd service, RPMs, firewall notes, a short
    guide.
 
 ## Stage 2: users and permissions
@@ -107,8 +107,8 @@ user manages the VMs they create and may upload ISO images.
 
 ## Stage 5: hardware, dashboard, storage and activity
 
-1. **CPU type.** A choice in the New VM form and on a VM's hardware page;
-   until now every VM gets libvirt's `host-model`. The choices:
+1. **CPU type** (done). A choice in the New VM form and on a VM's hardware page;
+   before, every VM got libvirt's `host-model`. The choices:
    - **Host model** (default): the closest named model plus the host
      CPU's extra features.
    - **Host passthrough:** the host's exact CPU.
@@ -120,7 +120,7 @@ user manages the VMs they create and may upload ISO images.
    A change takes effect at the VM's next full start. VMs made from a
    template, pool VMs included, get the template's CPU type.
 
-2. **Removing the CD drive.** **Remove** for a CD drive, as disks have,
+2. **Removing the CD drive** (done). **Remove** for a CD drive, as disks have,
    once the guest is installed, and **Add CD drive** to put one back.
    Both need the VM shut off (the drive is SATA, which cannot be
    unplugged from a running VM). Removing the drive never deletes the
@@ -128,9 +128,9 @@ user manages the VMs they create and may upload ISO images.
    from its disk. Templates made from a VM without a CD drive, and the
    VMs made from them, have none either.
 
-3. **Keep the VM when making a template:** a choice beside Make a
-   template. VMpire already copies the VM's disks into the template
-   store; until now it then deletes the VM.
+3. **Keep the VM when making a template** (done): a choice beside turning
+   the VM into one. VMpire always copied the VM's disks into the
+   template store, but then deleted the VM.
 
 4. **Dashboard.** The page administrators land on after logging in: the
    state of the host and its VMs at a glance, updating by itself. Users
@@ -252,8 +252,7 @@ What until now is done by hand on the host with `virt-sysprep`,
    fixed list, never a path or command line, and only while the VM is shut off. Scripts
    run in the tools' own small VM, not on the host. Progress and errors
    show on the page.
-   - The tools (`guestfs-tools` or `libguestfs-tools`) are recommended
-     by the packages, not required; without them the page says what to
+   - The tools (`guestfs-tools`) are recommended by the packages, not required; without them the page says what to
      install.
 
 2. **Generalize while making a template** (Linux guests): on by
@@ -337,8 +336,8 @@ What until now is done by hand on the host with `virt-sysprep`,
      they can fill the host's disk.
    - **To settle first,** by testing on every supported system: libvirt's
      internal snapshots (inside the qcow2 file) or external ones (a new
-     overlay each). UEFI and TPM VMs, and the older libvirt of Ubuntu
-     24.04, decide it.
+     overlay each). UEFI and TPM VMs, and the older libvirt of
+     Enterprise Linux 10, decide it.
 
 2. **Backup and restore.** Full copies of a VM, kept apart from its
    disks, that can be restored on this host or another one.

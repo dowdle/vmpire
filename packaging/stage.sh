@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs built VMpire (cargo build --release) into DESTDIR, laid out for
-# packages: the RPM spec and build-deb.sh use it.
+# packages: the RPM spec uses it.
 #
 #   packaging/stage.sh DESTDIR
 #

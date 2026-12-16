@@ -30,12 +30,18 @@
       <label>Memory (GiB) <input name="memory_gib" type="number" min="0.25" step="0.25" value="{{ d.config_memory_gib() }}" required></label>
       <button class="btn" type="submit">Save</button>
     </form>
+    <form class="inline" hx-post="/vms/{{ u }}/hw/cpu-type" hx-target="#vm-hw" hx-swap="outerHTML" hx-disabled-elt="find button">
+      <label>CPU type
+        <select name="cpu">{% if !cpus.has(d.cpu.as_str()) %}<option value="{{ d.cpu }}" selected disabled>{{ d.cpu_label }}{% if !d.cpu.is_empty() %} (not on this host){% endif %}</option>{% endif %}{% for o in cpus.main %}<option value="{{ o.0 }}"{% if o.0 == d.cpu %} selected{% endif %}>{{ o.1 }}</option>{% endfor %}{% if !cpus.models.is_empty() %}<optgroup label="Specific model (advanced)">{% for o in cpus.models %}<option value="{{ o.0 }}"{% if o.0 == d.cpu %} selected{% endif %}>{{ o.1 }}</option>{% endfor %}</optgroup>{% endif %}</select></label>
+      <button class="btn" type="submit">Save</button>
+    </form>
     <form class="inline" hx-post="/vms/{{ u }}/hw/autostart" hx-target="#vm-hw" hx-swap="outerHTML" hx-trigger="change">
       <label class="check"><input type="checkbox" name="on" value="yes"{% if d.summary.autostart %} checked{% endif %}> Start this VM when the host starts</label>
     </form>
     {% else %}
     <dl class="facts">
       <dt>CPUs</dt><dd>{{ d.config_vcpus }}</dd>
+      <dt>CPU type</dt><dd>{{ d.cpu_label }}</dd>
       <dt>Memory</dt><dd>{{ d.config_memory() }}</dd>
       <dt>Starts with the host</dt><dd>{% if d.summary.autostart %}yes{% else %}no{% endif %}</dd>
     </dl>
@@ -63,6 +69,7 @@
               <button class="btn small" type="submit">Insert</button>
               {% if k.source.is_some() %}<button class="btn small" type="submit" name="iso" value="">Eject</button>{% endif %}
             </form>
+            {% if off %}<button class="btn small danger" hx-post="/vms/{{ u }}/hw/cd-remove" hx-vals='{"target": "{{ k.target }}"}' hx-target="#vm-hw" hx-swap="outerHTML" hx-confirm="Remove the CD drive {{ k.target }} from this VM? ISO images are kept.">Remove</button>{% endif %}
           {% else %}
             <form class="mini" hx-post="/vms/{{ u }}/hw/disk-grow" hx-target="#vm-hw" hx-swap="outerHTML">
               <input type="hidden" name="target" value="{{ k.target }}">
@@ -88,6 +95,8 @@
           <select name="first"><option value="disk"{% if !d.cd_first %} selected{% endif %}>the disk first</option><option value="cd"{% if d.cd_first %} selected{% endif %}>the CD first</option></select></label>
         <button class="btn" type="submit">Save</button>
       </form>
+      {% else if off %}
+      <button class="btn" hx-post="/vms/{{ u }}/hw/cd-add" hx-target="#vm-hw" hx-swap="outerHTML" hx-disabled-elt="this">Add CD drive</button>
       {% endif %}
     </div>
     {% endif %}

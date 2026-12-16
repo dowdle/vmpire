@@ -145,11 +145,11 @@ remote desktops they use Entanglement's web page or its client (see
 |---|---|---|
 | **Fedora** | `vmpire-0.3.0-1.fc45.x86_64.rpm` | Fedora 45 |
 | **Enterprise Linux 10** (RHEL 10, AlmaLinux 10, Rocky Linux 10) | `vmpire-0.3.0-1.el10.x86_64.rpm` | AlmaLinux 10.3 |
-| **Debian 13** | `vmpire_0.3.0-1_amd64.deb` | Debian 13 |
-| **Ubuntu 24.04 LTS or newer** | `vmpire_0.3.0-1_amd64.deb` (the Debian package) | not yet |
 
-Enterprise Linux 10 needs **EPEL** for noVNC. Enterprise Linux 9 is not
-supported. The packages are on the project's releases page:
+Enterprise Linux 10 needs **EPEL** for noVNC. Enterprise Linux 9,
+Debian and Ubuntu are not supported as hosts (0.3.0 was the last release
+with a `.deb`); all of them are fine inside VMs. The packages are
+on the project's releases page:
 https://github.com/dowdle/vmpire/releases
 
 ---
@@ -174,20 +174,13 @@ sudo dnf install epel-release
 sudo dnf install ./vmpire-0.3.0-1.el10.x86_64.rpm
 ```
 
-**Debian and Ubuntu:**
-
-```
-sudo apt install ./vmpire_0.3.0-1_amd64.deb
-```
-
 The package manager installs libvirt, QEMU, OVMF, swtpm and noVNC with
 it. The package creates the `vmpire` account, which the service runs as,
 and puts it in the `libvirt` group, which lets it manage VMs.
 
 ### 2.2 Make sure libvirt runs
 
-Debian and Ubuntu start libvirt when it is installed. On Fedora and
-Enterprise Linux, turn it on:
+Turn libvirt on:
 
 ```
 sudo systemctl enable --now virtqemud.socket virtstoraged.socket virtnetworkd.socket
@@ -249,9 +242,9 @@ Upgrading the package restarts vmpired if it runs; VMs keep running. Its
 database is upgraded on the first start.
 
 Removing the package stops the service. VMs, their disks and the storage
-pools stay: they belong to libvirt. On Debian and Ubuntu, `sudo apt purge
-vmpire` also removes `/etc/vmpire` and `/var/lib/vmpire` (VMpire's
-accounts and certificate).
+pools stay: they belong to libvirt. VMpire's accounts and certificate
+stay in `/var/lib/vmpire`: delete it, and `/etc/vmpire`, if you are done
+with them.
 
 ---
 
@@ -261,7 +254,7 @@ accounts and certificate).
 
 VMpire's web interface is on **TCP port 9443** (HTTPS).
 
-**firewalld** (Fedora, Enterprise Linux): the package includes a
+The package includes a
 firewalld service called `vmpire`. The first reload makes firewalld see
 newly installed services:
 
@@ -270,11 +263,6 @@ sudo firewall-cmd --reload
 sudo firewall-cmd --permanent --add-service=vmpire
 sudo firewall-cmd --reload
 ```
-
-**ufw** (Ubuntu): `sudo ufw allow 9443/tcp`
-
-**Debian** has no firewall unless you installed one; open 9443/tcp in
-yours if you did.
 
 Port 9443 is all that VMpire's pages and the consoles need: the console's
 picture comes through VMpire's own connection, and no VNC port is opened.
@@ -314,7 +302,7 @@ client, SSH or Remote Desktop from their own computers.
 
 A bridge connects VMs to the host's network as if they were plugged into
 the same switch. Make it once, as root, on the host. With
-NetworkManager (Fedora, Enterprise Linux, Ubuntu desktop; the network
+NetworkManager (Fedora, Enterprise Linux; the network
 card here is `enp3s0`):
 
 ```
@@ -450,6 +438,20 @@ administrator can also copy ISO files straight into
 - **Firmware:** UEFI, UEFI with Secure Boot, or BIOS (legacy).
 - **CPUs**, **Memory** and **Disk** (GiB). The disk is a qcow2 file that
   grows as it is used.
+- **CPU type:** the processor the VM sees. Only those this host can run
+  are offered:
+  - **Host model** (recommended): the closest processor QEMU knows, plus
+    the host's extra features. As fast as the host's own.
+  - **Host passthrough:** the host's exact processor, for software that
+    needs it.
+  - **Compatible baseline:** `x86-64-v2`, `v3` or `v4` (with AES), which
+    hosts with different processors share. Choose the highest all of
+    them offer, if the VM will move between them. It lacks the
+    processor's newer security features, so prefer the host model
+    otherwise.
+  - **Specific model:** a named processor, for special cases. Old ones
+    may lack what the guest needs: Enterprise Linux 10 needs at least
+    `x86-64-v3`, and Enterprise Linux 9 `x86-64-v2`.
 - **Network:** one of libvirt's networks (**Virtual network: default**),
   one of the host's bridges (**Host bridge: br0**), user-mode (passt), or
   none. It decides who can reach the VM
@@ -482,13 +484,16 @@ Below them:
   ([section 5.5](#55-guest-information-and-ways-in)).
 - **Overview:** the operating system type, firmware, machine type, TPM
   and UUID; for a clone, the template it was made from.
-- **CPUs and memory**, with **Start this VM when the host starts**
+- **CPUs and memory**, and the **CPU type**
+  ([section 5.2](#52-creating-a-vm)), with **Start this VM when the host starts**
   (autostart).
 - **Disks and CD:** each disk's file, size and space used. **Grow to**
   makes a disk bigger (grow the partition inside the guest afterwards);
   **Add disk** adds one; **Remove** detaches one. The CD drive takes any
   ISO image (**Insert**, **Eject**). **Boot from** chooses the disk or
-  the CD first.
+  the CD first. While the VM is shut off, **Remove** takes the CD drive
+  away once the system is installed (never the ISO image), and **Add CD
+  drive** puts one back.
 - **Network:** the VM's network cards, with **Add** and **Remove**. To
   move a VM to another network, add a card on the new one, then remove
   the old card.
@@ -497,12 +502,13 @@ Below them:
 ![Hardware settings](images/hardware.png)
 
 On a running VM, the CD and adding a virtio disk take effect at once;
-CPU and memory changes, and most others, when the VM is next started.
+CPU and memory changes, and most others, when the VM is next started
+(shut down and started: a reboot from inside the guest is not enough).
 VMpire's message after each change says which. A network card can be
 removed from a running VM too, if its system lets go of it; otherwise the
 VM keeps the card until it is next started, and the message says so.
 
-A shut-off VM's page also has **Make a template**
+A shut-off VM's page can also make a template of it
 ([section 6.2](#62-making-a-template)) and **Delete VM**, which can also
 delete its disk images (only those in VMpire's storage; disks elsewhere
 are never deleted).
@@ -697,7 +703,7 @@ identity (machine ID, SSH host keys, Windows' security identifier):
   runs Windows' first-start setup.
 - **Linux:** shut the VM down and, on the host, run
   `sudo virt-sysprep -d NAME --operations defaults,-customize` (package
-  `guestfs-tools` or `libguestfs-tools`). It clears the machine ID, SSH
+  `guestfs-tools`). It clears the machine ID, SSH
   host keys, logs and more. (Without `--operations`, newer versions write
   a new machine ID at the end, which every copy would then share.) Without it, at least empty `/etc/machine-id` and remove
   `/etc/ssh/ssh_host_*` inside the VM before shutting it down. A
@@ -705,15 +711,20 @@ identity (machine ID, SSH host keys, Windows' security identifier):
 
 ### 6.2 Making a template
 
-On the shut-off VM's page, type a **Template name** and click **Make a
-template**:
+On the shut-off VM's page, type a **Template name** and click one of:
+
+- **Make a template, keep the VM:** the VM stays as it is, with its own
+  disks. That takes the disk space of both.
+- **Turn the VM into a template:** the VM and its disks go once the
+  template is made.
 
 ![Making a template from a shut-off VM](images/make-template.png)
 
 VMpire copies the VM's disks into the template store as read-only base
-images (compacting them on the way) and removes the VM itself. The
-template keeps the VM's hardware: CPUs, memory, firmware, TPM, disk and
-network card models.
+images (compacting them on the way). The template keeps the VM's
+hardware: CPUs and their type, memory, firmware, TPM, disk and network
+card models, and whether it has a CD drive. A VM you keep was
+generalized too: it makes itself a new identity at its next start.
 
 Administrators can do this with any VM; users who can create VMs, with
 VMs they manage. The **Templates** page lists the templates, their
@@ -755,15 +766,15 @@ To get a changed template, make a new one from a clone:
    start it and make the changes.
 2. Generalize it again ([section 6.1](#61-preparing-a-vm-to-become-a-template))
    and shut it down.
-3. On its page, **Make a template** with a new name. Here `server-update`,
+3. On its page, make a template with a new name. Here `server-update`,
    a clone of `fedora-45-server`, becomes `fedora-45-server-v2`:
 
 ![Making a new template from a clone](images/clone-template.png)
 
 VMpire merges the clone's changes with the old template's images into new,
 complete images, so the new template does not need the old one. That takes
-the disk space of a full template. As always, the VM itself goes away; a
-VM of a pool leaves its pool.
+the disk space of a full template. If you turn the VM itself into the
+template, a VM of a pool leaves its pool.
 
 ![The Templates page with the old and the new template](images/templates-two.png)
 
@@ -998,7 +1009,7 @@ Desktop*; Windows Pro, Enterprise or Server), and **Ways in** offers an
   missing. A black console with "Display output is not active" is a guest
   that has blanked its screen: press a key in it.
 - **Creating a Windows 11 VM fails:** it needs UEFI firmware with Secure
-  Boot (`edk2-ovmf` or `ovmf`) and `swtpm`.
+  Boot (`edk2-ovmf`) and `swtpm`.
 - **"does not support video model 'virtio'" (Enterprise Linux):** QEMU's
   virtio display packages are missing; the EL10 package requires
   `qemu-kvm-device-display-virtio-vga` and `-virtio-gpu`. If you
