@@ -73,8 +73,9 @@ page (live where QEMU allows it, otherwise at its next start). See [ROADMAP.md](
 
 ## Not goals
 
-- Advanced storage management (LVM, ZFS, Ceph or storage pools in the
-  Proxmox VE sense). qcow2 files are enough.
+- Advanced storage management (LVM, ZFS, Ceph or the other storage types
+  of Proxmox VE). qcow2 files are enough, in one or more folders, which
+  may be on separate disks (see the roadmap's stage 5).
 - Building its own remote-display protocol. Entanglement does that.
 
 ## Decisions
