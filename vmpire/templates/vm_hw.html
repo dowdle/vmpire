@@ -39,12 +39,20 @@
     <form class="inline" hx-post="/vms/{{ u }}/hw/autostart" hx-target="#vm-hw" hx-swap="outerHTML" hx-trigger="change">
       <label class="check"><input type="checkbox" name="on" value="yes"{% if d.summary.autostart %} checked{% endif %}> Start this VM when the host starts</label>
     </form>
+    <form class="inline" hx-post="/vms/{{ u }}/hw/give-back" hx-target="#vm-hw" hx-swap="outerHTML" hx-trigger="change">
+      <label class="check"><input type="checkbox" name="on" value="yes"{% if d.give_back %} checked{% endif %}> Give memory it has freed back to the host</label>
+    </form>
+    <form class="inline" hx-post="/vms/{{ u }}/hw/never-share" hx-target="#vm-hw" hx-swap="outerHTML" hx-trigger="change">
+      <label class="check"><input type="checkbox" name="on" value="yes"{% if d.never_share %} checked{% endif %}> Never share its memory with other VMs (for sensitive data)</label>
+    </form>
     {% else %}
     <dl class="facts">
       <dt>CPUs</dt><dd>{{ d.config_vcpus }}</dd>
       <dt>CPU type</dt><dd>{{ d.cpu_label }}</dd>
       <dt>Memory</dt><dd>{{ d.config_memory() }}</dd>
       <dt>Starts with the host</dt><dd>{% if d.summary.autostart %}yes{% else %}no{% endif %}</dd>
+      <dt>Gives freed memory back</dt><dd>{% if d.give_back %}yes{% else %}no{% endif %}</dd>
+      <dt>Shares memory with other VMs</dt><dd>{% if d.never_share %}never{% else %}if the host merges identical memory{% endif %}</dd>
     </dl>
     {% endif %}
   </section>

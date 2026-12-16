@@ -22,6 +22,8 @@ const COARSE: (i64, i64) = (2 * HOUR, 62 * 24 * HOUR);
 /// The host's series in the database; VMs' are their UUIDs, storage
 /// locations' "storage:ID".
 const HOST: &str = "host";
+/// What merging identical memory saves.
+const KSM: &str = "ksm";
 
 /// Use at one time, or on average.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -83,6 +85,8 @@ pub struct Host {
     pub kernel: String,
     pub libvirt: String,
     pub qemu: String,
+    /// Merging identical memory, if the kernel can.
+    pub ksm: Option<crate::memory::Ksm>,
 }
 
 /// A VM, as last read.
@@ -220,6 +224,13 @@ impl Metrics {
         // (nothing to draw for a VM whose traffic is not counted)
         if vm.is_none_or(|v| v.counted || !v.state.is_active()) {
             out.insert(2, g("Network", &["in", "out"], None, rate, &[|p| p.net_in, |p| p.net_out]));
+        }
+        if vm.is_none() {
+            let k = self.points(db, KSM, range);
+            if k.iter().any(|p| p.mem > 0.0) {
+                let d = [k.iter().map(|p| (p.at, p.mem)).collect()];
+                out.push(Graph::new("Memory saved by merging", &["saved"], None, |v| size_label(v as u64), &d, range, t));
+            }
         }
         out
     }
@@ -597,6 +608,7 @@ impl Sampler {
             kernel: proc("sys/kernel/osrelease").trim().into(),
             libvirt: versions.0.clone(),
             qemu: versions.1.clone(),
+            ksm: crate::memory::Ksm::read(),
         };
         if let Some(secs) = secs {
             let total = ticks.1 - self.cpu.1;
@@ -612,6 +624,10 @@ impl Sampler {
                 written: sum(|p| p.written),
             };
             points.push((HOST.into(), p));
+        }
+        // (only where it is used: elsewhere there is nothing to draw)
+        if let Some(k) = host.ksm.filter(|k| k.on || k.tuned || k.saved > 0) {
+            points.push((KSM.into(), Point { at: t, mem: k.saved as f64, ..Default::default() }));
         }
         self.cpu = ticks;
         self.host = counters;

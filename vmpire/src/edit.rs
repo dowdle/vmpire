@@ -18,6 +18,10 @@ pub enum Edit {
     CpuMemory { vcpus: u32, memory_mib: u64 },
     Cpu(crate::cpu::CpuType),
     Autostart(bool),
+    /// Never merge its memory with other VMs'.
+    NeverShare(bool),
+    /// Give memory it has freed back to the host.
+    GiveBack(bool),
     /// A new disk, in a storage location's pool.
     AddDisk { gib: u64, pool: String },
     GrowDisk { target: String, gib: u64 },
@@ -124,6 +128,16 @@ impl Hypervisor {
                 Edit::Autostart(on) => {
                     d.set_autostart(on).map_err(err)?;
                     Ok(if on { "The VM will start when the host starts." } else { "The VM will not start with the host." }.into())
+                }
+                Edit::NeverShare(on) => {
+                    define(c, &splice(&xml, crate::memory::set_never_shared(&xml, doc.root_element(), on)?))?;
+                    let what = if on { "The VM's memory is never shared with other VMs." } else { "The VM's memory may be shared with other VMs." };
+                    Ok(format!("{what}{later}"))
+                }
+                Edit::GiveBack(on) => {
+                    define(c, &splice(&xml, crate::memory::set_gives_back(&xml, &doc, on)?))?;
+                    let what = if on { "The VM gives memory it has freed back to the host." } else { "The VM keeps memory it has freed." };
+                    Ok(format!("{what}{later}"))
                 }
                 Edit::AddDisk { gib, pool } => {
                     if !(1..=64 * 1024).contains(&gib) {

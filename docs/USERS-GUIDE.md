@@ -463,6 +463,9 @@ administrator can also copy ISO files straight into
 - **Install from:** an ISO image, or none.
 - **Add a TPM 2.0** (for other systems that want one) and **Start it
   after creating**.
+- **Give memory it has freed back to the host** and **Never share its
+  memory with other VMs**: see
+  [section 5.16](#516-sharing-memory-between-vms).
 
 **Create VM** makes it and opens its page. Open the console to run the
 installer.
@@ -496,7 +499,8 @@ Below them:
   and UUID; for a clone, the template it was made from.
 - **CPUs and memory**, and the **CPU type**
   ([section 5.2](#52-creating-a-vm)), with **Start this VM when the host starts**
-  (autostart).
+  (autostart), and how it shares memory
+  ([section 5.16](#516-sharing-memory-between-vms)).
 - **Disks and CD:** each disk's file, size and space used. **Grow to**
   makes a disk bigger (grow the partition inside the guest afterwards);
   **Add disk** adds one; **Remove** detaches one. The CD drive takes any
@@ -820,7 +824,9 @@ updates itself.
   a host with less than a tenth of its memory free, VMs that crashed.
 - **CPU, memory, network, virtual machines:** the host now. *Running VMs
   may take* is the memory given to the running VMs; they can all grow to
-  that, so more than the host has is a risk.
+  that, so more than the host has is a risk. Below it is whether the host
+  merges identical memory, and how much that saves
+  ([section 5.16](#516-sharing-memory-between-vms)).
 - **Busiest VMs**, **Pools** and **Storage**. A VM's disk files start
   small: *may grow to* is how much the disks in a location take when full.
 - **Use of the host:** graphs of the last hour, day and month.
@@ -885,6 +891,72 @@ password, so let it talk only to the host or a server on your own network.
 **Mail now** on the Monthly reports page tries it at once. A report that
 cannot be mailed is tried again every hour for two weeks, and the
 dashboard says why it failed.
+
+### 5.16 Sharing memory between VMs
+
+VMs made from one template have much the same in memory. The host's kernel
+can find identical pieces and keep them once (*kernel samepage merging*,
+KSM). In a test with three idle KDE desktops from one template, about a
+third of their memory was identical; desktops in use, and VMs that differ
+more, share less.
+
+**Turning it on** is up to the host's administrator, since it has a price:
+
+```
+sudo dnf install ksmtuned
+sudo systemctl enable --now ksm ksmtuned
+```
+
+`ksmtuned` merges only when memory runs short: with its usual settings,
+when the running VMs take more than about four fifths of the host's. Until
+then the dashboard says that merging *starts when memory runs short*, and
+after that how much it saves, with a graph.
+
+- **Worth it** on a host that is short of memory and runs many similar VMs,
+  such as a classroom's pool.
+- **Not worth it** where there is memory to spare: looking for identical
+  memory takes CPU time, and VMs can run a little slower.
+- **Do not count on the savings.** They shrink as VMs change what is in
+  their memory, when all are updated at once, say. Keep enough free
+  memory or swap for that.
+- **Not for VMs whose users must not learn anything about each other:**
+  a VM can find out whether another one has the same data in memory.
+
+To stop, and undo all merging (the VMs need that memory back at once):
+
+```
+sudo systemctl disable --now ksmtuned ksm
+echo 2 | sudo tee /sys/kernel/mm/ksm/run
+```
+
+**For each VM**, in the New VM form and under **CPUs and memory** on its
+page (both take effect when the VM is next started):
+
+- **Never share its memory with other VMs** leaves the VM out of merging:
+  for sensitive data.
+- **Give memory it has freed back to the host.** Without it, memory a VM
+  has used once stays taken until the VM is shut down, even when its
+  programs have ended. It is on for new VMs. VMs made before VMpire 0.6.0
+  do not have it: tick it on their pages. Linux does this by itself;
+  Windows needs the virtio balloon driver. Files the guest keeps in memory
+  (its cache) are not freed memory and stay.
+
+VMs made from a template get both choices from the template.
+
+**Trying it out** before people use the VMs: the script `simulate-use`, in
+the `contrib` folder of VMpire's source, stands in for them. Run on the
+host, it logs in to each running VM of a pool over SSH and opens web pages
+and documents, works with files, computes and pauses, for an hour or until
+stopped:
+
+```
+./simulate-use start Lab --user student
+./simulate-use status Lab --user student
+./simulate-use stop Lab --user student
+```
+
+The VMs need Python 3 and the account (`student` here); Firefox and
+LibreOffice are used where they are installed. `--help` tells the rest.
 
 ---
 

@@ -15,6 +15,7 @@ pub mod guest;
 pub mod log;
 pub mod dash;
 pub mod mail;
+pub mod memory;
 pub mod metrics;
 pub mod moves;
 pub mod people;

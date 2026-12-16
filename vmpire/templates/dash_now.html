@@ -9,7 +9,8 @@
     <section class="panel"><h2>Memory</h2>
       <p class="figure">{{ self.size(self.mem_used()) }}</p>
       <progress value="{{ self.mem_used() }}" max="{{ h.mem_total }}">used</progress>
-      <p class="muted">of {{ self.size(h.mem_total) }} · running VMs may take {{ self.size(promised) }}{% if h.swap_total > 0 %} · swap {{ self.size(h.swap_used) }} of {{ self.size(h.swap_total) }}{% endif %}</p></section>
+      <p class="muted">of {{ self.size(h.mem_total) }} · running VMs may take {{ self.size(promised) }}{% if h.swap_total > 0 %} · swap {{ self.size(h.swap_used) }} of {{ self.size(h.swap_total) }}{% endif %}</p>
+      {% if let Some(k) = h.ksm %}<p class="muted">{{ k.label() }}</p>{% endif %}</section>
     <section class="panel"><h2>Network</h2>
       <p class="figure">{% if let Some(p) = p %}{{ p.net_label() }}{% else %}…{% endif %}</p>
       <p class="muted">{% if let Some(p) = p %}in {{ p.rate_label(p.net_in) }} · out {{ p.rate_label(p.net_out) }}{% endif %}</p></section>

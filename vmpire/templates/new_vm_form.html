@@ -23,6 +23,8 @@
     <select name="iso"><option value="">No ISO (empty CD drive)</option>{% for i in isos %}<option value="{{ i.0 }}"{% if i.0 == iso %} selected{% endif %}>{{ i.1 }}</option>{% endfor %}</select>
     <small>Add ISO files on the <a href="/isos">ISO images</a> page.</small></label>
   <label class="check"><input type="checkbox" name="tpm" value="yes"{% if tpm %} checked{% endif %}> Add a TPM 2.0</label>
+  <label class="check"><input type="checkbox" name="give_back" value="yes"{% if give_back %} checked{% endif %}> Give memory it has freed back to the host</label>
+  <label class="check"><input type="checkbox" name="never_share" value="yes"{% if never_share %} checked{% endif %}> Never share its memory with other VMs (for sensitive data)</label>
   <label class="check"><input type="checkbox" name="start" value="yes"{% if start %} checked{% endif %}> Start it after creating</label>
   <div><button class="btn primary" type="submit">Create VM</button></div>
 </form>

@@ -242,13 +242,13 @@ user manages the VMs they create and may upload ISO images.
      from the Log page, and one can be made at any time. A report that
      could not be sent is tried again.
 
-9. **Memory sharing.** The kernel can merge identical memory pages of
+9. **Memory sharing** (done). The kernel can merge identical memory pages of
    VMs (KSM), which helps most with pools. In a test with three idle KDE
    desktops made from one template, about a third of their memory was
    identical: the most that merging could save. Turning it on stays with
    the host's administrator (the `ksmtuned` service, which merges only
-   when memory runs short); the User's Guide will say how, and when it
-   is not worth it.
+   when memory runs short); the User's Guide says how, and when it is
+   not worth it.
    - **On the dashboard:** whether merging is on, how much memory it
      saves now, and that the savings can shrink at any time, as VMs
      write to merged pages. Memory promised to VMs is still counted in
@@ -260,9 +260,12 @@ user manages the VMs they create and may upload ISO images.
      VMs included, get the template's choice.
    - **Returning unused memory:** memory that a guest has freed goes back
      to the host (free page reporting, in the VM's memory balloon
-     device), with or without merging. **To settle first,** by testing on
-     both supported systems: how much it returns, what it costs, which
-     guests support it, and whether it should be on for new VMs.
+     device), with or without merging. On for new VMs: in tests with
+     Fedora's and Enterprise Linux 10's QEMU, a guest that had used and
+     freed 1.5 GiB ended up holding 0.7 GiB of the host's memory instead
+     of 2.2 GiB, at the same speed.
+   - **Simulated use** of a pool's VMs, to try out a host before people
+     use it: the script `contrib/simulate-use`.
 
 ## Stage 6: guest preparation
 

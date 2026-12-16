@@ -210,7 +210,7 @@ pub fn write(db: &Connection, month: &str, about: &About) -> Result<String> {
         let logged = || all.iter().rev().find(|e| e.vm.as_deref() == Some(uuid) && !e.object.is_empty()).map(|e| format!("{} (deleted)", e.object));
         there.or_else(logged).unwrap_or_else(|| format!("{} (deleted)", uuid.split('-').next().unwrap_or(uuid)))
     };
-    let mut vms: Vec<&Use> = use_.iter().filter(|u| u.series != "host" && !u.series.starts_with("storage:")).collect();
+    let mut vms: Vec<&Use> = use_.iter().filter(|u| u.series != "host" && u.series != "ksm" && !u.series.starts_with("storage:")).collect();
     vms.sort_by(|a, b| b.secs.total_cmp(&a.secs));
     let count = |kind: &str, what: &str| all.iter().filter(|e| e.ok && e.kind == kind && e.what == what).count().to_string();
 

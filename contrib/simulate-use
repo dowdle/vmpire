@@ -1,0 +1,343 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Simulated use of VMs, to try out a VMpire host before real people use it.
+
+Run on the host, it logs in to each VM over SSH and starts a stand-in for a
+person there: it opens Firefox and converts LibreOffice documents (where they
+are installed, without a window), works with files, computes, keeps some
+memory of its own, and pauses in between. It needs Python 3 in the VMs, and
+an account there that may log in over SSH; not root.
+
+  simulate-use start Lab --user student          every VM of the pool Lab
+  simulate-use start web-1 web-2 --user student  or single VMs
+  simulate-use status Lab --user student
+  simulate-use stop Lab --user student
+
+It stops by itself after an hour (--minutes), and then deletes its files. It
+takes the load of a person, not of a benchmark: --level light, normal or
+heavy. Nothing goes to the internet unless --web gives pages to open.
+
+The password is asked for once and tried on every VM. The VMs' SSH host keys
+are not checked, so use it only for VMs on this host's own networks.
+"""
+import argparse, getpass, glob, os, random, re, shutil, signal, subprocess, sys, tempfile, time, zlib
+from concurrent.futures import ThreadPoolExecutor
+
+# pauses in seconds, its own memory as a share of the VM's, people at once
+LEVELS = {"light": ((20, 90), 0.08, 1), "normal": ((5, 40), 0.18, 1), "heavy": ((0, 4), 0.30, None)}
+HOME = os.path.expanduser("~/.cache/vmpire-simulate-use")
+PID, LOG = HOME + "/pid", HOME + "/log"
+MIB = 1 << 20
+
+# ---- on the host ----
+
+
+def virsh(connect, *args):
+    r = subprocess.run(["virsh", "-q", "-c", connect, *args], capture_output=True, text=True)
+    return r.stdout if r.returncode == 0 else ""
+
+
+def wanted(names, running):
+    """The running VMs meant: by name, or all of a pool (NAME-01, NAME-02…)."""
+    out = []
+    for n in names:
+        found = [v for v in running if v == n] or [v for v in running if re.fullmatch(re.escape(n) + r"-\d+", v)]
+        if not found:
+            sys.exit(f"simulate-use: no running VM or pool named {n}")
+        out += [v for v in found if v not in out]
+    return out
+
+
+def address(connect, vm):
+    for source in ("lease", "agent", "arp"):
+        for line in virsh(connect, "domifaddr", vm, "--source", source).splitlines():
+            m = re.search(r"\sipv4\s+([0-9.]+)/", line)
+            if m and not m[1].startswith(("127.", "169.254.")) and not re.match(r"\s*(lo|docker|podman|virbr)", line):
+                return m[1]
+    return None
+
+
+def ssh(user, addr, command, password=None, stdin=None):
+    opts = ["-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=8"]
+    env = dict(os.environ)
+    if password is None:
+        opts += ["-o", "BatchMode=yes"]
+    else:
+        # ssh asks this script for the password, which is only in the environment
+        opts += ["-o", "NumberOfPasswordPrompts=1", "-o", "PreferredAuthentications=password,keyboard-interactive"]
+        env.update(SSH_ASKPASS=os.path.abspath(__file__), SSH_ASKPASS_REQUIRE="force", SIMULATE_USE_PASSWORD=password)
+    try:
+        return subprocess.run(["ssh", *opts, f"{user}@{addr}", command], input=stdin or b"", capture_output=True, env=env, timeout=60)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess([], 255, b"", b"no answer")
+
+
+def on_host(a):
+    vms = wanted(a.vms, virsh(a.connect, "list", "--name").split())
+    addrs = {v: address(a.connect, v) for v in vms}
+    source = None
+    if a.what == "start":
+        args = f"--level {a.level} --minutes {a.minutes}" + "".join(f" --web '{u}'" for u in a.web)
+        with open(os.path.abspath(__file__), "rb") as f:
+            source = f.read()
+        command = f"umask 077; mkdir -p {HOME_THERE} && cat > {HOME_THERE}/run && python3 {HOME_THERE}/run inside-start {args}"
+    else:
+        command = f"if [ -f {HOME_THERE}/run ]; then python3 {HOME_THERE}/run inside-{a.what}; else echo 'not running'; fi"
+    first = next((x for x in addrs.values() if x), None)
+    password = None
+    if first and ssh(a.user, first, "true").returncode != 0:
+        password = getpass.getpass(f"Password of {a.user} in the VMs: ")
+
+    def one(vm):
+        if not addrs[vm]:
+            return vm, False, "no address known (is it on a user-mode network, or still starting?)"
+        r = ssh(a.user, addrs[vm], command, password, source)
+        text = (r.stdout if r.returncode == 0 else r.stderr or r.stdout).decode(errors="replace").strip()
+        return vm, r.returncode == 0, text.splitlines()[-1] if text else f"failed ({r.returncode})"
+
+    with ThreadPoolExecutor(8) as pool:
+        results = list(pool.map(one, vms))
+    width = max(len(v) for v in vms)
+    for vm, ok, text in results:
+        print(f"{vm:<{width}}  {'' if ok else 'FAILED: '}{text}")
+    sys.exit(0 if all(r[1] for r in results) else 1)
+
+
+HOME_THERE = "~/.cache/vmpire-simulate-use"
+
+# ---- in a VM ----
+
+
+def running():
+    """The process of a simulation that runs in this VM."""
+    try:
+        pid = int(open(PID).read())
+        return pid if b"inside-run" in open(f"/proc/{pid}/cmdline", "rb").read() else None
+    except (OSError, ValueError):
+        return None
+
+
+def inside(a):
+    what = a.what.removeprefix("inside-")
+    pid = running()
+    if what == "status":
+        last = open(LOG).read().splitlines()[-1:] if pid and os.path.exists(LOG) else []
+        print(f"running; {last[0] if last else 'starting'}" if pid else "not running")
+    elif what == "stop":
+        if pid:
+            os.kill(pid, signal.SIGTERM)
+            for _ in range(100):
+                if not running():
+                    break
+                time.sleep(0.1)
+        if running():
+            sys.exit("it did not stop")
+        shutil.rmtree(HOME, ignore_errors=True)
+        print("stopped" if pid else "was not running")
+    elif what == "start":
+        if pid:
+            print("already running")
+            return
+        os.makedirs(HOME, exist_ok=True)
+        args = [sys.executable, os.path.abspath(__file__), "inside-run", "--level", a.level, "--minutes", str(a.minutes)]
+        for u in a.web:
+            args += ["--web", u]
+        with open(LOG, "w") as log:
+            p = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, cwd=HOME)
+        with open(PID, "w") as f:
+            f.write(str(p.pid))
+        print(f"started, {a.level}, for {a.minutes} minutes")
+    else:
+        run(a)
+
+
+def meminfo(key):
+    with open("/proc/meminfo") as f:
+        return next(int(l.split()[1]) * 1024 for l in f if l.startswith(key + ":"))
+
+
+def say(text):
+    print(time.strftime("%H:%M:%S"), text, flush=True)
+
+
+class Person:
+    """What one person does, one thing after another."""
+
+    def __init__(self, a, people):
+        self.pauses, share, _ = LEVELS[a.level]
+        self.until = time.time() + a.minutes * 60
+        self.web = a.web
+        self.memory = int(meminfo("MemTotal") * share / people)
+        self.dir = tempfile.mkdtemp(prefix="work-", dir=HOME)
+        self.firefox = None
+        self.mine = []
+        self.installed = [f for d in ("/usr/share/doc", "/usr/share/icons", "/usr/lib64", "/usr/lib/x86_64-linux-gnu") for f in glob.glob(d + "/*")]
+        self.can = [(self.files, 4), (self.read, 3), (self.compute, 3), (self.remember, 3)]
+        if shutil.which("firefox"):
+            self.can.append((self.browse, 5))
+        if shutil.which("soffice"):
+            self.can.append((self.office, 3))
+
+    def live(self):
+        time.sleep(random.uniform(0, 20))  # people do not all sit down at once
+        while time.time() < self.until:
+            do = random.choices([c[0] for c in self.can], [c[1] for c in self.can])[0]
+            say(do.__name__)
+            try:
+                do()
+            except (OSError, subprocess.SubprocessError) as e:
+                say(f"{do.__name__}: {e}")
+            time.sleep(max(0, min(random.uniform(*self.pauses), self.until - time.time())))
+
+    def words(self, n):
+        return " ".join(random.choice(WORDS) + random.choice(("", "", "s", "ed", ",", ".")) for _ in range(n))
+
+    def browse(self):
+        """Opens a page in Firefox, which stays open until the next one."""
+        if self.web:
+            page = random.choice(self.web)
+        else:
+            page = os.path.join(self.dir, "page.html")
+            body = "".join(f"<h2>{self.words(5)}</h2><p>{self.words(150)}</p>" for _ in range(80))
+            with open(page, "w") as f:
+                f.write(f"<meta charset=utf-8><title>{self.words(3)}</title><style>div{{transition:1s}}</style>{body}"
+                        "<script>let n=0;setInterval(()=>{if(n++<40){scrollBy(0,300);document.querySelectorAll('p')[n]"
+                        ".style.fontSize=(12+n%9)+'px'}},1500)</script>")
+            page = "file://" + page
+        if self.firefox:
+            self.close_firefox()
+        if meminfo("MemAvailable") < 500 * MIB:
+            return
+        self.firefox = self.start(["firefox", "--headless", "--no-remote", "--profile", self.sub("firefox"), page])
+        time.sleep(random.uniform(8, 40))
+
+    def close_firefox(self):
+        self.firefox.terminate()
+        try:
+            self.firefox.wait(15)
+        except subprocess.TimeoutExpired:
+            self.firefox.kill()
+            self.firefox.wait()
+        self.firefox = None
+
+    def office(self):
+        """Makes a table into a spreadsheet and a PDF."""
+        table = os.path.join(self.dir, "table.csv")
+        with open(table, "w") as f:
+            for _ in range(random.randint(200, 3000)):
+                f.write(",".join([random.choice(WORDS)] + [str(random.randint(1, 99999)) for _ in range(8)]) + "\n")
+        for kind in ("ods", "pdf"):
+            p = self.start(["soffice", f"-env:UserInstallation=file://{self.sub('office')}", "--headless", "--convert-to", kind, "--outdir", self.dir, table])
+            try:
+                p.wait(120)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+
+    def files(self):
+        """Writes documents, packs them, reads them back, deletes old ones."""
+        old = sorted(glob.glob(self.dir + "/doc-*"))
+        for f in old[: max(0, len(old) - 20)]:
+            os.remove(f)
+        if shutil.disk_usage(self.dir).free < 1024 * MIB:
+            return
+        name = f"{self.dir}/doc-{time.time():.0f}"
+        with open(name, "w") as f:
+            for _ in range(random.randint(5, 60)):
+                f.write(self.words(2000) + "\n")
+        with open(name + ".bin", "wb") as f:  # a photo, say
+            for _ in range(random.randint(1, 12)):
+                f.write(os.urandom(MIB))
+        with open(name, "rb") as f, open(name + ".z", "wb") as z:
+            z.write(zlib.compress(f.read(), 9))
+
+    def read(self):
+        """Opens installed files, as starting programs does."""
+        todo = random.randint(20, 200) * MIB
+        for f in random.sample(self.installed, min(150, len(self.installed))):
+            if os.path.isfile(f) and todo > 0:
+                with open(f, "rb") as h:
+                    while todo > 0 and (d := h.read(MIB)):
+                        todo -= len(d)
+
+    def compute(self):
+        end, n = time.time() + random.uniform(2, 15), 1
+        while time.time() < end:
+            n = pow(n * 7 + 3, 65537, (1 << 1279) - 1)
+
+    def remember(self):
+        """Takes memory nobody else has the same in, or lets go of it."""
+        if self.mine and random.random() < 0.4:
+            self.mine.clear()
+            return
+        room = min(self.memory - len(self.mine) * 8 * MIB, meminfo("MemAvailable") - meminfo("MemTotal") // 4)
+        for _ in range(max(0, int(room * random.random())) // (8 * MIB)):
+            self.mine.append(os.urandom(8 * MIB))
+
+    def sub(self, name):
+        os.makedirs(os.path.join(self.dir, name), exist_ok=True)
+        return os.path.join(self.dir, name)
+
+    def start(self, args):
+        return subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=self.dir)
+
+
+def run(a):
+    """The simulation itself: the leader of its own process group."""
+    os.nice(5)
+
+    def end(*_):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        os.killpg(0, signal.SIGTERM)
+        time.sleep(3)
+        shutil.rmtree(HOME, ignore_errors=True)
+        os._exit(0)
+
+    people = LEVELS[a.level][2] or max(1, (os.cpu_count() or 1))
+    others = []
+    for _ in range(people - 1):
+        pid = os.fork()
+        if pid == 0:
+            random.seed()
+            Person(a, people).live()
+            os._exit(0)
+        others.append(pid)
+    signal.signal(signal.SIGTERM, end)
+    Person(a, people).live()
+    end()
+
+
+WORDS = """the of and a to in is you that it he was for on are as with his they at be this have from or one had by word but
+not what all were we when your can said there use an each which she do how their if will up other about out many then them
+these so some her would make like him into time has look two more write go see number no way could people my than first water
+been call who oil its now find long down day did get come made may part report lesson teacher student table picture school
+window garden machine memory network question answer summer winter letter music travel kitchen history science""".split()
+
+
+def main():
+    if "SIMULATE_USE_PASSWORD" in os.environ and os.environ.get("SSH_ASKPASS_REQUIRE") == "force":
+        print(os.environ["SIMULATE_USE_PASSWORD"])
+        return
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("what", choices=["start", "status", "stop"] if not sys.argv[1:2] or not sys.argv[1].startswith("inside-") else [sys.argv[1]])
+    p.add_argument("vms", nargs="*", metavar="POOL-or-VM")
+    p.add_argument("--user", default=getpass.getuser(), help="the account in the VMs (default: yours here)")
+    p.add_argument("--level", choices=LEVELS, default="normal")
+    p.add_argument("--minutes", type=int, default=60)
+    p.add_argument("--web", action="append", default=[], metavar="URL", help="open this page in Firefox instead of made-up ones (may be repeated)")
+    p.add_argument("--connect", default="qemu:///system", help="libvirt connection (default: qemu:///system)")
+    a = p.parse_args()
+    if any(not re.fullmatch(r"https?://[^\s'\"\\]+", u) for u in a.web):
+        p.error("--web takes http:// or https:// addresses")
+    if not 1 <= a.minutes <= 7 * 24 * 60:
+        p.error("--minutes must be between 1 and 10080")
+    if a.what.startswith("inside-"):
+        inside(a)
+    elif not a.vms:
+        p.error("name a pool or VMs")
+    else:
+        on_host(a)
+
+
+if __name__ == "__main__":
+    main()

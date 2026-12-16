@@ -321,6 +321,10 @@ pub struct VmDetails {
     /// is none of the choices) and how it is shown.
     pub cpu: String,
     pub cpu_label: String,
+    /// Its memory is never merged with other VMs'.
+    pub never_share: bool,
+    /// It gives memory it has freed back to the host.
+    pub give_back: bool,
     /// The CD boots before the disk.
     pub cd_first: bool,
     /// The template the VM was made from.
@@ -621,7 +625,7 @@ impl Hypervisor {
             let cpu = crate::cpu::CpuType::of(root);
             let cpu_label = cpu.as_ref().map(|t| t.label()).unwrap_or_else(|| crate::cpu::describe(root));
             let cpu = cpu.map(|t| t.slug()).unwrap_or_default();
-            Ok(VmDetails { summary: sum, os: vmos, firmware, machine, tpm, disks, nics, config_vcpus, config_memory_mib, cpu, cpu_label, cd_first, template })
+            Ok(VmDetails { summary: sum, os: vmos, firmware, machine, tpm, disks, nics, config_vcpus, config_memory_mib, cpu, cpu_label, never_share: crate::memory::never_shared(root), give_back: crate::memory::gives_back(root), cd_first, template })
         })
     }
 

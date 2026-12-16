@@ -1229,6 +1229,8 @@ async fn vm_edit(
         "cpu-mem" => "Change CPUs, memory",
         "cpu-type" => "Change CPU type",
         "autostart" => "Change autostart",
+        "never-share" => "Change memory sharing",
+        "give-back" => "Change returning memory",
         "disk-add" => "Add disk",
         "disk-move" => "Move disk",
         "disk-grow" => "Grow disk",
@@ -1258,6 +1260,8 @@ async fn vm_edit(
             }
             "cpu-type" => Edit::Cpu(hv.parse_cpu(&get("cpu"))?),
             "autostart" => Edit::Autostart(get("on") == "yes"),
+            "never-share" => Edit::NeverShare(get("on") == "yes"),
+            "give-back" => Edit::GiveBack(get("on") == "yes"),
             "disk-add" => Edit::AddDisk { gib: num("gib")?, pool: location(&st2, &user, &get("storage"))?.images_pool },
             "disk-move" => return hv.move_disk(&u, &get("target"), &location(&st2, &user, &get("storage"))?, st2.db.clone(), move |r| act2.end(r)),
             "disk-grow" => Edit::GrowDisk { target: get("target"), gib: num("gib")? },
@@ -1396,6 +1400,8 @@ struct NewVmForm {
     net: String,
     iso: String,
     tpm: bool,
+    never_share: bool,
+    give_back: bool,
     start: bool,
     oses: Vec<(String, String)>,
     firmwares: Vec<(String, String)>,
@@ -1510,6 +1516,8 @@ struct NewVmInput {
     #[serde(default)]
     storage: String,
     tpm: Option<String>,
+    never_share: Option<String>,
+    give_back: Option<String>,
     start: Option<String>,
 }
 
@@ -1532,6 +1540,8 @@ async fn new_vm_form(st: &S, user: &User, input: Option<NewVmInput>, error: Opti
         iso: String::new(),
         storage: String::new(),
         tpm: None,
+        never_share: None,
+        give_back: Some("yes".into()),
         start: Some("yes".into()),
     });
     NewVmForm {
@@ -1549,6 +1559,8 @@ async fn new_vm_form(st: &S, user: &User, input: Option<NewVmInput>, error: Opti
         storage: i.storage,
         storages: location_choices(st, user),
         tpm: i.tpm.is_some(),
+        never_share: i.never_share.is_some(),
+        give_back: i.give_back.is_some(),
         start: i.start.is_some(),
         oses: OsKind::ALL.iter().map(|o| (o.slug().into(), o.label().into())).collect(),
         firmwares: Firmware::ALL.iter().map(|f| (f.slug().into(), f.label().into())).collect(),
@@ -1590,6 +1602,8 @@ async fn new_vm(State(st): State<S>, Auth(s): Auth, Form(input): Form<NewVmInput
             net,
             iso,
             tpm: i.tpm.is_some(),
+            never_share: i.never_share.is_some(),
+            give_back: i.give_back.is_some(),
         }
         .normalized();
         hv.create_vm(&spec, i.start.is_some(), &location(&st2, &user, &i.storage)?.images_pool)

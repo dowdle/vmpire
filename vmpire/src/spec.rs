@@ -99,6 +99,10 @@ pub struct VmSpec {
     /// Path of the installation ISO, if any.
     pub iso: Option<String>,
     pub tpm: bool,
+    /// Its memory is never merged with other VMs' (KSM).
+    pub never_share: bool,
+    /// It gives memory it has freed back to the host.
+    pub give_back: bool,
 }
 
 pub fn valid_vm_name(name: &str) -> bool {
@@ -145,6 +149,9 @@ impl VmSpec {
         x += "  <metadata><vmpire:vm xmlns:vmpire='https://github.com/dowdle/vmpire'>";
         x += &format!("<vmpire:os>{}</vmpire:os></vmpire:vm></metadata>\n", self.os.slug());
         x += &format!("  <memory unit='MiB'>{}</memory>\n", self.memory_mib);
+        if self.never_share {
+            x += "  <memoryBacking><nosharepages/></memoryBacking>\n";
+        }
         x += &format!("  <vcpu>{}</vcpu>\n", self.vcpus);
         // os
         match self.firmware {
@@ -221,7 +228,7 @@ impl VmSpec {
         if virtio {
             x += "    <rng model='virtio'><backend model='random'>/dev/urandom</backend></rng>\n";
         }
-        x += "    <memballoon model='virtio'/>\n";
+        x += if self.give_back { "    <memballoon model='virtio' freePageReporting='on'/>\n" } else { "    <memballoon model='virtio'/>\n" };
         x += "  </devices>\n</domain>\n";
         x
     }
@@ -259,6 +266,8 @@ mod tests {
             net: Net::Network("default".into()),
             iso: Some("/isos/a&b.iso".into()),
             tpm: false,
+            never_share: false,
+            give_back: true,
         }
     }
 
@@ -269,10 +278,13 @@ mod tests {
         assert!(l.contains("/isos/a&amp;b.iso"));
         assert!(l.contains("<listen type='none'/>"));
         assert!(roxmltree::Document::parse(&l).is_ok());
+        assert!(l.contains("freePageReporting='on'") && !l.contains("nosharepages"));
         let mut b = spec(OsKind::Linux);
+        b.never_share = true;
         b.net = Net::Bridge("br0".into());
         let b = b.domain_xml("/img/web-1.qcow2");
         assert!(b.contains("<interface type='bridge'><source bridge='br0'/><model type='virtio'/>"));
+        assert!(b.contains("<nosharepages/>"));
         assert!(roxmltree::Document::parse(&b).is_ok());
         let w = spec(OsKind::Windows11).normalized();
         assert_eq!(w.firmware, Firmware::UefiSecureBoot);
