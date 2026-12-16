@@ -101,6 +101,7 @@ systemctl try-restart virtqemud.service libvirtd.service >/dev/null 2>&1 || :
 %{_bindir}/vmpire-admin
 %{_bindir}/vmpire-simulate-use
 %{_datadir}/bash-completion/completions/vmpire-admin
+%{_datadir}/bash-completion/completions/vmpire-simulate-use
 %{_unitdir}/vmpired.service
 %{_unitdir}/vmpire-helper.service
 %{_unitdir}/vmpire-helper.socket

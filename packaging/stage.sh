@@ -23,3 +23,4 @@ install -D -m 644 data/vmpire.firewalld.xml "$D/usr/lib/firewalld/services/vmpir
 install -D -m 644 data/vmpire-desktops.firewalld.xml "$D/usr/lib/firewalld/services/vmpire-desktops.xml"
 install -D -m 644 data/vmpire.conf "$D/etc/vmpire/vmpire.conf"
 install -D -m 644 data/vmpire-admin.bash-completion "$D/usr/share/bash-completion/completions/vmpire-admin"
+install -D -m 644 data/vmpire-simulate-use.bash-completion "$D/usr/share/bash-completion/completions/vmpire-simulate-use"

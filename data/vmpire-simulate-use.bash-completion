@@ -1,0 +1,78 @@
+# Bash completion for vmpire-simulate-use (installed as
+# /usr/share/bash-completion/completions/vmpire-simulate-use).
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The running VMs, and the pools they belong to (NAME for NAME-01, NAME-02…).
+# Read-only, and without a terminal: libvirt must not ask for a password here.
+_vmpire_simulate_use_names()
+{
+    virsh -r -q -c "$1" list --name </dev/null 2>/dev/null |
+        awk 'NF { print $1; if (sub(/-[0-9]+$/, "", $1)) print $1 }' | sort -u
+}
+
+_vmpire_simulate_use()
+{
+    local cur prev words cword
+    _init_completion -n : || return
+
+    case $prev in
+        --level)
+            COMPREPLY=($(compgen -W "light normal heavy" -- "$cur"))
+            return
+            ;;
+        --connect)
+            COMPREPLY=($(compgen -W "qemu:///system qemu:///session" -- "$cur"))
+            __ltrim_colon_completions "$cur"
+            return
+            ;;
+        --minutes)
+            COMPREPLY=($(compgen -W "30 60 120 240 480" -- "$cur"))
+            return
+            ;;
+        --user | --web)
+            # an account in the VMs, and an address: only the person knows
+            return
+            ;;
+    esac
+
+    # What is on the line already; options may come anywhere.
+    local connect=qemu:///system what= given=" " i
+    for ((i = 1; i < ${#words[@]}; i++)); do
+        ((i == cword)) && continue
+        case ${words[i]} in
+            --connect)
+                connect=${words[i + 1]}
+                given+="--connect "
+                ((i++))
+                ;;
+            --user | --level | --minutes | --web)
+                given+="${words[i]} "
+                ((i++))
+                ;;
+            -*) ;;
+            *)
+                if [[ $what ]]; then given+="${words[i]} "; else what=${words[i]}; fi
+                ;;
+        esac
+    done
+
+    local w left=
+    if [[ $cur == -* ]]; then
+        local options="--user --connect --help"
+        # (these matter only when starting)
+        [[ $what == status || $what == stop ]] || options+=" --level --minutes --web"
+        for w in $options; do
+            # --web may be repeated
+            [[ $w != --web && $given == *" $w "* ]] || left+=" $w"
+        done
+    elif [[ ! $what ]]; then
+        left="start status stop"
+    else
+        for w in $(_vmpire_simulate_use_names "$connect"); do
+            [[ $given == *" $w "* ]] || left+=" $w"
+        done
+    fi
+    COMPREPLY=($(compgen -W "$left" -- "$cur"))
+} &&
+    complete -F _vmpire_simulate_use vmpire-simulate-use

@@ -266,8 +266,8 @@ user manages the VMs they create and may upload ISO images.
      of 2.2 GiB, at the same speed.
    - **Simulated use** of a pool's VMs, to try out a host before people
      use it: the command `vmpire-simulate-use`.
-     To do: Bash completion for it, as `vmpire-admin` has (commands,
-     options, load levels, names of pools and VMs).
+     Bash completes its commands, options and the names of running pools
+     and VMs.
 
 ## Stage 6: guest preparation
 

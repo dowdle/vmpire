@@ -963,6 +963,9 @@ sudo vmpire-simulate-use status Lab --user student
 sudo vmpire-simulate-use stop Lab --user student
 ```
 
+**Tab** completes the commands, the options and the names of running pools
+and VMs.
+
 It asks for the account's password once and uses it for all the VMs. Names
 of single VMs work in place of the pool's. `status` tells what each VM is
 doing.
