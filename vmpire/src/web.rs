@@ -43,6 +43,8 @@ pub struct AppState {
     pub log_days: u32,
     /// Where monthly reports are mailed, if anywhere.
     pub post: Option<crate::report::Post>,
+    /// The service that works on the VMs' disks.
+    pub helper: crate::helper::Helper,
 }
 
 pub(crate) type S = Arc<AppState>;
@@ -963,6 +965,11 @@ struct VmStatus {
     /// May turn the VM into a template.
     can_template: bool,
     storages: Vec<(String, String)>,
+    /// What its system is said to be.
+    windows: bool,
+    linux: bool,
+    /// Why VMpire cannot generalize a guest here.
+    no_helper: Option<&'static str>,
 }
 
 /// Administrators make templates of any VM; users who can create VMs, of
@@ -1084,8 +1091,23 @@ struct VmHw {
 async fn status(st: &S, user: &User, role: Role, uuid: String, error: Option<String>) -> Result<VmStatus, Response> {
     let hv = st.hv.clone();
     let can_template = may_template(user, role);
-    match blocking(move || hv.get(&uuid)).await {
-        Ok(vm) => Ok(VmStatus { buttons: buttons(st, user, role, &vm), vm, error, manage: role.manages(), can_template, storages: if can_template { location_choices(st, user) } else { vec![] } }),
+    let r = blocking(move || {
+        let vm = hv.get(&uuid)?;
+        let os = if can_template && !vm.state.is_active() { hv.os_kind(&uuid)? } else { String::new() };
+        Ok((vm, os))
+    });
+    match r.await {
+        Ok((vm, os)) => Ok(VmStatus {
+            buttons: buttons(st, user, role, &vm),
+            vm,
+            error,
+            manage: role.manages(),
+            can_template,
+            storages: if can_template { location_choices(st, user) } else { vec![] },
+            windows: os.starts_with("windows"),
+            linux: os == "linux",
+            no_helper: st.helper.missing(),
+        }),
         Err(_) => Err(hx_redirect("/vms")),
     }
 }
@@ -1155,13 +1177,9 @@ async fn vm_page(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) -
         Ok(h) => h,
         Err(_) => return Redirect::to("/vms").into_response(),
     };
-    let status = VmStatus {
-        buttons: buttons(&st, &s.user, role, &hw.d.summary),
-        vm: hw.d.summary.clone(),
-        error: None,
-        manage: role.manages(),
-        can_template: may_template(&s.user, role),
-        storages: hw.storages.clone(),
+    let status = match status(&st, &s.user, role, hw.d.summary.uuid.clone(), None).await {
+        Ok(t) => t,
+        Err(r) => return r,
     };
     render(VmPage { c: chrome(&st, s, "vms").await, name: hw.d.summary.name.clone(), uuid: hw.d.summary.uuid.clone(), status, hw, access })
 }
@@ -1784,6 +1802,23 @@ struct MakeTemplateForm {
     keep: Option<String>,
     #[serde(default)]
     storage: String,
+    /// Clear the copy's identity, and what to leave alone.
+    generalize: Option<String>,
+    keep_ssh: Option<String>,
+    keep_network: Option<String>,
+    keep_jobs: Option<String>,
+}
+
+impl MakeTemplateForm {
+    fn kept(&self) -> Vec<crate::helper::Keep> {
+        use crate::helper::Keep;
+        let on = |k: &Keep| match k {
+            Keep::Ssh => self.keep_ssh.is_some(),
+            Keep::Network => self.keep_network.is_some(),
+            Keep::Jobs => self.keep_jobs.is_some(),
+        };
+        Keep::ALL.into_iter().filter(on).collect()
+    }
 }
 
 async fn vm_make_template(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>, Form(f): Form<MakeTemplateForm>) -> Response {
@@ -1796,6 +1831,7 @@ async fn vm_make_template(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<S
     }
     let name = f.name.trim().to_string();
     let keep = f.keep.as_deref() == Some("yes");
+    let generalize = f.generalize.is_some();
     let act = Act::on_vm(&st, &s, "template", "Make template", &uuid).await;
     let (st2, user, u) = (st.clone(), s.user.clone(), uuid.clone());
     let r = blocking(move || {
@@ -1807,7 +1843,8 @@ async fn vm_make_template(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<S
             anyhow::bail!("there is already a template named {name}");
         }
         // (copying the disks takes a while: the database is not held)
-        let made = st2.hv.make_template(&u, &name, &location(&st2, &user, &f.storage)?.templates_pool)?;
+        let with = generalize.then(|| (&st2.helper, f.kept()));
+        let made = st2.hv.make_template(&u, &name, &location(&st2, &user, &f.storage)?.templates_pool, with)?;
         let recorded = {
             let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
             crate::templates::insert(&db, &made.template, &user)
@@ -1825,7 +1862,7 @@ async fn vm_make_template(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<S
         Ok(name)
     })
     .await;
-    act.end(&r.as_ref().map(|n| format!("the template {n}; the VM was {}", if keep { "kept" } else { "turned into it" })));
+    act.end(&r.as_ref().map(|n| format!("the template {n}{}; the VM was {}", if generalize { ", generalized" } else { "" }, if keep { "kept" } else { "turned into it" })));
     match r {
         Ok(name) => hx_redirect(&format!("/templates?made={}", urlencode(&name))),
         Err(e) => match status(&st, &s.user, role, uuid, Some(format!("Making the template failed: {e:#}"))).await {
@@ -2975,6 +3012,7 @@ mod tests {
             people: Default::default(),
             log_days: 90,
             post: None,
+            helper: crate::helper::Helper { socket: PathBuf::new() },
         });
         let user = User { id: 1, username: "bob".into(), level: Level::User, can_create: false, created_at: 0 };
         let s = Session { user, csrf: String::new(), address: "192.0.2.7".into() };

@@ -1,0 +1,610 @@
+//! The helper service: what needs rights to the VMs' disks, which the web
+//! service does not have. It is a separate program (vmpire-helper) that
+//! systemd starts as root when the web service connects to its socket, and
+//! that ends when it has nothing to do.
+//!
+//! It takes only requests from the list below, naming images by libvirt
+//! pool and volume: never a path, a command or a script. The tools it runs
+//! (virt-sysprep) open disks whose contents a VM's user decides, so they
+//! run as an account of their own without rights, vmpire-tools, which owns
+//! just the images being worked on for as long as that takes.
+
+use crate::hv::{Hypervisor, err};
+use crate::storage::is_templates_pool;
+use anyhow::{Context, Result, anyhow, bail};
+use serde::{Deserialize, Serialize};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use virt::sys;
+
+pub const SOCKET: &str = "/run/vmpire-helper.sock";
+/// The account the tools run as.
+const TOOLS_USER: &str = "vmpire-tools";
+const SYSPREP: &str = "/usr/bin/virt-sysprep";
+const CUSTOMIZE: &str = "/usr/bin/virt-customize";
+/// A tool that takes longer than this is stopped.
+const LIMIT: Duration = Duration::from_secs(30 * 60);
+/// The service ends after this long without a request.
+const IDLE: Duration = Duration::from_secs(120);
+/// The longest request, in bytes.
+const REQUEST: u64 = 64 * 1024;
+
+/// An image in a libvirt storage pool.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Image {
+    pub pool: String,
+    pub volume: String,
+}
+
+/// What generalizing leaves alone, if asked to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Keep {
+    /// Users' .ssh folders.
+    Ssh,
+    /// NetworkManager's stored connections.
+    Network,
+    /// Users' cron and at jobs.
+    Jobs,
+}
+
+impl Keep {
+    pub const ALL: [Keep; 3] = [Keep::Ssh, Keep::Network, Keep::Jobs];
+
+    /// The form's field.
+    pub fn slug(self) -> &'static str {
+        match self {
+            Keep::Ssh => "keep_ssh",
+            Keep::Network => "keep_network",
+            Keep::Jobs => "keep_jobs",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Keep::Ssh => "users' .ssh folders",
+            Keep::Network => "network connections",
+            Keep::Jobs => "users' cron jobs",
+        }
+    }
+    /// virt-sysprep's name for removing it.
+    fn operation(self) -> &'static str {
+        match self {
+            Keep::Ssh => "ssh-userdir",
+            Keep::Network => "net-nmconn",
+            Keep::Jobs => "cron-spool",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Request {
+    /// Clears a new template's identity. Its images, in the order of the
+    /// VM's disks: complete ones, which nothing uses yet.
+    Generalize { images: Vec<Image>, keep: Vec<Keep> },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum Reply {
+    Step(String),
+    Done(String),
+    Error(String),
+}
+
+// ---- the web service's side ----
+
+/// How the web service reaches the helper.
+#[derive(Debug, Clone)]
+pub struct Helper {
+    pub socket: PathBuf,
+}
+
+impl Helper {
+    /// Why guests cannot be prepared on this host; None if they can.
+    pub fn missing(&self) -> Option<&'static str> {
+        if !Path::new(SYSPREP).exists() || !Path::new(CUSTOMIZE).exists() {
+            return Some("install guestfs-tools on the host to have VMpire do it");
+        }
+        (!self.socket.exists()).then_some("VMpire's helper service is not running on the host: systemctl enable --now vmpire-helper.socket")
+    }
+
+    /// Has a request done, telling each step. Takes as long as it takes.
+    pub fn ask(&self, r: &Request, mut step: impl FnMut(&str)) -> Result<String> {
+        let mut s = UnixStream::connect(&self.socket).context("cannot reach VMpire's helper service (vmpire-helper.socket)")?;
+        s.set_read_timeout(Some(LIMIT * 3))?;
+        let mut line = serde_json::to_string(r)?;
+        line.push('\n');
+        s.write_all(line.as_bytes())?;
+        for line in BufReader::new(s).lines() {
+            match serde_json::from_str(&line.context("the helper service does not answer")?)? {
+                Reply::Step(t) => step(&t),
+                Reply::Done(t) => return Ok(t),
+                Reply::Error(e) => bail!(e),
+            }
+        }
+        bail!("the helper service stopped before it was done; see: journalctl -u vmpire-helper")
+    }
+}
+
+// ---- the helper's side ----
+
+/// What the helper works with.
+pub struct Service {
+    hv: Hypervisor,
+    /// The account of the tools; None: this one (a development copy).
+    tools: Option<(u32, u32)>,
+    /// Who may ask, besides root.
+    client: u32,
+    /// One thing at a time: the tools take memory.
+    turn: Mutex<()>,
+}
+
+/// An account's user and group.
+fn account(name: &str) -> Result<(u32, u32)> {
+    let c = std::ffi::CString::new(name)?;
+    // SAFETY: called before there are threads; the result is copied at once.
+    let pw = unsafe { libc::getpwnam(c.as_ptr()) };
+    if pw.is_null() {
+        bail!("there is no {name} account");
+    }
+    Ok(unsafe { ((*pw).pw_uid, (*pw).pw_gid) })
+}
+
+impl Service {
+    pub fn new(uri: &str) -> Result<Service> {
+        let me = unsafe { libc::geteuid() };
+        let (tools, client) = if me == 0 { (Some(account(TOOLS_USER)?), account(crate::service_user::SERVICE_USER)?.0) } else { (None, me) };
+        if tools.is_some_and(|t| t.0 == 0 || t.0 == client) {
+            bail!("the {TOOLS_USER} account must be one of its own");
+        }
+        // (what a helper that was killed left: systemd runs one at a time)
+        if let Some(c) = std::env::var_os("CACHE_DIRECTORY") {
+            for e in std::fs::read_dir(c).into_iter().flatten().flatten() {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+        Ok(Service { hv: Hypervisor::new(uri), tools, client, turn: Mutex::new(()) })
+    }
+
+    /// Serves until there has been nothing to do for a while.
+    pub fn serve(self, listener: UnixListener, forever: bool) -> Result<()> {
+        let me = std::sync::Arc::new(self);
+        loop {
+            let mut p = libc::pollfd { fd: listener.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            let wait = if forever { -1 } else { IDLE.as_millis() as i32 };
+            let n = unsafe { libc::poll(&mut p, 1, wait) };
+            if n < 0 {
+                let e = std::io::Error::last_os_error();
+                if e.kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(e).context("waiting for requests");
+            }
+            if n == 0 {
+                // (a request being served holds another reference)
+                if std::sync::Arc::strong_count(&me) == 1 {
+                    return Ok(());
+                }
+                continue;
+            }
+            let (s, _) = listener.accept()?;
+            s.set_nonblocking(false)?;
+            let me = me.clone();
+            std::thread::spawn(move || me.answer(s));
+        }
+    }
+
+    fn answer(&self, mut s: UnixStream) {
+        let out = Mutex::new(s.try_clone().ok());
+        // (the web service may have gone: the work is finished all the same)
+        let tell = |r: &Reply| {
+            if let (Some(o), Ok(t)) = (out.lock().unwrap_or_else(|p| p.into_inner()).as_mut(), serde_json::to_string(r)) {
+                let _ = writeln!(o, "{t}");
+            }
+        };
+        let r = self.request(&mut s).and_then(|r| {
+            eprintln!("vmpire-helper: {r:?}");
+            self.run(&r, &|t| tell(&Reply::Step(t.into())))
+        });
+        tell(&match r {
+            Ok(t) => {
+                eprintln!("vmpire-helper: done: {t}");
+                Reply::Done(t)
+            }
+            Err(e) => {
+                eprintln!("vmpire-helper: failed: {e:#}");
+                Reply::Error(format!("{e:#}"))
+            }
+        });
+    }
+
+    fn request(&self, s: &mut UnixStream) -> Result<Request> {
+        let who = peer(s)?;
+        if who != 0 && who != self.client {
+            bail!("user {who} may not ask the helper service for anything");
+        }
+        s.set_read_timeout(Some(Duration::from_secs(10)))?;
+        let mut line = String::new();
+        BufReader::new(s.take(REQUEST)).read_line(&mut line).context("no request")?;
+        serde_json::from_str(&line).context("not a request VMpire's helper knows")
+    }
+
+    fn run(&self, r: &Request, step: &dyn Fn(&str)) -> Result<String> {
+        let _turn = self.turn.try_lock().or_else(|_| {
+            step("waiting for other work to finish");
+            self.turn.lock()
+        }).unwrap_or_else(|p| p.into_inner());
+        match r {
+            Request::Generalize { images, keep } => self.generalize(images, keep, step),
+        }
+    }
+
+    fn generalize(&self, images: &[Image], keep: &[Keep], step: &dyn Fn(&str)) -> Result<String> {
+        let paths = self.new_template_images(images)?;
+        let work = Work::new(self.tools)?;
+        let _lent = paths.iter().map(|p| Lent::new(p, self.tools)).collect::<Result<Vec<_>>>()?;
+        let disks = |c: &mut Command| {
+            for p in &paths {
+                c.arg("-a").arg(p);
+            }
+        };
+        // First what is added, then what is cleared: each tool would write
+        // an identity of its own (a machine ID) into what it customizes.
+        step("looking at the guest");
+        let mut c = work.tool(CUSTOMIZE);
+        c.args(["--no-selinux-relabel", "--format", "qcow2"]);
+        disks(&mut c);
+        c.args(["--run-command", NEW_SSH_KEYS]);
+        work.run(c, step)?;
+        step("clearing its identity");
+        let mut c = work.tool(SYSPREP);
+        c.args(["--operations", &operations(keep), "--format", "qcow2"]);
+        disks(&mut c);
+        work.run(c, step)?;
+        Ok("generalized".into())
+    }
+
+    /// The files of images that are a new template's: in a template pool,
+    /// qcow2, standing alone, and used by no VM.
+    fn new_template_images(&self, images: &[Image]) -> Result<Vec<PathBuf>> {
+        if images.is_empty() || images.len() > 64 {
+            bail!("there are no images to work on");
+        }
+        self.hv.with(|c| {
+            let mut paths = Vec::new();
+            for i in images {
+                if !is_templates_pool(&i.pool) {
+                    bail!("{} is not one of VMpire's template stores", i.pool);
+                }
+                let pool = c.lookup_storage_pool_by_name(&i.pool).map_err(err)?;
+                let vol = pool.lookup_storage_vol_by_name(&i.volume).map_err(|_| anyhow!("there is no template image {}", i.volume))?;
+                let xml = vol.xml_desc(0).map_err(err)?;
+                let path = vol.path().map_err(err)?;
+                alone(&xml).with_context(|| format!("{path} is not a new template's image"))?;
+                if paths.contains(&PathBuf::from(&path)) {
+                    bail!("{path} is named twice");
+                }
+                paths.push(PathBuf::from(path));
+            }
+            for p in &paths {
+                let p = p.to_str().ok_or_else(|| anyhow!("unusable file name"))?;
+                for pool in crate::storage::known_pools(c)?.iter().filter(|p| p.active) {
+                    for v in pool.pool.list_all_volumes(0).map_err(err)? {
+                        if v.xml_desc(0).is_ok_and(|x| names(&x, p)) && v.path().is_ok_and(|v| v != p) {
+                            bail!("{p} is in use: {} is made from it", v.name().unwrap_or_default());
+                        }
+                    }
+                }
+                for d in c.list_all_domains(0).map_err(err)? {
+                    if d.xml_desc(sys::VIR_DOMAIN_XML_INACTIVE).is_ok_and(|x| names(&x, p)) || d.xml_desc(0).is_ok_and(|x| names(&x, p)) {
+                        bail!("{p} is in use by the VM {}", d.name().unwrap_or_default());
+                    }
+                }
+            }
+            Ok(paths)
+        })
+    }
+}
+
+/// Whether a definition of a VM or volume names a file.
+fn names(xml: &str, file: &str) -> bool {
+    let Ok(d) = roxmltree::Document::parse(xml) else { return true };
+    d.descendants().any(|n| n.attribute("file") == Some(file) || n.text().is_some_and(|t| t.trim() == file))
+}
+
+/// A volume that is a qcow2 image without a backing file.
+fn alone(vol_xml: &str) -> Result<()> {
+    let d = roxmltree::Document::parse(vol_xml)?;
+    let format = d.descendants().find(|n| n.has_tag_name("target")).and_then(|t| t.children().find(|n| n.has_tag_name("format"))).and_then(|f| f.attribute("type"));
+    if format != Some("qcow2") {
+        bail!("it is not a qcow2 image");
+    }
+    if d.descendants().any(|n| n.has_tag_name("backingStore") && n.has_children()) {
+        bail!("it is based on another image");
+    }
+    Ok(())
+}
+
+/// Debian and Ubuntu make SSH host keys when the server is installed, not
+/// when it starts without: a unit of VMpire's does it there. (The command
+/// runs in the guest's own system, in the tool's small VM.)
+const NEW_SSH_KEYS: &str = "if [ -e /etc/debian_version ] && [ -x /usr/bin/ssh-keygen ] && [ -d /etc/systemd/system ]; then \
+printf '[Unit]\\nDescription=Make new SSH host keys (VMpire)\\nBefore=ssh.service ssh.socket\\n\
+ConditionPathExistsGlob=!/etc/ssh/ssh_host_*_key\\n\\n[Service]\\nType=oneshot\\nExecStart=/usr/bin/ssh-keygen -A\\n\\n\
+[Install]\\nWantedBy=multi-user.target\\n' > /etc/systemd/system/vmpire-ssh-host-keys.service && \
+mkdir -p /etc/systemd/system/multi-user.target.wants && \
+ln -sf ../vmpire-ssh-host-keys.service /etc/systemd/system/multi-user.target.wants/vmpire-ssh-host-keys.service; fi; true";
+
+/// virt-sysprep's usual operations, less what is kept. Not "customize": it
+/// writes a machine ID, which every copy would share.
+fn operations(keep: &[Keep]) -> String {
+    let mut o = "defaults,-customize".to_string();
+    for k in Keep::ALL.iter().filter(|k| keep.contains(k)) {
+        o += ",-";
+        o += k.operation();
+    }
+    o
+}
+
+fn peer(s: &UnixStream) -> Result<u32> {
+    let mut c = libc::ucred { pid: 0, uid: u32::MAX, gid: u32::MAX };
+    let mut len = size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: c is as large as len says.
+    let r = unsafe { libc::getsockopt(s.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, (&raw mut c).cast(), &mut len) };
+    if r != 0 {
+        bail!("cannot tell who is asking: {}", std::io::Error::last_os_error());
+    }
+    Ok(c.uid)
+}
+
+/// An image that belongs to the tools' account until this is dropped.
+struct Lent {
+    file: std::fs::File,
+    was: Option<(u32, u32, u32)>,
+}
+
+impl Lent {
+    fn new(path: &Path, to: Option<(u32, u32)>) -> Result<Lent> {
+        // (the file itself, never what a link leads to)
+        let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path).with_context(|| format!("cannot open {}", path.display()))?;
+        let m = file.metadata()?;
+        if !m.is_file() || m.nlink() != 1 {
+            bail!("{} is not a plain file", path.display());
+        }
+        let was = to.map(|_| (m.uid(), m.gid(), m.mode() & 0o7777));
+        let lent = Lent { file, was };
+        if let Some((u, g)) = to {
+            std::os::unix::fs::fchown(&lent.file, Some(u), Some(g)).with_context(|| format!("cannot lend {} to the tools", path.display()))?;
+            lent.file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        }
+        Ok(lent)
+    }
+}
+
+impl Drop for Lent {
+    fn drop(&mut self) {
+        if let Some((u, g, mode)) = self.was {
+            let r = std::os::unix::fs::fchown(&self.file, Some(u), Some(g)).and_then(|()| self.file.set_permissions(std::fs::Permissions::from_mode(mode)));
+            if let Err(e) = r {
+                eprintln!("vmpire-helper: an image could not be given back: {e}");
+            }
+        }
+    }
+}
+
+/// A folder for one request's tools, gone afterwards: what they leave
+/// (the small VM's system) is not used for another VM's disks.
+struct Work {
+    dir: PathBuf,
+    tools: Option<(u32, u32)>,
+}
+
+impl Work {
+    fn new(tools: Option<(u32, u32)>) -> Result<Work> {
+        let base = std::env::var_os("CACHE_DIRECTORY").map(PathBuf::from).unwrap_or_else(|| "/var/tmp".into());
+        let dir = base.join(format!("vmpire-{}-{:08x}", std::process::id(), rand::random::<u32>()));
+        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(&dir).with_context(|| format!("cannot make {}", dir.display()))?;
+        let w = Work { dir, tools };
+        if let Some((u, g)) = tools {
+            std::os::unix::fs::chown(&w.dir, Some(u), Some(g))?;
+        }
+        Ok(w)
+    }
+
+    /// A tool, with nothing of this process but its work folder.
+    fn tool(&self, program: &str) -> Command {
+        let mut c = Command::new(program);
+        c.env_clear()
+            .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+            .env("LC_ALL", "C.UTF-8")
+            .env("HOME", &self.dir)
+            .env("TMPDIR", &self.dir)
+            .env("XDG_RUNTIME_DIR", &self.dir)
+            .env("LIBGUESTFS_CACHEDIR", &self.dir)
+            .env("LIBGUESTFS_BACKEND", "direct")
+            .current_dir(&self.dir)
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if let Some((u, g)) = self.tools {
+            // (as root, this drops the supplementary groups too)
+            c.uid(u).gid(g);
+        }
+        c.arg("--no-network");
+        c
+    }
+
+    fn run(&self, mut c: Command, step: &dyn Fn(&str)) -> Result<()> {
+        let name = Path::new(c.get_program()).file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let mut child = c.spawn().with_context(|| format!("cannot run {name} (install guestfs-tools)"))?;
+        let pid = child.id() as i32;
+        let errors = child.stderr.take().map(|e| std::thread::spawn(move || last_lines(e, |_| {})));
+        let done = std::sync::Arc::new(Mutex::new(false));
+        let (d, begun) = (done.clone(), Instant::now());
+        let watch = std::thread::spawn(move || {
+            while !*d.lock().unwrap_or_else(|p| p.into_inner()) {
+                if begun.elapsed() > LIMIT {
+                    // SAFETY: the group is the tool's own; it is not waited for yet.
+                    unsafe { libc::kill(-pid, libc::SIGKILL) };
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            false
+        });
+        if let Some(o) = child.stdout.take() {
+            last_lines(o, |l| {
+                if let Some(s) = performing(l) {
+                    step(s);
+                }
+            });
+        }
+        let errors = errors.and_then(|t| t.join().ok()).unwrap_or_default();
+        *done.lock().unwrap_or_else(|p| p.into_inner()) = true;
+        let stopped = watch.join().unwrap_or(false);
+        let status = child.wait()?;
+        if stopped {
+            bail!("{name} took longer than {} minutes and was stopped", LIMIT.as_secs() / 60);
+        }
+        if !status.success() {
+            for l in &errors {
+                eprintln!("{name}: {l}");
+            }
+            bail!("{}", explain(&name, &errors));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        if let Err(e) = std::fs::remove_dir_all(&self.dir) {
+            eprintln!("vmpire-helper: cannot remove {}: {e}", self.dir.display());
+        }
+    }
+}
+
+/// `[   2.4] Performing "machine-id" ...`: machine-id.
+fn performing(line: &str) -> Option<&str> {
+    line.split_once("Performing \"")?.1.split_once('"').map(|x| x.0)
+}
+
+/// Reads a tool's output to its end, keeping the last few lines.
+fn last_lines(r: impl Read, mut each: impl FnMut(&str)) -> Vec<String> {
+    let mut keep = std::collections::VecDeque::new();
+    let mut r = BufReader::new(r);
+    let mut line = Vec::new();
+    // (a line without an end must not fill the memory)
+    while r.by_ref().take(8192).read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+        let l: String = String::from_utf8_lossy(&line).chars().filter(|c| !c.is_control()).collect();
+        each(&l);
+        if !l.trim().is_empty() {
+            keep.push_back(l.trim().to_string());
+        }
+        if keep.len() > 12 {
+            keep.pop_front();
+        }
+        line.clear();
+    }
+    keep.into()
+}
+
+/// A tool's failure, in a sentence.
+fn explain(name: &str, errors: &[String]) -> String {
+    let all = errors.join(" ");
+    if all.contains("no operating systems were found") {
+        return "no operating system was found on its disks (is one installed, or are they encrypted?)".into();
+    }
+    if let Some(fs) = all.split_once("unknown filesystem type '").and_then(|(_, r)| r.split_once('\'')).map(|x| x.0) {
+        return format!("this host cannot read the guest's file system ({fs}){}", if fs == "btrfs" { ": Enterprise Linux hosts have no Btrfs" } else { "" });
+    }
+    // the first line that says what is wrong; the rest is how to report it
+    let prefix = format!("{name}: error: ");
+    let line = errors.iter().find_map(|l| l.strip_prefix(&prefix)).or(errors.last().map(String::as_str)).unwrap_or("it did not say why");
+    format!("{name}: {line}")
+}
+
+/// The socket systemd opened for this process, if it did.
+pub fn from_systemd() -> Option<UnixListener> {
+    let var = |v: &str| std::env::var(v).ok()?.parse::<u32>().ok();
+    if var("LISTEN_PID")? != std::process::id() || var("LISTEN_FDS")? != 1 {
+        return None;
+    }
+    // SAFETY: systemd passes the socket as descriptor 3, which nothing else uses.
+    unsafe {
+        libc::fcntl(3, libc::F_SETFD, libc::FD_CLOEXEC);
+        Some(UnixListener::from_raw_fd(3))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requests() {
+        let r = Request::Generalize { images: vec![Image { pool: "vmpire-templates".into(), volume: "a-vda.qcow2".into() }], keep: vec![Keep::Ssh] };
+        let t = serde_json::to_string(&r).unwrap();
+        assert_eq!(t, r#"{"generalize":{"images":[{"pool":"vmpire-templates","volume":"a-vda.qcow2"}],"keep":["ssh"]}}"#);
+        assert_eq!(serde_json::from_str::<Request>(&t).unwrap(), r);
+        for bad in [r#"{"generalize":{"images":[],"keep":["--script"]}}"#, r#"{"run":"x"}"#, r#"{"generalize":{"images":[],"keep":[],"path":"/x"}}"#, "x"] {
+            assert!(serde_json::from_str::<Request>(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn what_is_cleared() {
+        assert_eq!(operations(&[]), "defaults,-customize");
+        assert_eq!(operations(&[Keep::Jobs, Keep::Ssh]), "defaults,-customize,-ssh-userdir,-cron-spool");
+        assert_eq!(performing("[   2.4] Performing \"machine-id\" ..."), Some("machine-id"));
+        assert_eq!(performing("[   2.4] SELinux relabelling"), None);
+    }
+
+    #[test]
+    fn only_images_alone() {
+        let v = |inner: &str| format!("<volume type='file'><name>a</name><target><path>/t/a</path><format type='qcow2'/></target>{inner}</volume>");
+        assert!(alone(&v("")).is_ok() && alone(&v("<backingStore/>")).is_ok());
+        assert!(alone(&v("<backingStore><path>/t/b</path></backingStore>")).is_err());
+        assert!(alone(&v("").replace("qcow2", "raw")).is_err());
+        assert!(names(&v("<backingStore><path>/t/b</path></backingStore>"), "/t/b") && !names(&v(""), "/t/b"));
+        assert!(names("<domain><disk><source file='/t/b'/></disk></domain>", "/t/b"));
+    }
+
+    #[test]
+    fn failures() {
+        let l = |s: &str| s.lines().map(String::from).collect::<Vec<_>>();
+        assert!(explain("virt-sysprep", &l("virt-sysprep: error: no operating systems were found in the guest image")).contains("no operating system was found"));
+        assert_eq!(explain("virt-sysprep", &l("x\nvirt-sysprep: error: disk broke\nIf reporting bugs, run")), "virt-sysprep: disk broke");
+        assert!(explain("virt-customize", &l("virt-customize: error: libguestfs error: mount: /tmp/x: unknown filesystem type 'btrfs'.")).starts_with("this host cannot read the guest's file system (btrfs): Ent"));
+        assert_eq!(last_lines("a\n\nb\x1b[0m\n".as_bytes(), |_| {}), ["a", "b[0m"]);
+    }
+
+    #[test]
+    fn strangers_and_nonsense_are_refused() {
+        let (mut a, b) = UnixStream::pair().unwrap();
+        let me = unsafe { libc::geteuid() };
+        let s = |client| Service { hv: Hypervisor::new("test:///default"), tools: None, client, turn: Mutex::new(()) };
+        if me != 0 {
+            s(me + 1).answer(b);
+            let mut t = String::new();
+            a.read_to_string(&mut t).unwrap();
+            assert!(t.contains("may not ask"), "{t}");
+        }
+        let (mut a, b) = UnixStream::pair().unwrap();
+        a.write_all(b"{\"generalize\":{\"images\":[{\"pool\":\"default\",\"volume\":\"x\"}],\"keep\":[]}}\n").unwrap();
+        s(me).answer(b);
+        let mut t = String::new();
+        a.read_to_string(&mut t).unwrap();
+        assert!(t.contains("not one of VMpire's template stores"), "{t}");
+    }
+}

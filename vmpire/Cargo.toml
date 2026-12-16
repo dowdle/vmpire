@@ -13,6 +13,10 @@ path = "src/bin/vmpired.rs"
 name = "vmpire-admin"
 path = "src/bin/vmpire-admin.rs"
 
+[[bin]]
+name = "vmpire-helper"
+path = "src/bin/vmpire-helper.rs"
+
 [dependencies]
 anyhow = "1"
 argon2 = "0.5"

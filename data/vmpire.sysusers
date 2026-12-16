@@ -1,3 +1,5 @@
 # The account vmpired runs as; the libvirt group lets it manage VMs.
 u vmpire - "VMpire virtual machine manager" /var/lib/vmpire -
 m vmpire libvirt
+# The tools that open VMs' disks run as this one, which may do nothing else.
+u vmpire-tools - "VMpire's disk tools" - -

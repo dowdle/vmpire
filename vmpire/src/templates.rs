@@ -5,6 +5,7 @@
 use crate::accounts::User;
 use crate::db::now;
 use crate::edit::{child, devices, disk_target, is, splice};
+use crate::helper::{Helper, Image, Keep, Request};
 use crate::hv::{Hypervisor, err, summary};
 use crate::storage::{disk_files, is_images_pool, is_templates_pool, known_pools};
 use crate::spec::{esc, valid_vm_name};
@@ -28,6 +29,14 @@ pub struct Template {
     pub created_by: Option<String>,
     pub created_by_id: Option<i64>,
     pub created_at: i64,
+}
+
+/// VMpire's OS kind of a VM, as its definition says ("other" if it does not).
+pub fn os_kind(domain_xml: &str) -> String {
+    Document::parse(domain_xml)
+        .ok()
+        .and_then(|d| d.descendants().find(|n| n.tag_name().name() == "os" && n.tag_name().namespace().is_some()).and_then(|n| n.text().map(String::from)))
+        .unwrap_or_else(|| "other".into())
 }
 
 /// What the Templates page shows of one.
@@ -213,7 +222,8 @@ impl Hypervisor {
     /// the template's definition. A clone's disks are merged with its
     /// template's images, so the new template stands alone. Nothing changes for the VM yet: finish
     /// with `retire_vm`, or `discard` if the template cannot be recorded.
-    pub fn make_template(&self, uuid: &str, name: &str, templates: &str) -> Result<Made> {
+    /// With `generalize`, the helper service clears the copy's identity.
+    pub fn make_template(&self, uuid: &str, name: &str, templates: &str, generalize: Option<(&Helper, Vec<Keep>)>) -> Result<Made> {
         if !valid_vm_name(name) {
             bail!("template names may use letters, digits and . _ - (up to 64, not starting with . or -)");
         }
@@ -279,7 +289,12 @@ impl Hypervisor {
                     }
                 }
             }
-            let txml = match template_xml(&xml, name, &bases) {
+            let generalized = generalize.map_or(Ok(String::new()), |(helper, keep)| {
+                let images = sources.iter().map(|s| Image { pool: templates.into(), volume: s.3.clone() }).collect();
+                self.set_job(uuid, "generalizing the new template");
+                helper.ask(&Request::Generalize { images, keep }, |_| {}).context("cannot generalize the template")
+            });
+            let txml = match generalized.and_then(|_| template_xml(&xml, name, &bases)) {
                 Ok(x) => x,
                 Err(e) => {
                     for m in made {
@@ -288,12 +303,7 @@ impl Hypervisor {
                     return Err(e);
                 }
             };
-            let os = Document::parse(&xml)?
-                .descendants()
-                .find(|n| n.tag_name().name() == "os" && n.tag_name().namespace().is_some())
-                .and_then(|n| n.text())
-                .unwrap_or("other")
-                .to_string();
+            let os = os_kind(&xml);
             Ok(Made {
                 template: Template {
                     id: 0,

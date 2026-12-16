@@ -251,6 +251,13 @@ impl Hypervisor {
         }
     }
 
+    /// What a VM's job is at now.
+    pub(crate) fn set_job(&self, key: &str, what: &str) {
+        if let Some(j) = self.jobs().0.get_mut(&key.to_ascii_lowercase()) {
+            j.what = what.into();
+        }
+    }
+
     fn set_percent(&self, key: &str, n: u64) {
         if let Some(j) = self.jobs().0.get_mut(&key.to_ascii_lowercase()) {
             j.progress = Progress::Percent(n);

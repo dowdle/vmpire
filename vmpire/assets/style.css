@@ -144,6 +144,11 @@ form.form label > input:not([type=checkbox]), form.form label > select { min-wid
 .template-zone label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
 .template-zone input { font: inherit; color: var(--ink); padding: 6px 9px; border: 1px solid var(--line); border-radius: 6px; width: 220px; }
 .template-zone .muted { font-size: 13px; align-self: center; }
+.template-zone p { margin: 0; flex-basis: 100%; }
+.template-zone fieldset { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; border: 0; padding: 0; margin: 0; }
+.template-zone fieldset label.check { display: flex; align-items: center; gap: 8px; }
+.template-zone fieldset label.check:first-child { flex-basis: 100%; color: var(--ink); font-size: 14px; }
+.template-zone fieldset input { width: auto; }
 .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 form.form h2 { margin: 0; }
 h2.or { font-size: 15px; color: var(--muted); font-weight: 600; margin: 28px 0 10px; }

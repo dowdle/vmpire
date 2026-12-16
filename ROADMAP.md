@@ -266,13 +266,15 @@ user manages the VMs they create and may upload ISO images.
      of 2.2 GiB, at the same speed.
    - **Simulated use** of a pool's VMs, to try out a host before people
      use it: the command `vmpire-simulate-use`.
+     To do: Bash completion for it, as `vmpire-admin` has (commands,
+     options, load levels, names of pools and VMs).
 
 ## Stage 6: guest preparation
 
 What until now is done by hand on the host with `virt-sysprep`,
 `virt-customize` and `qemu-img`, from the web pages.
 
-1. **Helper service.** The web service has no access to the VMs' disks,
+1. **Helper service** (built; being tested). The web service has no access to the VMs' disks,
    so a small separate service with the rights to them runs the tools.
    It takes only a VM, template or uploaded image and settings from a
    fixed list, never a path or command line, and only while the VM is shut off. Scripts
@@ -281,7 +283,8 @@ What until now is done by hand on the host with `virt-sysprep`,
    - The tools (`guestfs-tools`) are recommended by the packages, not required; without them the page says what to
      install.
 
-2. **Generalize while making a template** (Linux guests): on by
+2. **Generalize while making a template** (Linux guests; built, being
+   tested): on by
    default, done to the template's copy of the disks, so a VM that is
    kept stays as it was. It clears the machine ID, SSH host keys,
    logs, DHCP leases and the rest of what `virt-sysprep` removes,

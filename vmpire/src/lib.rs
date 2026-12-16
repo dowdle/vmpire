@@ -8,6 +8,7 @@ pub mod db;
 pub mod desktop;
 pub mod edit;
 pub mod groups;
+pub mod helper;
 pub mod hv;
 pub mod service_user;
 pub mod spec;

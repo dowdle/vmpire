@@ -242,6 +242,14 @@ impl Hypervisor {
         })
     }
 
+    /// VMpire's OS kind of a VM.
+    pub fn os_kind(&self, uuid: &str) -> Result<String> {
+        self.with(|c| {
+            let d = c.lookup_domain_by_uuid_string(uuid).map_err(|_| anyhow!("no such VM"))?;
+            Ok(crate::templates::os_kind(&d.xml_desc(sys::VIR_DOMAIN_XML_INACTIVE).map_err(err)?))
+        })
+    }
+
     pub fn act(&self, uuid: &str, action: Action) -> Result<()> {
         if action == Action::Start {
             self.not_busy(uuid)?;

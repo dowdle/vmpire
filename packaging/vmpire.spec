@@ -37,6 +37,8 @@ Recommends:     passt
 Recommends:     firewalld-filesystem
 # vmpire-admin storage add labels folders for SELinux
 Recommends:     policycoreutils-python-utils
+# virt-sysprep and virt-customize, which vmpire-helper runs
+Recommends:     guestfs-tools
 # vmpire-simulate-use logs in to the VMs
 Recommends:     openssh-clients
 %{?systemd_requires}
@@ -75,7 +77,7 @@ cargo test --release --frozen --offline
 # (Newer rpm makes the user from the sysusers file itself; this covers older.)
 systemd-sysusers %{_sysusersdir}/vmpire.conf >/dev/null 2>&1 || :
 systemd-tmpfiles --create %{_tmpfilesdir}/vmpire.conf >/dev/null 2>&1 || :
-%systemd_post vmpired.service
+%systemd_post vmpired.service vmpire-helper.socket vmpire-helper.service
 %if 0%{?rhel}
 # libvirt does not notice QEMU modules installed after it last looked at
 # QEMU (the virtio display above): make it look again. Restarting
@@ -85,10 +87,11 @@ systemctl try-restart virtqemud.service libvirtd.service >/dev/null 2>&1 || :
 %endif
 
 %preun
-%systemd_preun vmpired.service
+%systemd_preun vmpired.service vmpire-helper.socket vmpire-helper.service
 
 %postun
 %systemd_postun_with_restart vmpired.service
+%systemd_postun vmpire-helper.socket vmpire-helper.service
 
 %files
 %license LICENSE vmpire/assets/htmx-LICENSE
@@ -99,6 +102,9 @@ systemctl try-restart virtqemud.service libvirtd.service >/dev/null 2>&1 || :
 %{_bindir}/vmpire-simulate-use
 %{_datadir}/bash-completion/completions/vmpire-admin
 %{_unitdir}/vmpired.service
+%{_unitdir}/vmpire-helper.service
+%{_unitdir}/vmpire-helper.socket
+%{_libexecdir}/vmpire-helper
 %{_sysusersdir}/vmpire.conf
 %{_tmpfilesdir}/vmpire.conf
 %dir %{_prefix}/lib/firewalld

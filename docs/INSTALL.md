@@ -178,10 +178,19 @@ share its identity:
 - **Windows:** run `C:\Windows\System32\Sysprep\sysprep.exe /generalize
   /oobe /shutdown` inside the VM. It shuts down when done; then make the
   template. Each copy runs Windows' first-start setup.
-- **Linux:** shut the VM down and, on the host, run
-  `sudo virt-sysprep -d NAME --operations defaults,-customize` (package `guestfs-tools`); it clears the machine ID, SSH host keys, logs and
-  more. Without it, at least clear `/etc/machine-id` (empty the file) and
-  remove `/etc/ssh/ssh_host_*` inside the VM before shutting it down.
+- **Linux:** shut the VM down; VMpire generalizes the template's copy of
+  its disks while making the template (a box in the form, on for Linux
+  VMs). It needs `guestfs-tools` on the host, which the package
+  recommends, and the helper service below. Without them, clear
+  `/etc/machine-id` (empty the file) and remove `/etc/ssh/ssh_host_*`
+  inside the VM before shutting it down, or run
+  `sudo virt-sysprep -d NAME --operations defaults,-customize` on the host.
+
+The work on disks is done by `vmpire-helper`, a service of its own that
+systemd starts when it is needed (`vmpire-helper.socket`, which starts with
+`vmpired`) and that ends two minutes after. It runs as root, but the tools
+that open the disks run as `vmpire-tools`, an account without rights. What
+it does is in `journalctl -u vmpire-helper`.
 
 A template keeps the VM's hardware (CPUs, memory, firmware, TPM, disk and
 network card models); each VM made from it gets its own UUID, MAC

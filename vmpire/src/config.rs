@@ -36,6 +36,8 @@ pub struct Config {
     pub templates_dir: PathBuf,
     /// The system's noVNC, for the console.
     pub novnc_dir: PathBuf,
+    /// Where the helper service listens (systemd's socket unit says the same).
+    pub helper_socket: PathBuf,
     /// A certificate and key to use instead of the self-signed one (PEM).
     pub certificate: Option<PathBuf>,
     pub key: Option<PathBuf>,
@@ -58,6 +60,7 @@ impl Default for Config {
             iso_dir: "/var/lib/libvirt/images/vmpire-iso".into(),
             templates_dir: "/var/lib/libvirt/images/vmpire-templates".into(),
             novnc_dir: "/usr/share/novnc".into(),
+            helper_socket: crate::helper::SOCKET.into(),
             certificate: None,
             key: None,
         }
@@ -134,6 +137,7 @@ impl Config {
                 "iso_dir" => c.iso_dir = v.into(),
                 "templates_dir" => c.templates_dir = v.into(),
                 "novnc_dir" => c.novnc_dir = v.into(),
+                "helper_socket" => c.helper_socket = v.into(),
                 "certificate" => c.certificate = Some(v.into()),
                 "key" => c.key = Some(v.into()),
                 _ => bail!("line {}: unknown setting {k}", n + 1),

@@ -999,19 +999,15 @@ clones handed out together.
 
 Install and set up the VM as every copy should be: updates, software,
 Entanglement for desktops ([section 9.1](#91-entanglement-in-a-vm-or-template)),
-the guest agent. Then **generalize** it, or every copy will share its
-identity (machine ID, SSH host keys, Windows' security identifier):
+the guest agent. Every copy must then get an identity of its own (machine
+ID, SSH host keys, Windows' security identifier), so the template is
+**generalized**:
 
+- **Linux:** VMpire does it while it makes the template
+  ([section 6.2](#62-making-a-template)). Just shut the VM down.
 - **Windows:** run `C:\Windows\System32\Sysprep\sysprep.exe /generalize
   /oobe /shutdown` inside the VM. It shuts down when it is done. Each copy
   runs Windows' first-start setup.
-- **Linux:** shut the VM down and, on the host, run
-  `sudo virt-sysprep -d NAME --operations defaults,-customize` (package
-  `guestfs-tools`). It clears the machine ID, SSH
-  host keys, logs and more. (Without `--operations`, newer versions write
-  a new machine ID at the end, which every copy would then share.) Without it, at least empty `/etc/machine-id` and remove
-  `/etc/ssh/ssh_host_*` inside the VM before shutting it down. A
-  cloud-init image can use `sudo cloud-init clean --logs --machine-id`.
 
 ### 6.2 Making a template
 
@@ -1024,11 +1020,30 @@ On the shut-off VM's page, type a **Template name** and click one of:
 
 ![Making a template from a shut-off VM](images/make-template.png)
 
+**Generalize the template**, on for Linux VMs, clears what the copies must
+not share: the machine ID and SSH host keys (each copy makes new ones when
+it first starts), logs, command histories, DHCP leases, mail and temporary
+files, a Red Hat subscription, and the rest of what `virt-sysprep` removes.
+Accounts, passwords and installed software stay. These go too, unless you
+tick them under **Keep**:
+
+- **users' .ssh folders:** their keys, and who may log in with a key;
+- **network connections** stored by NetworkManager, such as a fixed
+  address, which copies should not share;
+- **users' cron jobs.**
+
+It is done to the template's copy of the disks, in a few seconds; a VM you
+keep stays as it was. It needs the package `guestfs-tools` on the host,
+which is normally installed along with VMpire; without it the page says so.
+Encrypted disks cannot be generalized, nor guests on Btrfs (Fedora's
+usual choice) on an Enterprise Linux host, whose kernel cannot read it:
+untick the box, and do it by hand inside the VM (empty `/etc/machine-id`,
+remove `/etc/ssh/ssh_host_*`) before shutting it down.
+
 VMpire copies the VM's disks into the template store as read-only base
 images (compacting them on the way). The template keeps the VM's
 hardware: CPUs and their type, memory, firmware, TPM, disk and network
-card models, and whether it has a CD drive. A VM you keep was
-generalized too: it makes itself a new identity at its next start.
+card models, and whether it has a CD drive.
 
 Administrators can do this with any VM; users who can create VMs, with
 VMs they manage. The **Templates** page lists the templates, their
@@ -1479,4 +1494,10 @@ and only while someone looks at the dashboard or a pool.
 - vmpired runs as an ordinary user with a systemd sandbox. Its power over
   VMs comes from the `libvirt` group: treat the VMpire administrator
   accounts as having full control of the host's VMs.
-- VMpire does not run commands inside guests.
+- VMpire does not run commands inside running guests.
+- Work on the disks of shut-off VMs is done by a service of its own,
+  `vmpire-helper`, which starts when it is needed. It takes only a short
+  list of requests from vmpired, on images it looks up itself, never a path
+  or a command. The tools that open a guest's disks (`guestfs-tools`) run
+  in a small VM, as an account without rights (`vmpire-tools`) that owns
+  only those images while it works on them.

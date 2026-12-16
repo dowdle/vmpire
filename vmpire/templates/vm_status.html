@@ -13,7 +13,12 @@
   {% if storages.len() > 1 %}<label>Keep it in <select name="storage">{% for l in storages %}<option value="{{ l.0 }}">{{ l.1 }}</option>{% endfor %}</select></label>{% endif %}
   <button class="btn" type="submit" hx-post="/vms/{{ vm.uuid }}/template" hx-vals='{"keep": "yes"}' hx-target="#vm-status" hx-swap="outerHTML" hx-disabled-elt=".template-zone button">Make a template, keep the VM</button>
   <button class="btn" type="submit" hx-post="/vms/{{ vm.uuid }}/template" hx-target="#vm-status" hx-swap="outerHTML" hx-disabled-elt=".template-zone button" hx-confirm="Turn {{ vm.name }} into a template? The VM itself goes away: its disks become the template's read-only base images.">Turn the VM into a template</button>
-  <span class="muted">Generalize the guest first (Windows: sysprep; Linux: virt-sysprep).</span>
+  {% if windows %}<p class="muted">Run sysprep inside Windows first, or every copy has the same identity.</p>
+  {% else if let Some(why) = no_helper %}<p class="muted">Generalize a Linux guest first (virt-sysprep), or {{ why }}.</p>
+  {% else %}<fieldset>
+    <label class="check"><input type="checkbox" name="generalize" value="yes"{% if linux %} checked{% endif %}> Generalize the template (Linux): each copy makes its own machine ID and SSH host keys; logs, histories and leases go</label>
+    <span class="muted">Keep:</span>{% for k in crate::helper::Keep::ALL %} <label class="check"><input type="checkbox" name="{{ k.slug() }}" value="yes"> {{ k.label() }}</label>{% endfor %}
+  </fieldset>{% endif %}
 </form>
 {% endif %}
 {% if manage && !vm.state.is_active() %}

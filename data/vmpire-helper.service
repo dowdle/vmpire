@@ -1,0 +1,39 @@
+[Unit]
+Description=VMpire's helper service (work on VMs' disks)
+Documentation=file:///usr/share/doc/vmpire/INSTALL.md
+Requires=vmpire-helper.socket
+After=vmpire-helper.socket virtqemud.service virtstoraged.service
+
+# Started when the web service asks for something, gone when it is done. It
+# runs as root for the disks of shut-off VMs, which belong to root. The tools
+# that open them (guestfs-tools) run as vmpire-tools, without any rights.
+[Service]
+Type=simple
+ExecStart=/usr/libexec/vmpire-helper
+CacheDirectory=vmpire-helper
+CacheDirectoryMode=0711
+UMask=0077
+
+NoNewPrivileges=yes
+# Lend an image to vmpire-tools and take it back; become vmpire-tools; stop it.
+CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID CAP_KILL
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+DevicePolicy=closed
+DeviceAllow=/dev/kvm rw
+ProtectKernelTunables=yes
+# Not ProtectKernelModules: it hides /usr/lib/modules, from which the tools
+# take the kernel of their small VM. Loading modules is refused here instead.
+SystemCallFilter=~@module @reboot @swap
+SystemCallErrorNumber=EPERM
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+# Not RestrictSUIDSGID: the tools' small VM is unpacked with such files.
+LockPersonality=yes
+SystemCallArchitectures=native
