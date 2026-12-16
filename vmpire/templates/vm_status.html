@@ -1,4 +1,4 @@
-<div id="vm-status" hx-get="/vms/{{ vm.uuid }}/status?was={{ vm.state.slug() }}" hx-trigger="every 3s" hx-swap="outerHTML">
+<div id="vm-status" hx-get="/vms/{{ vm.uuid }}/status?was={{ self.was() }}" hx-trigger="every 3s" hx-swap="outerHTML">
 {% if let Some(e) = error %}<div class="notice error">{{ e }}</div>{% endif %}
 <div class="statusbar">
   <span class="badge big {{ vm.state.class() }}">{{ vm.state.label() }}</span>

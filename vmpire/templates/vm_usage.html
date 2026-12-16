@@ -1,0 +1,12 @@
+{% import "graph.html" as draw %}
+<section class="panel" id="vm-usage" hx-get="/vms/{{ vm.uuid }}/usage?range={{ range.slug() }}" hx-trigger="every 10s" hx-swap="outerHTML">
+  <div class="panelhead"><h2>Use</h2>{% call draw::ranges(range, "/vms/{}/usage"|format(vm.uuid), "#vm-usage") %}</div>
+  {% if let Some(p) = vm.now %}<dl class="facts now">
+    <dt>CPU</dt><dd>{{ p.cpu_label() }} of {{ vm.vcpus }} CPU{% if vm.vcpus != 1 %}s{% endif %}</dd>
+    <dt>Memory</dt><dd>{{ p.mem_label() }} of the host's, {{ self.given() }} given</dd>
+    <dt>Disks</dt><dd>read {{ p.rate_label(p.read) }}, written {{ p.rate_label(p.written) }}</dd>
+    <dt>Network</dt><dd>{% if !vm.counted %}<span class="muted">not counted: it has no network card, or only a user-mode (passt) one</span>{% else %}in {{ p.rate_label(p.net_in) }}, out {{ p.rate_label(p.net_out) }}{% endif %}</dd>
+  </dl>{% else if vm.state.is_active() %}<p class="muted">Measuring…</p>{% else %}<p class="muted">The VM is not running.</p>{% endif %}
+  {% if let Some(open) = open %}<p>{% if open.is_empty() %}<span class="muted">Nobody has its console or desktop open.</span>{% else %}Open now: {% for o in open %}{{ o.what }} by <strong>{{ o.user }}</strong>{% if admin %} from {{ o.address }}{% endif %} since {{ self.when(o.since) }}{% if !loop.last %}; {% endif %}{% endfor %}.{% endif %}</p>{% endif %}
+  <div class="graphs">{% for g in graphs %}{% call draw::graph(g, range.start()) %}{% endfor %}</div>
+</section>

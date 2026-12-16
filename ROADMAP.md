@@ -132,7 +132,7 @@ user manages the VMs they create and may upload ISO images.
    the VM into one. VMpire always copied the VM's disks into the
    template store, but then deleted the VM.
 
-4. **Dashboard.** The page administrators land on after logging in: the
+4. **Dashboard** (done). The page administrators land on after logging in: the
    state of the host and its VMs at a glance, updating by itself. Users
    still land on their VMs.
    - **Host:** CPU use and load, memory (used, and promised to running
@@ -188,7 +188,7 @@ user manages the VMs they create and may upload ISO images.
      runs low on space.
    - ISO images stay in one folder (`iso_dir`).
 
-6. **Current activity.** A section of the dashboard, updating by itself:
+6. **Current activity** (done). A section of the dashboard, updating by itself:
    who is doing what now.
    - **Web interface:** who is logged in to VMpire, from which address,
      since when and last active; administrators can end a login.

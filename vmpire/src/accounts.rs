@@ -276,6 +276,46 @@ pub fn session(db: &Connection, token: &str) -> Result<Option<Session>> {
     Ok(Some(Session { user, csrf, address: String::new() }))
 }
 
+/// Marks a session used by its user (not only by a page updating itself).
+pub fn touch(db: &Connection, token: &str, address: &str) -> Result<()> {
+    db.execute("UPDATE sessions SET active_at = ?1, address = ?2 WHERE token_hash = ?3", params![now(), address, token_hash(token)])?;
+    Ok(())
+}
+
+/// A login to the web pages that has not ended.
+#[derive(Debug, Clone)]
+pub struct Login {
+    /// For ending it: says nothing about the cookie.
+    pub id: i64,
+    pub username: String,
+    pub address: String,
+    pub since: i64,
+    pub active: i64,
+    /// The session with the token asked about.
+    pub own: bool,
+}
+
+pub fn logins(db: &Connection, own: &str) -> Result<Vec<Login>> {
+    let mut st = db.prepare(
+        "SELECT s.rowid, u.username, s.address, s.created_at, max(s.active_at, s.created_at), s.token_hash = ?1
+         FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.last_seen >= ?2 ORDER BY 5 DESC",
+    )?;
+    let row = |r: &rusqlite::Row| Ok(Login { id: r.get(0)?, username: r.get(1)?, address: r.get(2)?, since: r.get(3)?, active: r.get(4)?, own: r.get(5)? });
+    let out = st.query_map(params![token_hash(own), now() - IDLE_LIMIT], row)?.collect::<rusqlite::Result<_>>()?;
+    Ok(out)
+}
+
+/// Ends a login; returns whose it was. (`since` makes sure it is the one
+/// that was shown.)
+pub fn end_login(db: &Connection, id: i64, since: i64) -> Result<String> {
+    let name: Option<String> = db
+        .query_row("SELECT u.username FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.rowid = ?1 AND s.created_at = ?2", params![id, since], |r| r.get(0))
+        .optional()?;
+    let Some(name) = name else { bail!("that login has ended already") };
+    db.execute("DELETE FROM sessions WHERE rowid = ?1", params![id])?;
+    Ok(name)
+}
+
 pub fn logout(db: &Connection, token: &str) -> Result<()> {
     db.execute("DELETE FROM sessions WHERE token_hash = ?1", params![token_hash(token)])?;
     Ok(())
@@ -298,6 +338,12 @@ mod tests {
         let s = session(&db, &tok).unwrap().unwrap();
         assert_eq!(s.user.username, "alice");
         assert!(session(&db, "not-a-token").unwrap().is_none());
+        touch(&db, &tok, "192.0.2.7").unwrap();
+        let l = logins(&db, &tok).unwrap();
+        assert_eq!((l.len(), l[0].address.as_str(), l[0].own), (1, "192.0.2.7", true));
+        assert!(end_login(&db, l[0].id, l[0].since - 1).is_err(), "another login");
+        let other = login(&db, &l[0].username, "PW").unwrap();
+        assert!(other.is_none());
         set_password(&db, "alice", "battery staple").unwrap();
         assert!(session(&db, &tok).unwrap().is_none(), "new password ends sessions");
         let tok = login(&db, "alice", "battery staple").unwrap().unwrap();

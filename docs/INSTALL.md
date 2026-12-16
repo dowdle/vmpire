@@ -96,9 +96,9 @@ against the one the server shows:
 ## Storage locations
 
 VM disks and templates can be kept on more disks than the one with
-`/var/lib/libvirt/images`. Format the disk (ext4, XFS or Btrfs), mount it
-with a line in `/etc/fstab` (the option `nofail` lets the host start
-without it), and run:
+`/var/lib/libvirt/images`: in an empty or new folder on any mounted ext4,
+XFS or Btrfs disk, which may have other files on it. (For the mount in
+`/etc/fstab`, the option `nofail` lets the host start without the disk.)
 
 ```
 sudo vmpire-admin storage add big /srv/vms

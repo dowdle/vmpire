@@ -1,0 +1,4 @@
+<section class="panel" id="dash-log" hx-get="/dashboard/log" hx-trigger="every 10s" hx-swap="outerHTML"><div class="panelhead"><h2>Latest activity</h2><a href="/log">All of the log</a></div>
+    {% if log.is_empty() %}<p class="muted">Nothing has been logged yet.</p>{% else %}
+    <table class="list log"><tbody>{% for e in log %}<tr><td class="time">{{ e.time() }}</td><td>{{ e.user }}</td><td>{{ e.what }}{% if !e.ok %} <span class="badge crashed">failed</span>{% endif %}{% if e.times > 1 %} × {{ e.times }}{% endif %}</td><td>{{ e.object }}</td><td class="detail">{{ e.detail }}</td></tr>{% endfor %}</tbody></table>{% endif %}
+  </section>

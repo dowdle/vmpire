@@ -45,6 +45,19 @@ impl VmState {
         }
     }
 
+    /// From libvirt's number (virDomainState).
+    pub(crate) fn from_number(n: u32) -> VmState {
+        match n {
+            1 | 2 => VmState::Running,
+            3 => VmState::Paused,
+            4 => VmState::ShuttingDown,
+            5 => VmState::ShutOff,
+            6 => VmState::Crashed,
+            7 => VmState::Suspended,
+            _ => VmState::Other,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             VmState::Running => "running",

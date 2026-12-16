@@ -4,6 +4,7 @@
   <p class="crumbs"><a href="/vms">Virtual machines</a> /</p>
   <h1>{{ name }}</h1>
   {{ status|safe }}
+  <section class="panel" id="vm-usage" hx-get="/vms/{{ uuid }}/usage" hx-trigger="load, every 5s" hx-swap="outerHTML"><h2>Use</h2><p class="muted">Looking…</p></section>
   <section class="panel" id="vm-reach" hx-get="/vms/{{ uuid }}/reach" hx-trigger="load" hx-swap="outerHTML"><h2>Ways in</h2><p class="muted">Looking…</p></section>
   <section class="panel" id="vm-guest" hx-get="/vms/{{ uuid }}/guest" hx-trigger="load" hx-swap="outerHTML"><h2>Guest</h2><p class="muted">Asking the guest…</p></section>
   {{ hw|safe }}

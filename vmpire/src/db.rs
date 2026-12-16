@@ -132,6 +132,23 @@ const SCHEMA: &[&str] = &[
     );
     CREATE INDEX activity_at ON activity (at);
     CREATE INDEX activity_vm ON activity (vm_uuid);",
+    // version 10: averages of what the host and VMs use (mem: bytes in use,
+    // also of a storage location; secs: how long it ran), and who is where
+    "CREATE TABLE metrics (
+        series TEXT NOT NULL,
+        step INTEGER NOT NULL,
+        at INTEGER NOT NULL,
+        cpu REAL NOT NULL,
+        mem REAL NOT NULL,
+        net_in REAL NOT NULL,
+        net_out REAL NOT NULL,
+        disk_read REAL NOT NULL,
+        disk_written REAL NOT NULL,
+        secs INTEGER NOT NULL,
+        PRIMARY KEY (series, step, at)
+    ) WITHOUT ROWID;
+    ALTER TABLE sessions ADD COLUMN address TEXT NOT NULL DEFAULT '';
+    ALTER TABLE sessions ADD COLUMN active_at INTEGER NOT NULL DEFAULT 0;",
 ];
 
 /// Opens (creating if needed) the database and brings its schema up to date.
@@ -147,14 +164,6 @@ pub fn open(path: &Path) -> Result<Connection> {
     }
     setup(&mut c)?;
     Ok(c)
-}
-
-#[cfg(test)]
-#[test]
-fn dates() {
-    assert_eq!(date(0), "1970-01-01");
-    assert_eq!(date(1_797_206_400), "2026-12-14");
-    assert_eq!(date(951_782_400), "2000-02-29");
 }
 
 pub fn open_memory() -> Result<Connection> {
@@ -176,19 +185,9 @@ fn setup(c: &mut Connection) -> Result<()> {
     Ok(())
 }
 
-/// A day as YYYY-MM-DD (UTC) for a Unix time.
+/// A day as YYYY-MM-DD, where the host is.
 pub fn date(t: i64) -> String {
-    // days since 1970-01-01 to a civil date (Howard Hinnant's algorithm)
-    let z = t.div_euclid(86400) + 719468;
-    let era = z.div_euclid(146097);
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    format!("{y:04}-{m:02}-{d:02}")
+    crate::log::local(t, c"%Y-%m-%d")
 }
 
 pub fn now() -> i64 {

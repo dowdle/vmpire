@@ -37,15 +37,18 @@ pub struct AppState {
     pub desktops: Option<crate::desktop::Desktops>,
     /// Who is connected to which VM now.
     pub live: Live,
+    pub metrics: Arc<crate::metrics::Metrics>,
+    pub people: Arc<crate::people::People>,
     /// How long the activity log goes back.
     pub log_days: u32,
 }
 
-type S = Arc<AppState>;
+pub(crate) type S = Arc<AppState>;
 
 pub fn router(state: S) -> Router {
     Router::new()
-        .route("/", get(|| async { Redirect::to("/vms") }))
+        .route("/", get(home))
+        .merge(crate::dash::routes())
         .route("/login", get(login_page).post(login))
         .route("/logout", post(logout))
         .route("/vms", get(vms_page))
@@ -67,6 +70,7 @@ pub fn router(state: S) -> Router {
         .route("/pools", get(pools_page))
         .route("/pools/new", post(pool_new))
         .route("/pools/{name}", get(pool_page))
+        .route("/pools/{name}/bulk", get(pool_bulk))
         .route("/pools/{name}/{op}", post(pool_op))
         .route("/templates/delete", post(template_delete))
         .route("/vms/{uuid}/{action}", post(vm_action))
@@ -100,6 +104,11 @@ pub fn router(state: S) -> Router {
         .with_state(state)
 }
 
+/// Administrators start with the dashboard, users with their VMs.
+async fn home(Auth(s): Auth) -> Redirect {
+    Redirect::to(if s.user.is_admin() { "/dashboard" } else { "/vms" })
+}
+
 async fn asset(kind: &'static str, body: impl IntoResponse) -> Response {
     ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "max-age=3600")], body).into_response()
 }
@@ -127,7 +136,7 @@ pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> anyhow::Resu
     tokio::task::spawn_blocking(f).await.map_err(|e| anyhow::anyhow!("{e}"))?
 }
 
-fn render(t: impl Template) -> Response {
+pub(crate) fn render(t: impl Template) -> Response {
     match t.render() {
         Ok(s) => Html(s).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("template error: {e}")).into_response(),
@@ -198,6 +207,56 @@ impl Act {
 /// each, and since when.
 #[derive(Default)]
 pub struct Live(Mutex<HashMap<(String, String, String, String), (u32, i64)>>);
+
+/// Someone's open console or desktop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Open {
+    pub user: String,
+    pub address: String,
+    pub what: &'static str,
+    pub vm: String,
+    pub since: i64,
+}
+
+impl Live {
+    /// All that are open, the newest first.
+    pub fn open(&self) -> Vec<Open> {
+        let live = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        let mut v: Vec<Open> = live
+            .iter()
+            .map(|((user, address, closed, vm), (_, since))| Open {
+                user: user.clone(),
+                address: address.clone(),
+                what: if closed.ends_with("desktop") { "desktop" } else { "console" },
+                vm: vm.clone(),
+                since: *since,
+            })
+            .collect();
+        v.sort_by(|a, b| b.since.cmp(&a.since).then_with(|| a.user.cmp(&b.user)));
+        v
+    }
+
+    /// Those of one VM.
+    pub fn on(&self, uuid: &str) -> Vec<Open> {
+        let mut v = self.open();
+        v.retain(|o| o.vm.eq_ignore_ascii_case(uuid));
+        v
+    }
+}
+
+/// What to be told before stopping VMs others have open: who, for those
+/// who may know, else only that someone does.
+fn in_use(open: &[Open], me: &str, names: bool) -> Option<String> {
+    let mut who: Vec<&str> = open.iter().filter(|o| o.user != me).map(|o| o.user.as_str()).collect();
+    who.sort_unstable();
+    who.dedup();
+    match who.len() {
+        0 => None,
+        _ if !names => Some("Someone else is connected to it now.".into()),
+        1 => Some(format!("{} is connected now.", who[0])),
+        _ => Some(format!("{} are connected now.", who.join(", "))),
+    }
+}
 
 /// An open console or desktop, until dropped. A second window, or another
 /// of a desktop page's connections, is part of the first.
@@ -398,6 +457,11 @@ impl FromRequestParts<S> for Auth {
             Ok(None) => return Err(to_login()),
             Err(e) => return Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response()),
         };
+        // (a page updating itself is not its user being active)
+        if parts.method != Method::GET || !htmx {
+            let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+            let _ = accounts::touch(&db, &token, &s.address);
+        }
         if parts.method != Method::GET && parts.method != Method::HEAD {
             let sent = parts.headers.get("x-csrf-token").and_then(|v| v.to_str().ok());
             if sent != Some(s.csrf.as_str()) {
@@ -431,6 +495,9 @@ async fn login(State(st): State<S>, ConnectInfo(addr): ConnectInfo<SocketAddr>, 
             let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
             let name = f.username.trim();
             let r = accounts::login(&db, name, &f.password);
+            if let Ok(Some(token)) = &r {
+                let _ = accounts::touch(&db, token, &peer(Some(&ConnectInfo(addr))));
+            }
             let known = accounts::get_user(&db, name).ok();
             let mut e = log::Entry {
                 user: known.map(|u| u.username).unwrap_or_else(|| log::UNKNOWN.into()),
@@ -458,7 +525,7 @@ async fn login(State(st): State<S>, ConnectInfo(addr): ConnectInfo<SocketAddr>, 
                 .http_only(true)
                 .same_site(SameSite::Strict)
                 .build();
-            (jar.add(c), Redirect::to("/vms")).into_response()
+            (jar.add(c), Redirect::to("/")).into_response()
         }
         Ok(None) => {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
@@ -491,7 +558,7 @@ pub struct Chrome {
     pub may_upload: bool,
 }
 
-async fn chrome(st: &S, s: Session, nav: &'static str) -> Chrome {
+pub(crate) async fn chrome(st: &S, s: Session, nav: &'static str) -> Chrome {
     let hv = st.hv.clone();
     let host = blocking(move || hv.host_name()).await.unwrap_or_else(|_| "this host".into());
     Chrome {
@@ -507,7 +574,7 @@ async fn chrome(st: &S, s: Session, nav: &'static str) -> Chrome {
 
 // ---- permissions ----
 
-fn denied() -> Response {
+pub(crate) fn denied() -> Response {
     (StatusCode::FORBIDDEN, Html(DENIED)).into_response()
 }
 
@@ -516,7 +583,7 @@ const DENIED: &str = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf
 <p>Your account cannot do that. <a href=\"/vms\">Back to your VMs</a></p></main></body></html>";
 
 /// The session's role on a VM, or a refusal.
-fn vm_role(st: &S, s: &Session, uuid: &str) -> Result<Role, Response> {
+pub(crate) fn vm_role(st: &S, s: &Session, uuid: &str) -> Result<Role, Response> {
     let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
     access::role(&db, &s.user, uuid).ok_or_else(denied)
 }
@@ -539,15 +606,25 @@ fn hx_redirect(to: &str) -> Response {
 struct Button {
     slug: &'static str,
     label: &'static str,
-    confirm: Option<&'static str>,
+    confirm: Option<String>,
     danger: bool,
 }
 
-fn buttons(vm: &VmSummary) -> Vec<Button> {
+/// The buttons for a VM, which warn if others are connected to it.
+fn buttons(st: &S, user: &User, role: Role, vm: &VmSummary) -> Vec<Button> {
+    let others = in_use(&st.live.on(&vm.uuid), &user.username, role.manages());
+    let confirm = |a: &Action| {
+        let stops = matches!(a, Action::Shutdown | Action::Reboot | Action::Pause | Action::ForceOff);
+        match (others.as_ref().filter(|_| stops), a.confirm()) {
+            (Some(o), Some(c)) => Some(format!("{o} {c}")),
+            (Some(o), None) => Some(format!("{o} {} {} anyway?", a.label(), vm.name)),
+            (None, c) => c.map(String::from),
+        }
+    };
     Action::ALL
         .iter()
         .filter(|a| vm.can(a))
-        .map(|a| Button { slug: a.slug(), label: a.label(), confirm: a.confirm(), danger: *a == Action::ForceOff })
+        .map(|a| Button { slug: a.slug(), label: a.label(), confirm: confirm(a), danger: *a == Action::ForceOff })
         .collect()
 }
 
@@ -585,7 +662,7 @@ async fn table(st: &S, user: &User, error: Option<String>) -> VmTable {
                 .into_iter()
                 .filter_map(|vm| {
                     let role = access::role(&db, user, &vm.uuid)?;
-                    Some(Row { buttons: buttons(&vm), vm, role: Some(role) })
+                    Some(Row { buttons: buttons(st, user, role, &vm), vm, role: Some(role) })
                 })
                 .collect();
             VmTable { rows, error, admin: user.is_admin() }
@@ -899,7 +976,7 @@ async fn status(st: &S, user: &User, role: Role, uuid: String, error: Option<Str
     let hv = st.hv.clone();
     let can_template = may_template(user, role);
     match blocking(move || hv.get(&uuid)).await {
-        Ok(vm) => Ok(VmStatus { buttons: buttons(&vm), vm, error, manage: role.manages(), can_template, storages: if can_template { location_choices(st, user) } else { vec![] } }),
+        Ok(vm) => Ok(VmStatus { buttons: buttons(st, user, role, &vm), vm, error, manage: role.manages(), can_template, storages: if can_template { location_choices(st, user) } else { vec![] } }),
         Err(_) => Err(hx_redirect("/vms")),
     }
 }
@@ -970,7 +1047,7 @@ async fn vm_page(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) -
         Err(_) => return Redirect::to("/vms").into_response(),
     };
     let status = VmStatus {
-        buttons: buttons(&hw.d.summary),
+        buttons: buttons(&st, &s.user, role, &hw.d.summary),
         vm: hw.d.summary.clone(),
         error: None,
         manage: role.manages(),
@@ -978,6 +1055,15 @@ async fn vm_page(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) -
         storages: hw.storages.clone(),
     };
     render(VmPage { c: chrome(&st, s, "vms").await, name: hw.d.summary.name.clone(), uuid: hw.d.summary.uuid.clone(), status, hw, access })
+}
+
+impl VmStatus {
+    /// What the page shows now; it is drawn again when this changes.
+    fn was(&self) -> String {
+        let warned = self.buttons.iter().filter_map(|b| b.confirm.as_deref()).collect::<String>();
+        let sum = warned.bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
+        format!("{}-{sum:x}", self.vm.state.slug())
+    }
 }
 
 #[derive(Deserialize)]
@@ -994,8 +1080,9 @@ async fn vm_status(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>,
     };
     match status(&st, &s.user, role, uuid, None).await {
         Ok(t) => {
-            let changed = q.was.as_deref().is_some_and(|w| w != t.vm.state.slug());
-            if q.was.is_some() && !changed {
+            let state = q.was.as_deref().and_then(|w| w.split('-').next());
+            let changed = state.is_some_and(|w| w != t.vm.state.slug());
+            if q.was.as_deref() == Some(t.was().as_str()) {
                 // nothing new: leave the page, and what is being typed in it
                 return StatusCode::NO_CONTENT.into_response();
             }
@@ -1807,9 +1894,50 @@ struct PoolBody {
     roles: [Role; 2],
     notice: Option<String>,
     error: Option<String>,
+    /// Who has its VMs open, for before stopping them.
+    others: Option<String>,
+}
+
+#[derive(Template)]
+#[template(path = "pool_bulk.html")]
+struct PoolBulk {
+    p: String,
+    others: Option<String>,
+}
+
+fn pool_others(st: &S, p: &crate::pools::Pool, me: &str) -> Option<String> {
+    let mut open = st.live.open();
+    open.retain(|o| p.vms.iter().any(|v| v.1.eq_ignore_ascii_case(&o.vm)));
+    in_use(&open, me, true)
+}
+
+#[derive(Deserialize)]
+struct BulkQuery {
+    #[serde(default)]
+    was: String,
+}
+
+/// The pool's buttons again, when who is connected has changed.
+async fn pool_bulk(State(st): State<S>, Auth(s): Auth, Path(name): Path<String>, Query(q): Query<BulkQuery>) -> Response {
+    if !s.user.is_admin() {
+        return denied();
+    }
+    let pool = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::pools::get(&db, &name)
+    };
+    let Ok(pool) = pool else { return StatusCode::NO_CONTENT.into_response() };
+    let others = pool_others(&st, &pool, &s.user.username);
+    if others.as_deref().unwrap_or_default() == q.was {
+        return StatusCode::NO_CONTENT.into_response();
+    }
+    render(PoolBulk { p: pool.name, others })
 }
 
 impl PoolBody {
+    fn bulk(&self) -> PoolBulk {
+        PoolBulk { p: self.pool.name.clone(), others: self.others.clone() }
+    }
     fn running(&self) -> usize {
         self.rows.iter().filter(|r| r.vm.as_ref().is_some_and(|v| v.state.is_active())).count()
     }
@@ -1967,7 +2095,7 @@ async fn pool_new(State(st): State<S>, Auth(s): Auth, Form(f): Form<PoolNewForm>
     }
 }
 
-async fn pool_body(st: &S, name: &str, notice: Option<String>, error: Option<String>) -> Result<PoolBody, Response> {
+async fn pool_body(st: &S, me: &str, name: &str, notice: Option<String>, error: Option<String>) -> Result<PoolBody, Response> {
     let r = {
         let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
         crate::pools::get(&db, name).map(|p| {
@@ -1995,14 +2123,15 @@ async fn pool_body(st: &S, name: &str, notice: Option<String>, error: Option<Str
     let hv = st.hv.clone();
     let p2 = pool.clone();
     let rows = blocking(move || Ok(rows_of(&hv, &p2))).await.unwrap_or_default();
-    Ok(PoolBody { pool, rows, list, users, groups, roles: Role::ALL, notice, error })
+    let others = pool_others(st, &pool, me);
+    Ok(PoolBody { others, pool, rows, list, users, groups, roles: Role::ALL, notice, error })
 }
 
 async fn pool_page(State(st): State<S>, Auth(s): Auth, Path(name): Path<String>) -> Response {
     if !s.user.is_admin() {
         return denied();
     }
-    match pool_body(&st, &name, None, None).await {
+    match pool_body(&st, &s.user.username, &name, None, None).await {
         Ok(body) => render(PoolPage { c: chrome(&st, s, "pools").await, body }),
         Err(r) => r,
     }
@@ -2163,7 +2292,7 @@ async fn pool_op(
         Ok((m, false)) => (Some(m), None),
         Err(e) => (None, Some(format!("{e:#}"))),
     };
-    match pool_body(&st, &name, notice, error).await {
+    match pool_body(&st, &s.user.username, &name, notice, error).await {
         Ok(b) => render(b),
         Err(r) => r,
     }
@@ -2606,6 +2735,7 @@ async fn console_ws(
     Auth(s): Auth,
     Path(uuid): Path<String>,
     headers: HeaderMap,
+    jar: CookieJar,
     ws: WebSocketUpgrade,
 ) -> Response {
     if !same_origin(&headers) {
@@ -2616,6 +2746,8 @@ async fn console_ws(
     }
     let act = Act::on_vm(&st, &s, "connection", "Open console", &uuid).await;
     let hv = st.hv.clone();
+    let vm = uuid.clone();
+    let token = jar.get(COOKIE).map(|c| c.value().to_string()).unwrap_or_default();
     let stream = match blocking(move || hv.open_console(&uuid)).await {
         Ok(s) => s,
         Err(e) => {
@@ -2629,7 +2761,8 @@ async fn console_ws(
     };
     ws.protocols(["binary"]).on_upgrade(move |socket| async move {
         let _open = connected(&st, act, "Close console");
-        relay(socket, stream).await
+        // ends with the login, or the role on the VM
+        tokio::select! { _ = relay(socket, stream) => {}, _ = crate::desktop::revoked(&st, &token, &vm) => {} }
     })
 }
 
@@ -2715,6 +2848,8 @@ mod tests {
             novnc_dir: PathBuf::new(),
             desktops: None,
             live: Default::default(),
+            metrics: Default::default(),
+            people: Default::default(),
             log_days: 90,
         });
         let user = User { id: 1, username: "bob".into(), level: Level::User, can_create: false, created_at: 0 };

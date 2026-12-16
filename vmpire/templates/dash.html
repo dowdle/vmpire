@@ -1,0 +1,9 @@
+{% extends "page.html" %}
+{% block title %}Dashboard · VMpire{% endblock %}
+{% block content %}
+  <h1>{{ c.host }}</h1>
+  {{ now|safe }}
+  {{ graphs|safe }}
+  {{ people|safe }}
+  {{ log|safe }}
+{% endblock %}

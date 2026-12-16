@@ -1,0 +1,5 @@
+{% import "graph.html" as draw %}
+<section class="panel" id="dash-graphs" hx-get="/dashboard/graphs?range={{ range.slug() }}" hx-trigger="every 30s" hx-swap="outerHTML">
+  <div class="panelhead"><h2>Use of the host</h2>{% call draw::ranges(range, "/dashboard/graphs", "#dash-graphs") %}</div>
+  <div class="graphs">{% for g in graphs %}{% call draw::graph(g, range.start()) %}{% endfor %}</div>
+</section>

@@ -2,8 +2,9 @@
 {% block body %}
 <body hx-headers='{"X-CSRF-Token": "{{ c.csrf }}"}'>
 <header class="top">
-  <a class="brand" href="/vms"><img src="/assets/mark.svg" alt="" width="32" height="32"><b>VM<span>pire</span></b></a>
+  <a class="brand" href="/"><img src="/assets/mark.svg" alt="" width="32" height="32"><b>VM<span>pire</span></b></a>
   <nav>
+    {% if c.admin %}<a href="/dashboard"{% if c.nav == "dashboard" %} class="here"{% endif %}>Dashboard</a>{% endif %}
     <a href="/vms"{% if c.nav == "vms" %} class="here"{% endif %}>Virtual machines</a>
     {% if c.admin %}<a href="/pools"{% if c.nav == "pools" %} class="here"{% endif %}>Pools</a>{% endif %}
     {% if c.may_create %}<a href="/templates"{% if c.nav == "templates" %} class="here"{% endif %}>Templates</a>{% endif %}
@@ -13,7 +14,7 @@
     <a href="/groups"{% if c.nav == "groups" %} class="here"{% endif %}>Groups</a>
     <a href="/log"{% if c.nav == "log" %} class="here"{% endif %}>Log</a>{% endif %}
   </nav>
-  <div class="who"><span class="host">{{ c.host }}</span> · <a class="me" href="/account" title="My account">{{ c.username }}</a> <button class="btn small" hx-post="/logout">Log out</button></div>
+  <div class="who"><span class="host">{{ c.host }} · </span><a class="me" href="/account" title="My account">{{ c.username }}</a> <button class="btn small" hx-post="/logout">Log out</button></div>
 </header>
 <main class="page">
 {% block content %}{% endblock %}

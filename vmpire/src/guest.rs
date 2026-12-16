@@ -60,6 +60,22 @@ fn typed_params(d: &Domain, types: u32) -> Result<Vec<(String, String)>> {
         if sys::virDomainGetGuestInfo(d.as_ptr(), types, &mut params, &mut n, 0) < 0 {
             return Err(err(virt::error::Error::last_error()));
         }
+        let out = read_params(params, n);
+        sys::virTypedParamsFree(params, n);
+        Ok(out)
+    }
+}
+
+/// libvirt's typed parameters, as text.
+///
+/// # Safety
+/// `params` must point to `n` valid parameters.
+pub(crate) unsafe fn read_params(params: sys::virTypedParameterPtr, n: i32) -> Vec<(String, String)> {
+    if params.is_null() || n <= 0 {
+        return vec![];
+    }
+    // SAFETY: the caller's promise.
+    unsafe {
         let mut out = Vec::with_capacity(n as usize);
         for p in std::slice::from_raw_parts(params, n as usize) {
             let field = CStr::from_ptr(p.field.as_ptr()).to_string_lossy().into_owned();
@@ -74,8 +90,7 @@ fn typed_params(d: &Domain, types: u32) -> Result<Vec<(String, String)>> {
             };
             out.push((field, value));
         }
-        sys::virTypedParamsFree(params, n);
-        Ok(out)
+        out
     }
 }
 

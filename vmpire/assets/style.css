@@ -33,6 +33,8 @@ header.top .btn { background: transparent; color: var(--brand-ink); border-color
 
 table.vms, table.list { width: 100%; border-collapse: collapse; margin-top: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 table.vms th, table.vms td, table.list th, table.list td { text-align: left; padding: 9px 14px; border-bottom: 1px solid var(--line); }
+/* (each row's text starts on one line at the top, buttons' too) */
+table.vms td, table.list td { vertical-align: baseline; }
 table.vms th, table.list th { font-size: 12px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); background: #fafbfd; }
 table.vms tr:last-child td, table.list tr:last-child td { border-bottom: 0; }
 table.vms .num, table.list .num { text-align: right; }
@@ -130,7 +132,6 @@ form.mini input.num { width: 80px; text-align: right; }
 form.adduser { max-width: 900px; margin-top: 18px; }
 .who a.me { color: inherit; text-decoration: underline dotted; }
 table.users form.mini input[type=password] { width: 170px; }
-table.users td { vertical-align: middle; }
 td.num, th.num { white-space: nowrap; }
 form.form label > input:not([type=checkbox]), form.form label > select { min-width: 0; width: 100%; box-sizing: border-box; }
 .tag { display: inline-block; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; padding: 1px 6px; border-radius: 4px; background: #ece8f4; color: var(--brand); vertical-align: 1px; }
@@ -151,7 +152,56 @@ h2.or { font-size: 15px; color: var(--muted); font-weight: 600; margin: 28px 0 1
 ul.ways { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
 ul.ways li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .template-zone select { font: inherit; font-size: 13px; color: var(--ink); padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
-table.log td { font-size: 13px; vertical-align: top; overflow-wrap: anywhere; }
+table.log td { font-size: 13px; overflow-wrap: anywhere; }
 table.log td.time { white-space: nowrap; font-variant-numeric: tabular-nums; }
 table.log td.detail { color: var(--muted); }
 form.logsearch { flex-wrap: wrap; }
+
+/* dashboard; the two series colours are checked for colour blindness */
+:root { --s1: #7c3fb3; --s2: #0f8b6d; }
+h3 { font-size: 13px; margin: 18px 0 6px; color: var(--muted); }
+.panelhead { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.panelhead h2 { margin: 0; }
+.ranges .btn.here { border-color: var(--accent); background: #f3eefa; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-top: 18px; }
+.tiles .panel { margin-top: 0; }
+.tiles h2 { margin: 0; font-size: 13px; color: var(--muted); font-weight: 600; }
+.tiles p { margin: 4px 0 0; font-size: 13px; }
+.tiles .figure { font-size: 26px; font-weight: 600; }
+.tiles .figure small { font-size: 14px; font-weight: 400; color: var(--muted); }
+progress { appearance: none; width: 100%; height: 8px; border: 0; border-radius: 4px; background: #ece8f4; overflow: hidden; }
+progress::-webkit-progress-bar { background: #ece8f4; }
+progress::-webkit-progress-value { background: var(--s1); border-radius: 0 4px 4px 0; }
+progress::-moz-progress-bar { background: var(--s1); border-radius: 0 4px 4px 0; }
+td.bar { width: 30%; }
+.busy { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 6px 28px; }
+.busy h3 { margin-top: 0; }
+.busy ol { list-style: none; margin: 0; padding: 0; }
+.busy li { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; }
+.busy li a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.busy li span { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.graphs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); gap: 22px 32px; }
+dl.facts.now { margin-bottom: 14px; }
+.graph { margin: 0; min-width: 0; }
+.graph figcaption { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 13px; margin-bottom: 6px; }
+.graph .key i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: 3px; }
+.key i.s1, .tip i.s1 { background: var(--s1); }
+.key i.s2, .tip i.s2 { background: var(--s2); }
+.plot { position: relative; height: 110px; margin: 0; }
+.plot.none { display: grid; place-items: center; background: #fafbfd; font-size: 13px; }
+.plot svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.plot path { vector-effect: non-scaling-stroke; }
+.plot .grid { stroke: var(--line); stroke-width: 1; fill: none; }
+.plot .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.plot .area { opacity: .1; stroke: none; }
+.plot .line.s1 { stroke: var(--s1); } .plot .line.s2 { stroke: var(--s2); }
+.plot .area.s1 { fill: var(--s1); } .plot .area.s2 { fill: var(--s2); }
+.plot .top { position: absolute; left: 0; top: 2px; font-size: 11px; color: var(--muted); background: rgba(255,255,255,.8); padding: 0 3px; pointer-events: none; }
+.graph .axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-top: 3px; }
+.plot .cross { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--muted); pointer-events: none; }
+.tip { position: fixed; z-index: 10; pointer-events: none; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 16px rgba(20,20,50,.14); padding: 6px 10px; font-size: 12px; }
+.tip i { display: inline-block; width: 12px; height: 3px; margin-right: 6px; vertical-align: 3px; }
+.versions { font-size: 13px; }
+header.top nav a { padding: 6px 10px; }
+@media (max-width: 1300px) { header.top .host { display: none; } }
+@media (max-width: 800px) { .panel { overflow-x: auto; } table.log td { overflow-wrap: normal; } }

@@ -1,0 +1,14 @@
+{% macro graph(g, start) %}<figure class="graph">
+  <figcaption><strong>{{ g.title }}</strong>
+  {% for l in g.lines %}<span class="key">{% if g.lines.len() > 1 %}<i class="s{{ loop.index }}"></i> {{ l.name }}: {% endif %}<span class="muted">average {{ l.average }}, highest {{ l.highest }}</span></span>{% endfor %}</figcaption>
+  {% if g.empty() %}<p class="plot none muted">No figures for this time yet.</p>{% else %}
+  <div class="plot" data-points="{{ g.points }}" data-names="{% for l in g.lines %}{{ l.name }}{% if !loop.last %},{% endif %}{% endfor %}">
+    <svg viewBox="0 0 300 80" preserveAspectRatio="none" role="img" aria-label="{{ g.title }}: {% for l in g.lines %}{{ l.name }} average {{ l.average }}, highest {{ l.highest }}. {% endfor %}">
+      <path class="grid" d="M0,0H300M0,40H300M0,80H300"/>
+      {% for l in g.lines %}<path class="area s{{ loop.index }}" d="{{ l.area }}"/>{% endfor %}
+      {% for l in g.lines %}<path class="line s{{ loop.index }}" d="{{ l.line }}"/>{% endfor %}
+    </svg><span class="top">{{ g.top }}</span>
+  </div>{% endif %}
+  <div class="axis"><span>{{ start }}</span><span>now</span></div>
+</figure>{% endmacro %}
+{% macro ranges(range, base, target) %}<div class="ranges" role="group" aria-label="Time">{% for r in crate::metrics::Range::ALL %}<button class="btn small{% if r == range %} here{% endif %}" hx-get="{{ base }}?range={{ r.slug() }}" hx-target="{{ target }}" hx-swap="outerHTML">{{ r.label() }}</button>{% endfor %}</div>{% endmacro %}

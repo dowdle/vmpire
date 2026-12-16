@@ -65,9 +65,11 @@ fn run() -> Result<()> {
         .with_context(|| format!("bad listen address {}", config.listen))?;
 
     let desktops = config.desktop_ports.clone().map(|r| vmpire::desktop::Desktops::new(r, addr, tls.clone()));
-    let state = Arc::new(AppState { db: Arc::new(Mutex::new(db)), hv, isos_dir: config.isos(), novnc_dir: config.novnc_dir.clone(), desktops, live: Default::default(), log_days: config.log_days });
+    let state = Arc::new(AppState { db: Arc::new(Mutex::new(db)), hv, isos_dir: config.isos(), novnc_dir: config.novnc_dir.clone(), desktops, live: Default::default(), metrics: Default::default(), people: Default::default(), log_days: config.log_days });
     let app = router(state.clone());
 
+    vmpire::metrics::start(state.metrics.clone(), state.db.clone(), config.libvirt_uri.clone());
+    vmpire::people::start(state.people.clone(), config.libvirt_uri.clone());
     note(&state, "VMpire started", concat!("version ", env!("CARGO_PKG_VERSION")));
     let stopped = state.clone();
     let rt = tokio::runtime::Runtime::new()?;

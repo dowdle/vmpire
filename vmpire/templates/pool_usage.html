@@ -1,0 +1,9 @@
+<section class="panel" id="pool-usage" hx-get="/pools/{{ name|urlencode }}/usage" hx-trigger="every 10s" hx-swap="outerHTML">
+  <h2>Use</h2>
+  {% if rows.is_empty() %}<p class="muted">None of its VMs is running.</p>{% else %}
+  <p>Together: {{ total.cpu_label() }} of the host's CPUs, {{ total.sum.mem_label() }} of memory, disks {{ total.sum.disk_label() }}, network {{ total.sum.net_label() }}. {{ in_use }} of {{ rows.len() }} running VMs in use.</p>
+  <table class="list"><thead><tr><th>VM</th><th class="num">CPU, of its own</th><th class="num">Memory</th><th class="num">Disk</th><th class="num">Network</th><th>Who is on it</th></tr></thead>
+  <tbody>{% for r in rows %}<tr><td><a href="/vms/{{ r.vm.uuid }}">{{ r.vm.name }}</a></td>
+    {% if let Some(p) = r.vm.now %}<td class="num">{{ p.cpu_label() }}</td><td class="num">{{ p.mem_label() }}</td><td class="num">{{ p.disk_label() }}</td><td class="num">{{ p.net_label() }}</td>{% else %}<td colspan="4" class="muted">measuring…</td>{% endif %}
+    <td>{% for o in r.open %}<div>{{ o.user }} <span class="muted">({{ o.what }})</span></div>{% endfor %}{% if !r.users.is_empty() %}<div>{{ r.users.join(", ") }} <span class="muted">(in the guest)</span></div>{% endif %}{% if r.open.is_empty() && r.users.is_empty() %}<span class="muted">nobody</span>{% endif %}</td></tr>{% endfor %}</tbody></table>{% endif %}
+</section>

@@ -264,6 +264,16 @@ fn still(st: &S, token: &str, uuid: &str, port: u16) -> bool {
     here && may(st, token, uuid).is_some_and(|m| m.1)
 }
 
+/// Waits until the login is over, or no longer allows the VM.
+pub(crate) async fn revoked(st: &S, token: &str, uuid: &str) {
+    loop {
+        tokio::time::sleep(RECHECK).await;
+        if !may(st, token, uuid).is_some_and(|m| m.1) {
+            break;
+        }
+    }
+}
+
 async fn relay(State((st, port)): State<(S, u16)>, req: Request) -> Response {
     let Some(d) = &st.desktops else { return StatusCode::NOT_FOUND.into_response() };
     let home = address(req.uri(), req.headers(), d.main.port()).unwrap_or_default();

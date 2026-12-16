@@ -1,0 +1,7 @@
+<div class="bulk" id="pool-bulk" hx-get="/pools/{{ p|urlencode }}/bulk" hx-vals='{"was": "{% if let Some(o) = others %}{{ o }}{% endif %}"}' hx-trigger="every 5s" hx-swap="outerHTML">
+  <button class="btn" hx-post="/pools/{{ p|urlencode }}/start" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="this">Start all</button>
+  <button class="btn" hx-post="/pools/{{ p|urlencode }}/shutdown" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="this"{% if let Some(o) = others %} hx-confirm="{{ o }} Shut down every VM in {{ p }} anyway?"{% endif %}>Shut down all</button>
+  <button class="btn danger" hx-post="/pools/{{ p|urlencode }}/force-off" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="this" hx-confirm="{% if let Some(o) = others %}{{ o }} {% endif %}Force off every VM in {{ p }}? Unsaved work in them is lost.">Force off all</button>
+  <button class="btn danger" hx-post="/pools/{{ p|urlencode }}/reset" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="this" hx-confirm="{% if let Some(o) = others %}{{ o }} {% endif %}Reset every shut-off VM in {{ p }} to the template? Everything changed on their template disks is lost.">Reset all to template</button>
+  <button class="btn" hx-get="/pools/{{ p|urlencode }}" hx-select="#pool" hx-target="#pool" hx-swap="outerHTML">Refresh</button>
+</div>

@@ -125,7 +125,7 @@ pub fn add(config: &Config, config_path: &Path, name: &str, folder: &str) -> Res
             bail!("{folder} goes through a symbolic link; give the folder itself, {}", path.canonicalize()?.display());
         }
         if !is_empty(path)? {
-            bail!("{folder} is not empty; give an empty folder, or a new one inside it");
+            bail!("{folder} is not empty; give an empty or new folder, which may be beside other files: sudo vmpire-admin storage add {name} {folder}/vmpire");
         }
     }
     // everyone above must let QEMU and VMpire's service through

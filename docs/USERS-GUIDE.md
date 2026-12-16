@@ -376,20 +376,22 @@ avoids the warning: see [section 5.10](#510-settings).
 <p align="center"><img src="images/login.png" alt="The login page" width="420"></p>
 
 Enter your VMpire user name and password and click **Log in**. VMpire
-remembers the login in this browser until you log out.
+remembers the login in this browser until you log out. Administrators
+start with the **Dashboard** ([section 5.14](#514-the-dashboard)), others
+with their VMs.
 
 ### 4.2 Around the pages
 
 The bar at the top has the pages you may use, the host's name, your user
 name (it opens **My account**) and **Log out**. The penguin and the name
-VMpire go back to the list of VMs.
+VMpire go back to the page you started with.
 
 ![The VM list, as an administrator sees it](images/vms.png)
 
 - **Virtual machines:** the VMs you may see, with their state and buttons
   to control them. Click a VM's name for its page.
-- **Pools**, **Templates**, **ISO images**, **Storage**, **Users**,
-  **Groups** and **Log**: for
+- **Dashboard**, **Pools**, **Templates**, **ISO images**, **Storage**,
+  **Users**, **Groups** and **Log**: for
   administrators; users who can create VMs see Templates and ISO images
   too.
 
@@ -478,9 +480,16 @@ At the top are the VM's state and buttons: **Console**, **Shut down**
 (asks the guest to shut down, like a power button), **Reboot**,
 **Pause** (freezes it; **Resume** continues), and **Force off** (pulls
 the plug; unsaved work in the VM is lost). A shut-off VM has **Start**.
+If someone else has the VM's console or desktop open, the buttons that
+stop it say so and ask first.
 
 Below them:
 
+- **Use:** the CPU, memory, disks and network the VM uses now, and graphs
+  of the last hour, day and month; point at a graph for the values at a
+  time. Those who manage the VM also see who has it open. The memory is
+  what the VM takes from the host, which is often more than its programs
+  use at the moment.
 - **Ways in** and **Guest:** what VMpire learns about the running guest
   ([section 5.5](#55-guest-information-and-ways-in)).
 - **Overview:** the operating system type, firmware, machine type, TPM
@@ -697,9 +706,16 @@ VMpire starts with one storage location, **main**: the folder
 `/var/lib/libvirt/images/vmpire`, which is often on the host's root file
 system. To keep VMs on a disk of their own, add a location.
 
-**Adding one.** VMpire uses ordinary folders on ordinary file systems and
-does not format or mount anything. Prepare the disk first (here
-`/dev/sdb`, whose contents are lost; ext4 and Btrfs do as well as XFS):
+**Adding one.** A location is an empty or new folder on any mounted ext4,
+XFS or Btrfs file system. The disk may have other files on it already:
+VMpire uses, and labels, only its own folder.
+
+```
+sudo vmpire-admin storage add big /srv/data/vmpire
+```
+
+VMpire does not format or mount anything. For a new disk, do that first
+(here `/dev/sdb`, whose contents are lost):
 
 ```
 sudo mkfs.xfs /dev/sdb
@@ -710,11 +726,12 @@ sudo mount /srv/vms
 sudo vmpire-admin storage add big /srv/vms
 ```
 
-The last command needs an empty or new folder. It makes the folders
+The command makes the folders
 `images` and `templates` in it, labels them for SELinux (with `semanage`,
 from `policycoreutils-python-utils`), and tells libvirt about them.
-Folders under `/home`, `/root` and `/tmp` are refused, since VMpire's
-service has no access there.
+Folders under `/home`, `/root`, `/run` and `/tmp` are refused, since
+VMpire's service has no access there, and so are folders whose parent
+folders other users cannot enter.
 
 **The Storage page** shows each location's free space and what is on it:
 
@@ -791,6 +808,46 @@ Good to know:
 - Only what is done through VMpire is in the log: not VMs started with
   `virsh` or by the host at boot, nor a guest shutting itself down.
 - Behind a reverse proxy, the address is the proxy's.
+
+### 5.14 The dashboard
+
+Administrators start here: the host and its VMs at a glance. The page
+updates itself.
+
+![The dashboard](images/dashboard.png)
+
+- **Needs attention:** a storage location that is missing or nearly full,
+  a host with less than a tenth of its memory free, VMs that crashed.
+- **CPU, memory, network, virtual machines:** the host now. *Running VMs
+  may take* is the memory given to the running VMs; they can all grow to
+  that, so more than the host has is a risk.
+- **Busiest VMs**, **Pools** and **Storage**. A VM's disk files start
+  small: *may grow to* is how much the disks in a location take when full.
+- **Use of the host:** graphs of the last hour, day and month.
+- **Latest activity**, from the log.
+
+**Current activity** shows who is doing what now:
+
+![Current activity](images/activity.png)
+
+- **Logged in to VMpire**, from where, since when and last active.
+  **End login** logs that browser out; consoles and desktops opened with
+  the login close within half a minute. (It does not stop the person
+  logging in again: for that, change their password or remove the account.)
+- **Consoles and desktops open:** who is connected to which VM.
+- **Logged in inside VMs:** the guests' own accounts, from guests that
+  run the QEMU guest agent.
+- **Logged in to the host:** over SSH, at its desktop or a text console.
+
+Good to know:
+
+- The last hour's graphs start again when VMpire does. The day's and
+  month's have an average for every five minutes and every two hours.
+- The network traffic of VMs with a user-mode (passt) card is not
+  counted: libvirt does not tell it.
+- People who connect to a VM directly, over SSH or with Entanglement's
+  own client, are only seen as users logged in inside it.
+- The dashboard shows; it does not send alarms.
 
 ---
 
@@ -910,6 +967,8 @@ The pool's page controls all its VMs together:
 
 - **Start all**, **Shut down all**, **Force off all**, and **Reset all to
   template** (the shut-off ones).
+- **Use:** what the running VMs use, together and each, and who is on
+  them: their consoles and desktops, and users logged in inside them.
 - **Size:** growing adds VMs with the lowest free numbers (filling gaps);
   shrinking deletes the highest-numbered ones with their disks (they must
   be shut off).
@@ -1255,7 +1314,16 @@ RDP protocol and looks for the answer. Because the guest reports its own
 addresses, VMpire only connects to addresses on the subnet the host has
 on that VM's network or bridge, and never to the host's own.
 
-### 11.6 Security in brief
+### 11.6 Figures and activity
+
+vmpired reads the host's `/proc` and asks libvirt for all VMs' counters
+every ten seconds, once for everyone looking. The last hour is kept in
+memory and averages in the database, where they take a fixed space per VM
+and go when they are too old. Who is logged in inside VMs (from the guest
+agent) and on the host (from systemd's `loginctl`) is asked once a minute,
+and only while someone looks at the dashboard or a pool.
+
+### 11.7 Security in brief
 
 - Accounts are VMpire's own; passwords are stored as Argon2 hashes, and
   a session cookie is stored only as a hash.
@@ -1264,8 +1332,8 @@ on that VM's network or bridge, and never to the host's own.
   security policy.
 - Every request checks the user's role on the VM or pool it concerns;
   users cannot see VMs they have no role on.
-- The console is relayed through VMpire after the same check; VNC is not
-  on the network.
+- The console is relayed through VMpire after the same check, which is
+  repeated every half minute while it is open; VNC is not on the network.
 - **Open desktop** checks the login and the role on every request, and
   every half minute while a desktop is open. VMpire's login cookie is never
   passed on to the VM, and cookies from the VM are not passed back.
