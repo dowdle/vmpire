@@ -4,14 +4,18 @@
 The Markdown becomes one HTML page (python3-markdown) with a cover and print
 styles, which Google Chrome or Chromium prints to PDF. Run from anywhere:
 
-    docs/build-pdf.py [OUTPUT.pdf]
+    docs/build-pdf.py                     docs/VMpire-Users-Guide-VERSION.pdf
+    docs/build-pdf.py --build 1.4.test    target/VMpire-Users-Guide-VERSION-1.4.test.pdf
 
-The default output is docs/VMpire-Users-Guide.pdf. Needs
-python3-markdown and google-chrome or chromium.
+The version is the one the guide names. The first form is the guide in the
+repository: it replaces the one of an earlier version there, and README.md's
+link to it. The second goes with a test build, which the cover names too.
+Needs python3-markdown and google-chrome or chromium.
 
 SPDX-License-Identifier: GPL-3.0-or-later
 """
 
+import argparse
 import pathlib
 import re
 import shutil
@@ -23,7 +27,8 @@ import markdown
 
 DOCS = pathlib.Path(__file__).resolve().parent
 SOURCE = DOCS / "USERS-GUIDE.md"
-OUTPUT = pathlib.Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else DOCS / "VMpire-Users-Guide.pdf"
+README = DOCS.parent / "README.md"
+NAME = "VMpire-Users-Guide"
 
 CSS = """
 @page { size: Letter; margin: 0.8in 0.85in 0.85in 0.85in;
@@ -72,11 +77,23 @@ hr { display: none; }
 
 
 def main():
+    p = argparse.ArgumentParser(description="Builds the User's Guide PDF.")
+    p.add_argument("--build", metavar="N.test", help="a test build's number, for the name and the cover")
+    build = p.parse_args().build
+    if build and not re.fullmatch(r"[0-9A-Za-z.]+", build):
+        p.error("--build is a number such as 1.4.test")
     text = SOURCE.read_text()
     # The cover replaces the Markdown's title block (logo, title, version,
     # licence, contents), which is for reading on GitHub.
     head, body = text.split("\n---\n", 1)
     version = re.search(r"^Version .*$", head, re.M).group(0)
+    number = re.match(r"Version (\d+(?:\.\d+)+)", version).group(1)
+    if build:
+        version = version.replace(number, f"{number}-{build}", 1)
+        output = DOCS.parent / "target" / f"{NAME}-{number}-{build}.pdf"
+        output.parent.mkdir(exist_ok=True)
+    else:
+        output = DOCS / f"{NAME}-{number}.pdf"
     contents = re.search(r"\*\*Contents\*\*\n\n(.*?)\n\n", head + "\n\n", re.S).group(1)
 
     html_body = markdown.markdown(body, extensions=["tables", "fenced_code", "toc", "attr_list", "md_in_html"])
@@ -109,9 +126,14 @@ def main():
         html.write_text(page)
         subprocess.run([chrome, "--headless", "--disable-gpu", "--no-sandbox", f"--user-data-dir={tmp}/profile",
                         "--no-pdf-header-footer", "--allow-file-access-from-files", "--run-all-compositor-stages-before-draw",
-                        "--virtual-time-budget=5000", f"--print-to-pdf={OUTPUT}", html.as_uri()],
+                        "--virtual-time-budget=5000", f"--print-to-pdf={output}", html.as_uri()],
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    print(OUTPUT)
+    if not build:
+        for old in DOCS.glob(f"{NAME}*.pdf"):
+            if old != output:
+                old.unlink()
+        README.write_text(re.sub(rf"{NAME}[-.0-9]*\.pdf", output.name, README.read_text()))
+    print(output)
 
 
 if __name__ == "__main__":

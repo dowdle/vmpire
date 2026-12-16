@@ -1038,15 +1038,35 @@ tick them under **Keep**:
 It is done to the template's copy of the disks, in a few seconds; a VM you
 keep stays as it was. It needs the package `guestfs-tools` on the host,
 which is normally installed along with VMpire; without it the page says so.
-Encrypted disks cannot be generalized, nor guests on Btrfs (Fedora's
-usual choice) on an Enterprise Linux host, whose kernel cannot read it:
-untick the box, and do it by hand inside the VM (empty `/etc/machine-id`,
-remove `/etc/ssh/ssh_host_*`) before shutting it down.
+Guests on Btrfs need `btrfs-progs` on the host too (Fedora and AlmaLinux
+hosts). It cannot be done for guests on Btrfs on a RHEL host, whose kernel
+has no Btrfs, nor for encrypted disks. For those, untick the box, and
+before shutting the VM down do it by hand inside it: empty
+`/etc/machine-id` and remove `/etc/ssh/ssh_host_*`.
 
 VMpire copies the VM's disks into the template store as read-only base
 images (compacting them on the way). The template keeps the VM's
 hardware: CPUs and their type, memory, firmware, TPM, disk and network
 card models, and whether it has a CD drive.
+
+**Step by step,** for a Linux VM:
+
+1. Set the VM up, then shut it down from inside, or with **Shut down** on
+   its page.
+2. On its page, type a **Template name**, leave **Generalize the template**
+   ticked, and tick what to keep.
+3. Click **Make a template, keep the VM**. The page waits while the disks
+   are copied, which can take minutes for large ones, and opens the
+   Templates page when the template is ready.
+4. Make two VMs from it ([section 6.3](#63-vms-from-a-template-clones)) and
+   start them.
+5. In each, run `cat /etc/machine-id` and
+   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Both must differ
+   between the two VMs.
+
+If generalizing fails, the page says why, no template is made and the VM is
+left as it was. Untick the box to make the template without it. More is in
+the host's journal: `sudo journalctl -u vmpire-helper`.
 
 Administrators can do this with any VM; users who can create VMs, with
 VMs they manage. The **Templates** page lists the templates, their

@@ -148,7 +148,7 @@ from VMpire rather than rebuilt.
 ## Installing
 
 The **User's Guide** ([docs/USERS-GUIDE.md](docs/USERS-GUIDE.md), and as a
-PDF, [docs/VMpire-Users-Guide.pdf](docs/VMpire-Users-Guide.pdf)) covers
+PDF, [docs/VMpire-Users-Guide-0.5.0.pdf](docs/VMpire-Users-Guide-0.5.0.pdf)) covers
 installing, firewalls and networks, the web interface for administrators,
 users who create VMs and users who use them, templates, clones and pools,
 Entanglement in VMs, and how VMpire works.
