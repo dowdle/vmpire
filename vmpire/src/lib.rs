@@ -12,8 +12,11 @@ pub mod hv;
 pub mod service_user;
 pub mod spec;
 pub mod guest;
+pub mod moves;
 pub mod pools;
 pub mod reach;
+pub mod storage;
+pub mod storage_setup;
 pub mod templates;
 pub mod web;
 

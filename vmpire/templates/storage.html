@@ -1,0 +1,13 @@
+{% extends "page.html" %}
+{% block title %}Storage · VMpire{% endblock %}
+{% block content %}
+  <h1>Storage</h1>
+  <p class="muted">The folders VM disks and templates are kept in; each can be on a disk of its own.</p>
+  <div id="storage-list">{{ list|safe }}</div>
+  <section class="panel">
+    <h2>Add a location</h2>
+    <p>Format and mount the disk on the host (with a line in <code>/etc/fstab</code>), then run there:</p>
+    <p><code>sudo vmpire-admin storage add NAME FOLDER</code></p>
+    <p class="muted">The folder must be empty or new. The command makes it, labels it for SELinux and tells libvirt about it, which VMpire's web service has no rights to do.</p>
+  </section>
+{% endblock %}

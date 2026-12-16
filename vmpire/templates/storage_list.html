@@ -1,0 +1,23 @@
+{% if let Some(e) = error %}<div class="notice error">{{ e }}</div>{% endif %}
+{% if let Some(n) = notice %}<div class="notice ok">{{ n }}</div>{% endif %}
+{% for w in warnings %}<div class="notice error">{{ w }}</div>{% endfor %}
+{% for r in rows %}
+<section class="panel">
+  <h2>{{ r.l.name }}{% if r.l.is_default %} <span class="tag">default</span>{% endif %}{% if !r.l.for_users %} <span class="tag">administrators only</span>{% endif %}</h2>
+  <dl class="facts">
+    <dt>Folder</dt><dd><code>{{ r.l.folder }}</code></dd>
+    {% if let Some(m) = r.missing %}<dt>State</dt><dd><span class="badge crashed">missing</span> {{ m }}</dd>{% endif %}
+    {% if let Some(s) = r.space %}<dt>Space</dt><dd><progress max="100" value="{{ s.percent() }}"></progress> {{ s.free_label() }} free of {{ s.total_label() }}</dd>{% endif %}
+    {% if r.has.promised > 0 %}<dt>Disks may grow to</dt><dd>{{ r.has.promised_label() }} in all</dd>{% endif %}
+    <dt>VMs</dt><dd>{% if r.has.vms.is_empty() %}<span class="muted">none</span>{% else %}{{ r.has.vms.join(", ") }}{% endif %}</dd>
+    <dt>Templates</dt><dd>{% if r.templates.is_empty() %}<span class="muted">none</span>{% else %}{{ r.templates.join(", ") }}{% endif %}</dd>
+    {% if !r.has.stray.is_empty() %}<dt>Files no VM uses</dt><dd><code>{{ r.has.stray.join(", ") }}</code></dd>{% endif %}
+  </dl>
+  <div class="formrow">
+    {% if !r.l.is_default %}<button class="btn small" hx-post="/storage/default" hx-vals='{"name": "{{ r.l.name }}"}' hx-target="#storage-list">Make it the default</button>{% endif %}
+    <button class="btn small" hx-post="/storage/users" hx-vals='{"name": "{{ r.l.name }}", "on": "{% if r.l.for_users %}no{% else %}yes{% endif %}"}' hx-target="#storage-list">{% if r.l.for_users %}Close to users{% else %}Open to users{% endif %}</button>
+    <form class="mini" hx-post="/storage/rename" hx-target="#storage-list"><input type="hidden" name="name" value="{{ r.l.name }}"><input name="new" value="{{ r.l.name }}" required maxlength="32" pattern="[A-Za-z0-9_][A-Za-z0-9._\-]*" aria-label="New name"><button class="btn small" type="submit">Rename</button></form>
+    {% if r.l.id != 1 && !r.l.is_default && r.has.vms.is_empty() && r.templates.is_empty() && r.has.stray.is_empty() %}<button class="btn small danger" hx-post="/storage/remove" hx-vals='{"name": "{{ r.l.name }}"}' hx-target="#storage-list" hx-confirm="Remove the location {{ r.l.name }} from VMpire? Its folder stays on the host.">Remove</button>{% endif %}
+  </div>
+</section>
+{% endfor %}

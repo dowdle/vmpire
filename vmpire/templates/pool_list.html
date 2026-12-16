@@ -24,6 +24,7 @@
       <label>Template <select name="template">{% for t in templates %}<option>{{ t }}</option>{% endfor %}</select></label>
       <label>VMs <input name="count" type="number" min="1" max="200" value="5" required></label>
     </div>
+    {% if storages.len() > 1 %}<label>Keep the VMs' disks in <select name="storage">{% for l in storages %}<option value="{{ l.0 }}">{{ l.1 }}</option>{% endfor %}</select></label>{% endif %}
     <label class="check"><input type="checkbox" name="start" value="yes"> Start them after creating</label>
     <div><button class="btn primary" type="submit">Create pool</button></div>
   </form>{% endif %}

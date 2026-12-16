@@ -2,7 +2,7 @@
 
 use crate::spec::{VmSpec, esc};
 use anyhow::{Context, Result, anyhow, bail};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
 use virt::connect::Connect;
 use virt::domain::{Domain, DomainState, DomainStateEnum};
@@ -18,6 +18,7 @@ pub const TEMPLATES_POOL: &str = "vmpire-templates";
 pub struct Hypervisor {
     uri: String,
     conn: Mutex<Option<Connect>>,
+    jobs: Mutex<crate::moves::Jobs>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -183,7 +184,11 @@ impl Hypervisor {
         // libvirt would print every error to stderr, including expected ones
         // (such as looking up something not there yet); VMpire reports its own.
         virt::error::clear_error_callback();
-        Hypervisor { uri: uri.into(), conn: Mutex::new(None) }
+        Hypervisor { uri: uri.into(), conn: Mutex::new(None), jobs: Default::default() }
+    }
+
+    pub(crate) fn jobs(&self) -> std::sync::MutexGuard<'_, crate::moves::Jobs> {
+        self.jobs.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     pub fn uri(&self) -> &str {
@@ -225,11 +230,17 @@ impl Hypervisor {
     }
 
     pub fn act(&self, uuid: &str, action: Action) -> Result<()> {
+        if action == Action::Start {
+            self.not_busy(uuid)?;
+        }
         self.with(|c| {
             let d = c.lookup_domain_by_uuid_string(uuid).map_err(|_| anyhow!("no such VM"))?;
             let now = summary(&d)?;
             if !now.can(&action) {
                 return Err(anyhow!("{} is {}", now.name, now.state.label()));
+            }
+            if action == Action::Start {
+                crate::storage::check_disks(c, &d.xml_desc(sys::VIR_DOMAIN_XML_INACTIVE).map_err(err)?)?;
             }
             let r = match action {
                 Action::Start => d.create().map(|_| ()),
@@ -465,14 +476,15 @@ impl Hypervisor {
         Ok(v)
     }
 
-    /// Creates the VM's disk and defines it; returns its UUID.
-    pub fn create_vm(&self, spec: &VmSpec, start: bool) -> Result<String> {
+    /// Creates the VM's disk (in a location's pool) and defines it; returns
+    /// its UUID.
+    pub fn create_vm(&self, spec: &VmSpec, start: bool, images: &str) -> Result<String> {
         spec.check()?;
         self.with(|c| {
             if c.lookup_domain_by_name(&spec.name).is_ok() {
                 bail!("there is already a VM named {}", spec.name);
             }
-            let pool = Self::pool(c, IMAGES_POOL)?;
+            let pool = Self::pool(c, images)?;
             let vol_name = format!("{}.qcow2", spec.name);
             if pool.lookup_storage_vol_by_name(&vol_name).is_ok() {
                 bail!("a disk image named {vol_name} already exists");
@@ -621,9 +633,10 @@ impl Hypervisor {
     }
 
     /// Deletes a shut-off VM. With `delete_disks`, also deletes its disk
-    /// images, but only those in VMpire's images pool; ISOs and disks kept
-    /// elsewhere are never deleted.
+    /// images, but only those in VMpire's storage locations; ISOs and disks
+    /// kept elsewhere are never deleted.
     pub fn delete_vm(&self, uuid: &str, delete_disks: bool) -> Result<DeleteReport> {
+        self.not_busy(uuid)?;
         self.with(|c| {
             let d = c.lookup_domain_by_uuid_string(uuid).map_err(|_| anyhow!("no such VM"))?;
             let sum = summary(&d)?;
@@ -637,13 +650,18 @@ impl Hypervisor {
                 .filter(|n| n.has_tag_name("disk") && n.attribute("device") == Some("disk"))
                 .filter_map(|n| n.children().find(|x| x.has_tag_name("source")).and_then(|s| s.attribute("file")).map(String::from))
                 .collect();
-            let pool_dir = Self::pool(c, IMAGES_POOL)
-                .ok()
-                .and_then(|p| p.xml_desc(0).ok())
-                .and_then(|x| {
-                    let doc = roxmltree::Document::parse(&x).ok()?;
-                    doc.descendants().find(|n| n.has_tag_name("path")).and_then(|n| n.text()).map(PathBuf::from)
-                });
+            let pools = crate::storage::known_pools(c)?;
+            let ours = |f: &str| crate::storage::pool_of(&pools, f).filter(|p| crate::storage::is_images_pool(&p.name));
+            if delete_disks {
+                // an image that cannot be reached now would be left behind
+                for f in &files {
+                    if let Some(p) = ours(f)
+                        && (!p.active || p.pool.refresh(0).is_err())
+                    {
+                        bail!("its disk image {f} cannot be reached (is the disk of its storage location mounted?); to delete the VM anyway, leave its disk images");
+                    }
+                }
+            }
             let flags = sys::VIR_DOMAIN_UNDEFINE_MANAGED_SAVE
                 | sys::VIR_DOMAIN_UNDEFINE_SNAPSHOTS_METADATA
                 | sys::VIR_DOMAIN_UNDEFINE_NVRAM
@@ -652,8 +670,7 @@ impl Hypervisor {
             d.undefine_flags(flags).map_err(err)?;
             let mut report = DeleteReport::default();
             for f in files {
-                let ours = pool_dir.as_ref().map(|dir| Path::new(&f).parent() == Some(dir.as_path())).unwrap_or(false);
-                if delete_disks && ours {
+                if delete_disks && ours(&f).is_some() {
                     match c.lookup_storage_vol_by_path(&f).and_then(|v| v.delete(0)) {
                         Ok(()) => report.removed.push(f),
                         Err(e) => report.kept.push(format!("{f} (could not delete: {})", e.message())),

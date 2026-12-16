@@ -34,6 +34,8 @@ page (live where QEMU allows it, otherwise at its next start). See [ROADMAP.md](
   boot media).
 - **qcow2 disk images** for all VM storage. No advanced disk or storage
   management like Proxmox VE has; a VM's disks are qcow2 files.
+  They can be in several storage locations: folders on the host's mounted
+  file systems (ext4, XFS, Btrfs), such as a disk just for VMs.
 - **Server VMs and desktop VMs** are both first-class. Desktop VMs are meant
   for end users to work in day to day.
 - **A graphical console in the browser** for every VM, usable from

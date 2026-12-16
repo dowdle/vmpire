@@ -51,6 +51,10 @@ fn run() -> Result<()> {
     if let Err(e) = hv.ensure_pools(&config.images(), &config.isos(), &config.templates_dir) {
         eprintln!("vmpired: warning: storage pools: {e:#}");
     }
+    match hv.main_folder() {
+        Ok(f) => vmpire::storage::set_main_folder(&db, &f)?,
+        Err(e) => eprintln!("vmpired: warning: {e:#}"),
+    }
     let tls = tls_config(&config)?;
     if !config.novnc_dir.join("core/rfb.js").is_file() {
         eprintln!("vmpired: warning: noVNC is not in {} (install the novnc package); the console will not work", config.novnc_dir.display());
@@ -61,7 +65,7 @@ fn run() -> Result<()> {
         .with_context(|| format!("bad listen address {}", config.listen))?;
 
     let desktops = config.desktop_ports.clone().map(|r| vmpire::desktop::Desktops::new(r, addr, tls.clone()));
-    let state = Arc::new(AppState { db: Mutex::new(db), hv, isos_dir: config.isos(), novnc_dir: config.novnc_dir.clone(), desktops });
+    let state = Arc::new(AppState { db: Arc::new(Mutex::new(db)), hv, isos_dir: config.isos(), novnc_dir: config.novnc_dir.clone(), desktops });
     let app = router(state.clone());
 
     let rt = tokio::runtime::Runtime::new()?;
@@ -74,6 +78,20 @@ fn run() -> Result<()> {
             h.graceful_shutdown(Some(std::time::Duration::from_secs(5)));
         });
         vmpire::desktop::start(&state).await;
+        // locations whose disk was mounted late, or again: their pools start
+        let st = state.clone();
+        std::thread::spawn(move || {
+            loop {
+                let all = vmpire::storage::list(&st.db.lock().unwrap_or_else(|p| p.into_inner())).unwrap_or_default();
+                for l in all {
+                    let _ = st.hv.usable(&l);
+                }
+                if let Err(e) = st.hv.settle_moves(&st.db) {
+                    eprintln!("vmpired: warning: unfinished moves: {e:#}");
+                }
+                std::thread::sleep(std::time::Duration::from_secs(30));
+            }
+        });
         eprintln!("vmpired: listening on https://{addr}/");
         let tls = axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(tls));
         axum_server::bind_rustls(addr, tls).handle(handle).serve(app.into_make_service()).await

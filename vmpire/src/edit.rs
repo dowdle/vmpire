@@ -4,7 +4,7 @@
 //! a running VM (CD media, growing a disk, adding devices), it is applied
 //! live too.
 
-use crate::hv::{Hypervisor, IMAGES_POOL, err, summary};
+use crate::hv::{Hypervisor, err, summary};
 use crate::spec::esc;
 use anyhow::{Context, Result, anyhow, bail};
 use roxmltree::{Document, Node};
@@ -18,7 +18,8 @@ pub enum Edit {
     CpuMemory { vcpus: u32, memory_mib: u64 },
     Cpu(crate::cpu::CpuType),
     Autostart(bool),
-    AddDisk { gib: u64 },
+    /// A new disk, in a storage location's pool.
+    AddDisk { gib: u64, pool: String },
     GrowDisk { target: String, gib: u64 },
     RemoveDisk { target: String, delete_image: bool },
     /// Insert an ISO (its path) or, with None, eject.
@@ -86,6 +87,7 @@ fn next_target(doc: &Document, bus: &str) -> Result<String> {
 
 impl Hypervisor {
     pub fn edit(&self, uuid: &str, edit: Edit) -> Result<String> {
+        self.not_busy(uuid)?;
         self.with(|c| {
             let d = c.lookup_domain_by_uuid_string(uuid).map_err(|_| anyhow!("no such VM"))?;
             let running = summary(&d)?.state.is_active();
@@ -123,7 +125,7 @@ impl Hypervisor {
                     d.set_autostart(on).map_err(err)?;
                     Ok(if on { "The VM will start when the host starts." } else { "The VM will not start with the host." }.into())
                 }
-                Edit::AddDisk { gib } => {
+                Edit::AddDisk { gib, pool } => {
                     if !(1..=64 * 1024).contains(&gib) {
                         bail!("the disk must be between 1 GiB and 64 TiB");
                     }
@@ -137,7 +139,7 @@ impl Hypervisor {
                         .unwrap_or("virtio")
                         .to_string();
                     let target = next_target(&doc, &bus)?;
-                    let pool = Hypervisor::pool(c, IMAGES_POOL)?;
+                    let pool = Hypervisor::pool(c, &pool)?;
                     let vol_name = (2..100)
                         .map(|i| format!("{name}-disk{i}.qcow2"))
                         .find(|v| pool.lookup_storage_vol_by_name(v).is_err())
@@ -215,14 +217,11 @@ impl Hypervisor {
                     d.detach_device_flags(&xml[disk.range()], sys::VIR_DOMAIN_DEVICE_MODIFY_CONFIG).map_err(err)?;
                     let mut msg = format!("Removed {target}.");
                     if let (true, Some(p)) = (delete_image, path) {
-                        let ours = Hypervisor::pool(c, IMAGES_POOL)
-                            .ok()
-                            .and_then(|pool| c.lookup_storage_vol_by_path(&p).ok().map(|v| (pool, v)))
-                            .filter(|(pool, v)| {
-                                v.lookup_storage_pool().ok().and_then(|vp| vp.name().ok()) == pool.name().ok()
-                            });
+                        let ours = c.lookup_storage_vol_by_path(&p).ok().filter(|v| {
+                            v.lookup_storage_pool().and_then(|vp| vp.name()).is_ok_and(|n| crate::storage::is_images_pool(&n))
+                        });
                         match ours {
-                            Some((_, v)) => {
+                            Some(v) => {
                                 v.delete(0).map_err(err).context("removed the disk but could not delete its image")?;
                                 msg += &format!(" Deleted {p}.");
                             }

@@ -18,6 +18,7 @@
     <small>Keep the host model unless the VM will move to a host with another CPU: then choose a baseline both can run.</small></label>
   <label>Network
     <select name="net">{% for n in nets %}<option value="{{ n.0 }}"{% if n.0 == net %} selected{% endif %}>{{ n.1 }}</option>{% endfor %}</select></label>
+  {% if storages.len() > 1 %}<label>Keep its disk in <select name="storage">{% for l in storages %}<option value="{{ l.0 }}"{% if l.0 == *storage %} selected{% endif %}>{{ l.1 }}</option>{% endfor %}</select></label>{% endif %}
   <label>Install from
     <select name="iso"><option value="">No ISO (empty CD drive)</option>{% for i in isos %}<option value="{{ i.0 }}"{% if i.0 == iso %} selected{% endif %}>{{ i.1 }}</option>{% endfor %}</select>
     <small>Add ISO files on the <a href="/isos">ISO images</a> page.</small></label>

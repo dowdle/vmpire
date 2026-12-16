@@ -35,6 +35,8 @@ Requires:       polkit
 Recommends:     libvirt-daemon-config-network
 Recommends:     passt
 Recommends:     firewalld-filesystem
+# vmpire-admin storage add labels folders for SELinux
+Recommends:     policycoreutils-python-utils
 %{?systemd_requires}
 
 %description

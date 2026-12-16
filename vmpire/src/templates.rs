@@ -5,7 +5,8 @@
 use crate::accounts::User;
 use crate::db::now;
 use crate::edit::{child, devices, disk_target, is, splice};
-use crate::hv::{Hypervisor, IMAGES_POOL, TEMPLATES_POOL, err, summary};
+use crate::hv::{Hypervisor, err, summary};
+use crate::storage::{disk_files, is_images_pool, is_templates_pool, known_pools};
 use crate::spec::{esc, valid_vm_name};
 use anyhow::{Context, Result, anyhow, bail};
 use roxmltree::Document;
@@ -96,6 +97,12 @@ pub fn get(db: &Connection, name: &str) -> Result<Template> {
     db.query_row(&format!("{SELECT} WHERE t.name = ?1"), params![name], row)
         .optional()?
         .ok_or_else(|| anyhow!("no template named {name}"))
+}
+
+/// Records where a template's images are now.
+pub fn set_images(db: &Connection, name: &str, domain_xml: &str, disks: &[String]) -> Result<()> {
+    db.execute("UPDATE templates SET domain_xml = ?2, disks = ?3 WHERE name = ?1", params![name, domain_xml, disks.join("\n")])?;
+    Ok(())
 }
 
 pub fn exists(db: &Connection, name: &str) -> Result<bool> {
@@ -206,11 +213,14 @@ impl Hypervisor {
     /// the template's definition. A clone's disks are merged with its
     /// template's images, so the new template stands alone. Nothing changes for the VM yet: finish
     /// with `retire_vm`, or `discard` if the template cannot be recorded.
-    pub fn make_template(&self, uuid: &str, name: &str) -> Result<Made> {
+    pub fn make_template(&self, uuid: &str, name: &str, templates: &str) -> Result<Made> {
         if !valid_vm_name(name) {
             bail!("template names may use letters, digits and . _ - (up to 64, not starting with . or -)");
         }
-        self.with(|c| {
+        // (copying takes a while: not on the shared connection)
+        let _busy = self.claim(uuid, "making a template")?;
+        let c = &self.own()?;
+        (|| {
             let d = c.lookup_domain_by_uuid_string(uuid).map_err(|_| anyhow!("no such VM"))?;
             let sum = summary(&d)?;
             if sum.state.is_active() {
@@ -218,16 +228,13 @@ impl Hypervisor {
             }
             let xml = d.xml_desc(sys::VIR_DOMAIN_XML_INACTIVE).map_err(err)?;
             let disks = vm_disks(&xml)?;
-            let images = Self::pool(c, IMAGES_POOL)?;
-            let images_name = images.name().map_err(err)?;
-            let pool = Self::pool(c, TEMPLATES_POOL)?;
-            let pool_name = pool.name().map_err(err)?;
+            let pool = Self::pool(c, templates)?;
             // every disk must be one of VMpire's images, alone or an overlay
             // on a template's (the copy below holds both, merged)
             let mut sources = Vec::new();
             for (target, file) in &disks {
                 let v = c.lookup_storage_vol_by_path(file).map_err(|_| anyhow!("{file} is not in a storage pool"))?;
-                if v.lookup_storage_pool().and_then(|p| p.name()).ok().as_deref() != Some(images_name.as_str()) {
+                if !v.lookup_storage_pool().and_then(|p| p.name()).is_ok_and(|n| is_images_pool(&n)) {
                     bail!("{file} is not in VMpire's storage, so it cannot become a template");
                 }
                 let vx = v.xml_desc(0).map_err(err)?;
@@ -236,7 +243,7 @@ impl Hypervisor {
                         .lookup_storage_vol_by_path(&b)
                         .and_then(|v| v.lookup_storage_pool())
                         .and_then(|p| p.name())
-                        .is_ok_and(|p| p == pool_name);
+                        .is_ok_and(|p| is_templates_pool(&p));
                     if !of_template {
                         bail!("{target} is an overlay on {b}, which is not one of VMpire's template images");
                     }
@@ -301,7 +308,7 @@ impl Hypervisor {
                 },
                 vm_uuid: uuid.to_string(),
             })
-        })
+        })()
     }
 
     /// The template is recorded: the VM it came from goes, with its disks.
@@ -351,29 +358,36 @@ impl Hypervisor {
     }
 
     /// The VMs (or, for an image no VM uses, the image's file name) whose
-    /// disks are overlays on one of `bases`.
+    /// disks are overlays on one of `bases`. VMs with a disk in a location
+    /// that is missing count too: what their disks build on cannot be seen.
     pub fn overlays_on(&self, bases: &[String]) -> Result<Vec<String>> {
         self.with(|c| {
-            let pool = Self::pool(c, IMAGES_POOL)?;
-            let _ = pool.refresh(0);
             let mut out = Vec::new();
-            for v in pool.list_all_volumes(0).map_err(err)? {
-                let Ok(x) = v.xml_desc(0) else { continue };
-                if backing_path(&x).is_some_and(|b| bases.contains(&b)) {
-                    out.push((v.path().map_err(err)?, v.name().map_err(err)?));
+            let mut missing = Vec::new();
+            for p in known_pools(c)?.into_iter().filter(|p| is_images_pool(&p.name)) {
+                if !p.active || p.pool.refresh(0).is_err() {
+                    missing.push(p.dir);
+                    continue;
+                }
+                for v in p.pool.list_all_volumes(0).map_err(err)? {
+                    let Ok(x) = v.xml_desc(0) else { continue };
+                    if backing_path(&x).is_some_and(|b| bases.contains(&b)) {
+                        out.push((v.path().map_err(err)?, v.name().map_err(err)?));
+                    }
                 }
             }
-            if out.is_empty() {
+            if out.is_empty() && missing.is_empty() {
                 return Ok(vec![]);
             }
             let mut names = Vec::new();
             for d in c.list_all_domains(0).map_err(err)? {
                 let Ok(x) = d.xml_desc(sys::VIR_DOMAIN_XML_INACTIVE) else { continue };
-                let Ok(files) = vm_disks(&x) else { continue };
-                if out.iter().any(|(p, _)| files.iter().any(|f| &f.1 == p)) {
+                let Ok(files) = disk_files(&x) else { continue };
+                let unseen = files.iter().any(|f| std::path::Path::new(f).parent().is_some_and(|p| missing.iter().any(|m| m == p)));
+                if unseen || out.iter().any(|(p, _)| files.contains(p)) {
                     let n = d.name().map_err(err)?;
-                    out.retain(|(p, _)| !files.iter().any(|f| &f.1 == p));
-                    names.push(n);
+                    out.retain(|(p, _)| !files.contains(p));
+                    names.push(if unseen { format!("{n} (perhaps: its disk is missing)") } else { n });
                 }
             }
             names.sort();
@@ -385,7 +399,8 @@ impl Hypervisor {
     /// Makes a VM from a template: an overlay image on each base (the VM
     /// keeps only its own changes) and the template's hardware, with a new
     /// UUID, MAC addresses, UEFI variables and TPM. Returns the UUID.
-    pub fn create_from_template(&self, t: &Template, name: &str, start: bool) -> Result<String> {
+    pub fn create_from_template(&self, t: &Template, name: &str, start: bool, images: &str) -> Result<String> {
+        self.not_busy(&crate::moves::template_key(&t.name))?;
         if !valid_vm_name(name) {
             bail!("VM names may use letters, digits and . _ - (up to 64, not starting with . or -)");
         }
@@ -393,7 +408,7 @@ impl Hypervisor {
             if c.lookup_domain_by_name(name).is_ok() {
                 bail!("there is already a VM named {name}");
             }
-            let pool = Self::pool(c, IMAGES_POOL)?;
+            let pool = Self::pool(c, images)?;
             let disks = vm_disks(&t.domain_xml)?;
             let mut made: Vec<StorageVol> = Vec::new();
             let cleanup = |made: Vec<StorageVol>| {
@@ -451,6 +466,7 @@ impl Hypervisor {
     /// disk is made again, empty, on its base (keeping its size). Disks
     /// added later, UEFI variables and the TPM are kept.
     pub fn reset_to_template(&self, uuid: &str) -> Result<String> {
+        self.not_busy(uuid)?;
         self.with(|c| {
             let d = c.lookup_domain_by_uuid_string(uuid).map_err(|_| anyhow!("no such VM"))?;
             let sum = summary(&d)?;
@@ -458,6 +474,7 @@ impl Hypervisor {
                 bail!("{} is {}; shut it down first", sum.name, sum.state.label());
             }
             let xml = d.xml_desc(sys::VIR_DOMAIN_XML_INACTIVE).map_err(err)?;
+            crate::storage::check_disks(c, &xml)?;
             let mut todo = Vec::new();
             for (target, file) in vm_disks(&xml)? {
                 let Ok(v) = c.lookup_storage_vol_by_path(&file) else { continue };
@@ -476,7 +493,7 @@ impl Hypervisor {
                     .lookup_storage_vol_by_path(&base)
                     .and_then(|b| b.lookup_storage_pool())
                     .and_then(|p| p.name())
-                    .is_ok_and(|n| n == TEMPLATES_POOL);
+                    .is_ok_and(|n| is_templates_pool(&n));
                 if from_template {
                     todo.push((target, v, base));
                 }

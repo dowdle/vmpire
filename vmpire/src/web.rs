@@ -5,6 +5,7 @@ use crate::accounts::{self, Level, Session, User};
 use crate::edit::Edit;
 use crate::hv::{Action, Hypervisor, IsoFile, VmDetails, VmSummary};
 use crate::spec::{Firmware, Net, OsKind, VmSpec};
+use crate::storage;
 use anyhow::Context;
 use askama::Template;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -23,7 +24,7 @@ use tokio::io::AsyncWriteExt;
 pub(crate) const COOKIE: &str = "vmpire_session";
 
 pub struct AppState {
-    pub db: Mutex<Connection>,
+    pub db: Arc<Mutex<Connection>>,
     pub hv: Arc<Hypervisor>,
     /// Where uploaded ISO files go (the vmpire-iso pool's directory).
     pub isos_dir: PathBuf,
@@ -71,6 +72,9 @@ pub fn router(state: S) -> Router {
         .route("/groups/{op}", post(groups_op))
         .route("/account", get(account_page))
         .route("/account/password", post(account_password))
+        .route("/storage", get(storage_page))
+        .route("/storage/{op}", post(storage_op))
+        .route("/templates/move", post(template_move))
         .route("/isos", get(isos_page))
         .route("/isos/upload", post(iso_upload).layer(DefaultBodyLimit::disable()))
         .route("/isos/delete", post(iso_delete))
@@ -303,6 +307,8 @@ struct VmTable {
 struct VmsPage {
     c: Chrome,
     uri: String,
+    /// Storage that is missing or nearly full (for administrators).
+    warnings: Vec<String>,
     notice: Option<String>,
     table: VmTable,
 }
@@ -333,11 +339,158 @@ struct VmsQuery {
 async fn vms_page(State(st): State<S>, Auth(s): Auth, Query(q): Query<VmsQuery>) -> Response {
     let notice = q.deleted.map(|n| format!("Deleted the VM {n}."));
     let table = table(&st, &s.user, None).await;
-    render(VmsPage { c: chrome(&st, s, "vms").await, uri: st.hv.uri().to_string(), notice, table })
+    let warnings = if s.user.is_admin() {
+        let all = {
+            let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+            storage::list(&db).unwrap_or_default()
+        };
+        storage::warnings(&all)
+    } else {
+        vec![]
+    };
+    render(VmsPage { c: chrome(&st, s, "vms").await, uri: st.hv.uri().to_string(), warnings, notice, table })
 }
 
 async fn vms_table(State(st): State<S>, Auth(s): Auth) -> Response {
     render(table(&st, &s.user, None).await)
+}
+
+// ---- storage ----
+
+/// The storage locations the user may choose, for a form's list.
+fn location_choices(st: &S, u: &User) -> Vec<(String, String)> {
+    let open = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        storage::open_to(&db, u).unwrap_or_default()
+    };
+    open.iter().map(|l| l.choice()).collect()
+}
+
+/// The location a form names (or the user's first), ready to be written to.
+fn location(st: &S, u: &User, name: &str) -> anyhow::Result<storage::Location> {
+    let l = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        storage::choose(&db, u, name.trim())?
+    };
+    st.hv.usable(&l)?;
+    Ok(l)
+}
+
+struct StorageRow {
+    l: storage::Location,
+    space: Option<storage::Space>,
+    missing: Option<String>,
+    has: storage::Contents,
+    templates: Vec<String>,
+}
+
+#[derive(Template)]
+#[template(path = "storage_list.html")]
+struct StorageList {
+    rows: Vec<StorageRow>,
+    warnings: Vec<String>,
+    notice: Option<String>,
+    error: Option<String>,
+}
+
+#[derive(Template)]
+#[template(path = "storage.html")]
+struct StoragePage {
+    c: Chrome,
+    list: StorageList,
+}
+
+async fn storage_list(st: &S, notice: Option<String>, error: Option<String>) -> StorageList {
+    let st = st.clone();
+    blocking(move || {
+        let (all, templates) = {
+            let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+            (storage::list(&db)?, crate::templates::list(&db)?)
+        };
+        let warnings = storage::warnings(&all);
+        let elsewhere: Vec<String> = all.iter().flat_map(|l| storage::templates_in(l, &templates)).collect();
+        let rows = all
+            .into_iter()
+            .map(|l| StorageRow {
+                space: l.space(),
+                missing: l.check().and_then(|()| st.hv.usable(&l)).err().map(|e| format!("{e:#}")),
+                has: st.hv.contents(&l).unwrap_or_default(),
+                templates: if l.id == storage::MAIN {
+                    templates.iter().map(|t| t.name.clone()).filter(|n| !elsewhere.contains(n)).collect()
+                } else {
+                    storage::templates_in(&l, &templates)
+                },
+                l,
+            })
+            .collect();
+        Ok((rows, warnings))
+    })
+    .await
+    .map(|(rows, warnings)| StorageList { rows, warnings, notice, error })
+    .unwrap_or_else(|e| StorageList { rows: vec![], warnings: vec![], notice: None, error: Some(format!("{e:#}")) })
+}
+
+async fn storage_page(State(st): State<S>, Auth(s): Auth) -> Response {
+    if !s.user.is_admin() {
+        return denied();
+    }
+    let list = storage_list(&st, None, None).await;
+    render(StoragePage { c: chrome(&st, s, "storage").await, list })
+}
+
+#[derive(Deserialize)]
+struct StorageForm {
+    name: String,
+    #[serde(default)]
+    new: String,
+    on: Option<String>,
+}
+
+async fn storage_op(State(st): State<S>, Auth(s): Auth, Path(op): Path<String>, Form(f): Form<StorageForm>) -> Response {
+    if !s.user.is_admin() {
+        return denied();
+    }
+    let st2 = st.clone();
+    let r = blocking(move || {
+        let st = st2;
+        let lock = || st.db.lock().unwrap_or_else(|p| p.into_inner());
+        let name = f.name.as_str();
+        Ok(match op.as_str() {
+            "default" => {
+                storage::set_default(&lock(), name)?;
+                format!("New disks go to {name} unless another location is chosen.")
+            }
+            "users" => {
+                let on = f.on.as_deref() == Some("yes");
+                storage::set_for_users(&lock(), name, on)?;
+                format!("Users who create VMs {} use {name}.", if on { "may" } else { "may not" })
+            }
+            "rename" => {
+                let new = f.new.trim();
+                storage::rename(&lock(), name, new)?;
+                format!("Renamed {name} to {new}.")
+            }
+            "remove" => {
+                let (l, templates) = {
+                    let db = lock();
+                    (storage::get(&db, name)?, crate::templates::list(&db)?)
+                };
+                if l.is_default {
+                    anyhow::bail!("{name} is the default; make another location the default first");
+                }
+                st.hv.undefine_location(&l, &storage::templates_in(&l, &templates))?;
+                storage::forget(&lock(), &l)?;
+                format!("Removed the location {name}. Its folder, {}, is still there.", l.folder)
+            }
+            _ => anyhow::bail!("unknown change"),
+        })
+    })
+    .await;
+    let (notice, error) = match r {
+        Ok(m) => (Some(m), None),
+        Err(e) => (None, Some(format!("{e:#}"))),
+    };
+    render(storage_list(&st, notice, error).await)
 }
 
 // ---- one VM ----
@@ -351,6 +504,7 @@ struct VmStatus {
     manage: bool,
     /// May turn the VM into a template.
     can_template: bool,
+    storages: Vec<(String, String)>,
 }
 
 /// Administrators make templates of any VM; users who can create VMs, of
@@ -459,6 +613,9 @@ struct VmHw {
     isos: Vec<(String, String)>,
     nets: Vec<(String, String)>,
     cpus: crate::cpu::CpuChoices,
+    storages: Vec<(String, String)>,
+    /// What the VM is busy with, and percent done: nothing can be changed.
+    job: Option<(String, u64)>,
     notice: Option<String>,
     error: Option<String>,
 }
@@ -467,7 +624,7 @@ async fn status(st: &S, user: &User, role: Role, uuid: String, error: Option<Str
     let hv = st.hv.clone();
     let can_template = may_template(user, role);
     match blocking(move || hv.get(&uuid)).await {
-        Ok(vm) => Ok(VmStatus { buttons: buttons(&vm), vm, error, manage: role.manages(), can_template }),
+        Ok(vm) => Ok(VmStatus { buttons: buttons(&vm), vm, error, manage: role.manages(), can_template, storages: if can_template { location_choices(st, user) } else { vec![] } }),
         Err(_) => Err(hx_redirect("/vms")),
     }
 }
@@ -497,16 +654,26 @@ fn parse_net(hv: &crate::hv::Hypervisor, v: &str) -> anyhow::Result<Net> {
     })
 }
 
-async fn hw(st: &S, role: Role, uuid: String, notice: Option<String>, error: Option<String>) -> Result<VmHw, Response> {
+async fn hw(st: &S, user: &User, role: Role, uuid: String, mut notice: Option<String>, mut error: Option<String>) -> Result<VmHw, Response> {
+    match st.hv.job_result(&uuid) {
+        Some(Ok(m)) if notice.is_none() => notice = Some(m),
+        Some(Err(e)) if error.is_none() => error = Some(e),
+        _ => {}
+    }
+    let job = st.hv.job(&uuid);
     let hv = st.hv.clone();
+    let (st2, user) = (st.clone(), user.clone());
     let r = blocking(move || {
-        Ok((hv.details(&uuid)?, hv.isos().unwrap_or_default(), net_choices(&hv), hv.cpu_choices().unwrap_or_default()))
+        let storages = location_choices(&st2, &user);
+        Ok((hv.details(&uuid)?, hv.isos().unwrap_or_default(), net_choices(&hv), hv.cpu_choices().unwrap_or_default(), storages))
     })
     .await;
     match r {
-        Ok((d, isos, nets, cpus)) => Ok(VmHw {
+        Ok((d, isos, nets, cpus, storages)) => Ok(VmHw {
             cpus,
-            manage: role.manages(),
+            storages,
+            manage: role.manages() && job.is_none(),
+            job,
             d,
             isos: isos.iter().map(|f| (f.name.clone(), f.name.clone())).collect(),
             nets,
@@ -523,7 +690,7 @@ async fn vm_page(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) -
         Err(r) => return r,
     };
     let access = role.manages().then(|| vm_access(&st, &s.user, &uuid, None, None));
-    let hw = match hw(&st, role, uuid, None, None).await {
+    let hw = match hw(&st, &s.user, role, uuid, None, None).await {
         Ok(h) => h,
         Err(_) => return Redirect::to("/vms").into_response(),
     };
@@ -533,6 +700,7 @@ async fn vm_page(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) -
         error: None,
         manage: role.manages(),
         can_template: may_template(&s.user, role),
+        storages: hw.storages.clone(),
     };
     render(VmPage { c: chrome(&st, s, "vms").await, name: hw.d.summary.name.clone(), uuid: hw.d.summary.uuid.clone(), status, hw, access })
 }
@@ -571,7 +739,7 @@ async fn vm_hw(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) -> 
         Ok(r) => r,
         Err(_) => return hx_redirect("/vms"),
     };
-    match hw(&st, role, uuid, None, None).await {
+    match hw(&st, &s.user, role, uuid, None, None).await {
         Ok(t) => render(t),
         Err(r) => r,
     }
@@ -588,6 +756,7 @@ async fn vm_edit(
     }
     let hv = st.hv.clone();
     let u = uuid.clone();
+    let (st2, user) = (st.clone(), s.user.clone());
     let r = blocking(move || {
         let get = |k: &str| f.get(k).map(|v| v.trim().to_string()).unwrap_or_default();
         let num = |k: &str| -> anyhow::Result<u64> { get(k).parse().map_err(|_| anyhow::anyhow!("{k} must be a whole number")) };
@@ -598,7 +767,8 @@ async fn vm_edit(
             }
             "cpu-type" => Edit::Cpu(hv.parse_cpu(&get("cpu"))?),
             "autostart" => Edit::Autostart(get("on") == "yes"),
-            "disk-add" => Edit::AddDisk { gib: num("gib")? },
+            "disk-add" => Edit::AddDisk { gib: num("gib")?, pool: location(&st2, &user, &get("storage"))?.images_pool },
+            "disk-move" => return hv.move_disk(&u, &get("target"), &location(&st2, &user, &get("storage"))?, st2.db.clone()),
             "disk-grow" => Edit::GrowDisk { target: get("target"), gib: num("gib")? },
             "disk-remove" => Edit::RemoveDisk { target: get("target"), delete_image: true },
             "cd" => {
@@ -620,7 +790,7 @@ async fn vm_edit(
         Ok(m) => (Some(m), None),
         Err(e) => (None, Some(format!("{e:#}"))),
     };
-    match hw(&st, Role::Manage, uuid, notice, error).await {
+    match hw(&st, &s.user, Role::Manage, uuid, notice, error).await {
         Ok(t) => render(t),
         Err(r) => r,
     }
@@ -728,6 +898,8 @@ struct NewVmForm {
     firmwares: Vec<(String, String)>,
     nets: Vec<(String, String)>,
     isos: Vec<(String, String)>,
+    storage: String,
+    storages: Vec<(String, String)>,
 }
 
 #[derive(Template)]
@@ -746,6 +918,8 @@ struct FromTemplateForm {
     template: String,
     start: bool,
     templates: Vec<(String, String)>,
+    storage: String,
+    storages: Vec<(String, String)>,
 }
 
 #[derive(Deserialize, Clone, Default)]
@@ -754,11 +928,13 @@ struct FromTemplateInput {
     name: String,
     #[serde(default)]
     template: String,
+    #[serde(default)]
+    storage: String,
     start: Option<String>,
 }
 
 /// The "From a template" form, or None when there are no templates.
-async fn from_template_form(st: &S, i: FromTemplateInput, error: Option<String>) -> Option<FromTemplateForm> {
+async fn from_template_form(st: &S, user: &User, i: FromTemplateInput, error: Option<String>) -> Option<FromTemplateForm> {
     let all = {
         let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
         crate::templates::list(&db).unwrap_or_default()
@@ -774,7 +950,8 @@ async fn from_template_form(st: &S, i: FromTemplateInput, error: Option<String>)
             (i.t.name.clone(), format!("{} ({}, {} CPUs, {}, {})", i.t.name, i.t.os_label(), i.vcpus, i.memory(), i.disk_summary()))
         })
         .collect();
-    Some(FromTemplateForm { error, name: i.name, template: i.template, start: i.start.is_some(), templates })
+    let storages = location_choices(st, user);
+    Some(FromTemplateForm { error, name: i.name, template: i.template, start: i.start.is_some(), templates, storage: i.storage, storages })
 }
 
 #[derive(Deserialize)]
@@ -786,13 +963,13 @@ async fn new_vm_from_template(State(st): State<S>, Auth(s): Auth, Form(input): F
     if !s.user.may_create() {
         return denied();
     }
-    let (st2, i) = (st.clone(), input.clone());
+    let (st2, i, user) = (st.clone(), input.clone(), s.user.clone());
     let r = blocking(move || {
         let t = {
             let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
             crate::templates::get(&db, &i.template)?
         };
-        st2.hv.create_from_template(&t, i.name.trim(), i.start.is_some())
+        st2.hv.create_from_template(&t, i.name.trim(), i.start.is_some(), &location(&st2, &user, &i.storage)?.images_pool)
     })
     .await;
     match r {
@@ -804,7 +981,7 @@ async fn new_vm_from_template(State(st): State<S>, Auth(s): Auth, Form(input): F
             }
             hx_redirect(&format!("/vms/{uuid}"))
         }
-        Err(e) => match from_template_form(&st, input, Some(format!("{e:#}"))).await {
+        Err(e) => match from_template_form(&st, &s.user, input, Some(format!("{e:#}"))).await {
             Some(f) => render(f),
             None => render_error_page(&format!("{e:#}")),
         },
@@ -822,11 +999,13 @@ struct NewVmInput {
     disk_gib: u64,
     net: String,
     iso: String,
+    #[serde(default)]
+    storage: String,
     tpm: Option<String>,
     start: Option<String>,
 }
 
-async fn new_vm_form(st: &S, input: Option<NewVmInput>, error: Option<String>) -> NewVmForm {
+async fn new_vm_form(st: &S, user: &User, input: Option<NewVmInput>, error: Option<String>) -> NewVmForm {
     let hv = st.hv.clone();
     let (mut nets, isos, cpus) = blocking(move || Ok((net_choices(&hv), hv.isos().unwrap_or_default(), hv.cpu_choices().unwrap_or_default())))
         .await
@@ -843,6 +1022,7 @@ async fn new_vm_form(st: &S, input: Option<NewVmInput>, error: Option<String>) -
         // a VM goes on the host's own network only when that is chosen
         net: nets.iter().find(|n| !n.0.starts_with("bridge:")).map(|n| n.0.clone()).unwrap_or_default(),
         iso: String::new(),
+        storage: String::new(),
         tpm: None,
         start: Some("yes".into()),
     });
@@ -858,6 +1038,8 @@ async fn new_vm_form(st: &S, input: Option<NewVmInput>, error: Option<String>) -
         disk_gib: i.disk_gib,
         net: i.net,
         iso: i.iso,
+        storage: i.storage,
+        storages: location_choices(st, user),
         tpm: i.tpm.is_some(),
         start: i.start.is_some(),
         oses: OsKind::ALL.iter().map(|o| (o.slug().into(), o.label().into())).collect(),
@@ -871,8 +1053,8 @@ async fn new_vm_page(State(st): State<S>, Auth(s): Auth, Query(q): Query<NewVmQu
     if !s.user.may_create() {
         return denied();
     }
-    let from = from_template_form(&st, FromTemplateInput { template: q.template.unwrap_or_default(), start: Some("yes".into()), ..Default::default() }, None).await;
-    let form = new_vm_form(&st, None, None).await;
+    let from = from_template_form(&st, &s.user, FromTemplateInput { template: q.template.unwrap_or_default(), start: Some("yes".into()), ..Default::default() }, None).await;
+    let form = new_vm_form(&st, &s.user, None, None).await;
     render(NewVmPage { c: chrome(&st, s, "vms").await, from, form })
 }
 
@@ -882,6 +1064,7 @@ async fn new_vm(State(st): State<S>, Auth(s): Auth, Form(input): Form<NewVmInput
     }
     let hv = st.hv.clone();
     let i = input.clone();
+    let (st2, user) = (st.clone(), s.user.clone());
     let r = blocking(move || {
         let os = OsKind::parse(&i.os).ok_or_else(|| anyhow::anyhow!("unknown operating system type"))?;
         let firmware = Firmware::parse(&i.firmware).ok_or_else(|| anyhow::anyhow!("unknown firmware"))?;
@@ -901,7 +1084,7 @@ async fn new_vm(State(st): State<S>, Auth(s): Auth, Form(input): Form<NewVmInput
             tpm: i.tpm.is_some(),
         }
         .normalized();
-        hv.create_vm(&spec, i.start.is_some())
+        hv.create_vm(&spec, i.start.is_some(), &location(&st2, &user, &i.storage)?.images_pool)
     })
     .await;
     match r {
@@ -913,7 +1096,7 @@ async fn new_vm(State(st): State<S>, Auth(s): Auth, Form(input): Form<NewVmInput
             }
             hx_redirect(&format!("/vms/{uuid}"))
         }
-        Err(e) => render(new_vm_form(&st, Some(input), Some(format!("{e:#}"))).await),
+        Err(e) => render(new_vm_form(&st, &s.user, Some(input), Some(format!("{e:#}"))).await),
     }
 }
 
@@ -1072,6 +1255,8 @@ struct MakeTemplateForm {
     name: String,
     /// Keep the VM, rather than turning it into the template.
     keep: Option<String>,
+    #[serde(default)]
+    storage: String,
 }
 
 async fn vm_make_template(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>, Form(f): Form<MakeTemplateForm>) -> Response {
@@ -1094,7 +1279,7 @@ async fn vm_make_template(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<S
             anyhow::bail!("there is already a template named {name}");
         }
         // (copying the disks takes a while: the database is not held)
-        let made = st2.hv.make_template(&u, &name)?;
+        let made = st2.hv.make_template(&u, &name, &location(&st2, &user, &f.storage)?.templates_pool)?;
         let recorded = {
             let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
             crate::templates::insert(&db, &made.template, &user)
@@ -1126,6 +1311,9 @@ async fn vm_make_template(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<S
 struct TemplateList {
     user: User,
     items: Vec<crate::templates::TemplateInfo>,
+    /// Where each is kept, and where it could go (administrators).
+    places: Vec<String>,
+    storages: Vec<(String, String)>,
     error: Option<String>,
     notice: Option<String>,
 }
@@ -1146,9 +1334,22 @@ async fn template_list(st: &S, user: User, notice: Option<String>, error: Option
         Ok(a) => (a, error),
         Err(e) => (vec![], Some(format!("{e:#}"))),
     };
+    let locations = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        storage::list(&db).unwrap_or_default()
+    };
+    let main = locations.iter().find(|l| l.id == storage::MAIN).map(|l| l.name.clone()).unwrap_or_default();
+    let places = all
+        .iter()
+        .map(|t| {
+            let of = std::slice::from_ref(t);
+            locations.iter().find(|l| !storage::templates_in(l, of).is_empty()).map(|l| l.name.clone()).unwrap_or_else(|| main.clone())
+        })
+        .collect();
+    let storages = location_choices(st, &user);
     let hv = st.hv.clone();
     let items = blocking(move || Ok(all.into_iter().map(|t| hv.template_info(t)).collect())).await.unwrap_or_default();
-    TemplateList { user, items, error, notice }
+    TemplateList { user, items, places, storages, error, notice }
 }
 
 #[derive(Deserialize)]
@@ -1163,6 +1364,44 @@ async fn templates_page(State(st): State<S>, Auth(s): Auth, Query(q): Query<Temp
     let notice = q.made.map(|n| format!("Made the template {n}."));
     let list = template_list(&st, s.user.clone(), notice, None).await;
     render(TemplatesPage { c: chrome(&st, s, "templates").await, list })
+}
+
+#[derive(Deserialize)]
+struct TemplateMoveForm {
+    name: String,
+    storage: String,
+}
+
+/// Moves a template no VM uses: its images are copied, then the old go.
+async fn template_move(State(st): State<S>, Auth(s): Auth, Form(f): Form<TemplateMoveForm>) -> Response {
+    if !s.user.is_admin() {
+        return denied();
+    }
+    let (st2, user) = (st.clone(), s.user.clone());
+    let r = blocking(move || {
+        let lock = || st2.db.lock().unwrap_or_else(|p| p.into_inner());
+        let hv = &st2.hv;
+        let to = location(&st2, &user, &f.storage)?;
+        let _busy = hv.claim(&crate::moves::template_key(&f.name), "moving the template")?;
+        let t = crate::templates::get(&lock(), &f.name)?;
+        if !storage::templates_in(&to, std::slice::from_ref(&t)).is_empty() {
+            anyhow::bail!("{} is in {} already", t.name, to.name);
+        }
+        let users = hv.overlays_on(&t.disks)?;
+        if !users.is_empty() {
+            anyhow::bail!("{} is used by {}; only a template no VM uses can be moved", t.name, users.join(", "));
+        }
+        let (xml, disks) = hv.copy_template(&t, &to)?;
+        crate::templates::set_images(&lock(), &t.name, &xml, &disks)?;
+        hv.delete_template_images(&t).context("the template was moved, but its old images could not be deleted")?;
+        Ok(format!("Moved the template {} to {}.", t.name, to.name))
+    })
+    .await;
+    let (notice, error) = match r {
+        Ok(m) => (Some(m), None),
+        Err(e) => (None, Some(format!("{e:#}"))),
+    };
+    render(template_list(&st, s.user, notice, error).await)
 }
 
 async fn template_delete(State(st): State<S>, Auth(s): Auth, Form(f): Form<TemplateForm>) -> Response {
@@ -1222,6 +1461,7 @@ struct PoolSummary {
 struct PoolList {
     pools: Vec<PoolSummary>,
     templates: Vec<String>,
+    storages: Vec<(String, String)>,
     error: Option<String>,
     notice: Option<String>,
 }
@@ -1281,6 +1521,13 @@ async fn pool_list(st: &S, notice: Option<String>, error: Option<String>) -> Poo
             Err(e) => (vec![], t, Some(format!("{e:#}"))),
         }
     };
+    let storages = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        let mut all = storage::list(&db).unwrap_or_default();
+        all.sort_by_key(|l| !l.is_default);
+        all
+    };
+    let storages = storages.iter().map(|l| l.choice()).collect();
     let hv = st.hv.clone();
     let pools = blocking(move || {
         Ok(pools
@@ -1300,7 +1547,7 @@ async fn pool_list(st: &S, notice: Option<String>, error: Option<String>) -> Poo
     })
     .await
     .unwrap_or_default();
-    PoolList { pools, templates, error, notice }
+    PoolList { pools, templates, storages, error, notice }
 }
 
 #[derive(Deserialize)]
@@ -1319,13 +1566,16 @@ async fn pools_page(State(st): State<S>, Auth(s): Auth, Query(q): Query<PoolsQue
 /// Makes VMs for the pool with the lowest free numbers until it has
 /// `count`. Returns how many were made and the first failure.
 fn grow_pool(st: &S, pool: &str, count: u32, start: bool) -> (u32, Option<anyhow::Error>) {
-    let r = (|| -> anyhow::Result<(crate::pools::Pool, crate::templates::Template)> {
+    let r = (|| -> anyhow::Result<(crate::pools::Pool, crate::templates::Template, storage::Location)> {
         let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
         let p = crate::pools::get(&db, pool)?;
         let t = crate::templates::get(&db, &p.template)?;
-        Ok((p, t))
+        let l = storage::of_vm_pool(&db, p.id)?;
+        drop(db);
+        st.hv.usable(&l)?;
+        Ok((p, t, l))
     })();
-    let (p, t) = match r {
+    let (p, t, l) = match r {
         Ok(x) => x,
         Err(e) => return (0, Some(e)),
     };
@@ -1335,7 +1585,7 @@ fn grow_pool(st: &S, pool: &str, count: u32, start: bool) -> (u32, Option<anyhow
     let want = (count as usize).saturating_sub(p.vms.len());
     let mut made = 0;
     for n in p.free_numbers(want) {
-        let r = st.hv.create_from_template(&t, &p.vm_name(n), start).and_then(|uuid| {
+        let r = st.hv.create_from_template(&t, &p.vm_name(n), start, &l.images_pool).and_then(|uuid| {
             let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
             crate::pools::add_vm(&db, p.id, n, &uuid)
         });
@@ -1352,6 +1602,8 @@ struct PoolNewForm {
     name: String,
     template: String,
     count: u32,
+    #[serde(default)]
+    storage: String,
     start: Option<String>,
 }
 
@@ -1359,16 +1611,18 @@ async fn pool_new(State(st): State<S>, Auth(s): Auth, Form(f): Form<PoolNewForm>
     if !s.user.is_admin() {
         return denied();
     }
-    let (st2, uid) = (st.clone(), s.user.id);
+    let (st2, user) = (st.clone(), s.user.clone());
     let r = blocking(move || {
         let name = f.name.trim().to_string();
         if !(1..=crate::pools::MAX_VMS).contains(&f.count) {
             anyhow::bail!("a pool holds 1 to {} VMs", crate::pools::MAX_VMS);
         }
         {
+            let l = location(&st2, &user, &f.storage)?;
             let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
             let t = crate::templates::get(&db, &f.template)?;
-            crate::pools::create(&db, &name, t.id, uid)?;
+            crate::pools::create(&db, &name, t.id, user.id)?;
+            storage::set_of_vm_pool(&db, &name, l.id)?;
         }
         let (made, err) = grow_pool(&st2, &name, f.count, f.start.is_some());
         Ok((name, made, f.count, err))

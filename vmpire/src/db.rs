@@ -94,6 +94,27 @@ const SCHEMA: &[&str] = &[
         port INTEGER PRIMARY KEY,
         vm_uuid TEXT NOT NULL UNIQUE
     );",
+    // version 8: storage locations (folders for disks and templates)
+    "CREATE TABLE storage_locations (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        images_pool TEXT NOT NULL UNIQUE,
+        templates_pool TEXT NOT NULL UNIQUE,
+        folder TEXT NOT NULL,
+        mount TEXT,
+        is_default INTEGER NOT NULL,
+        for_users INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+    );
+    INSERT INTO storage_locations VALUES (1, 'main', 'vmpire-images', 'vmpire-templates', '', NULL, 1, 1, strftime('%s', 'now'));
+    CREATE TABLE disk_moves (
+        vm_uuid TEXT NOT NULL,
+        target TEXT NOT NULL,
+        from_file TEXT NOT NULL,
+        from_ours INTEGER NOT NULL,
+        to_file TEXT NOT NULL UNIQUE
+    );
+    ALTER TABLE pools ADD COLUMN location_id INTEGER REFERENCES storage_locations(id) ON DELETE SET NULL;",
 ];
 
 /// Opens (creating if needed) the database and brings its schema up to date.

@@ -388,7 +388,7 @@ VMpire go back to the list of VMs.
 
 - **Virtual machines:** the VMs you may see, with their state and buttons
   to control them. Click a VM's name for its page.
-- **Pools**, **Templates**, **ISO images**, **Users** and **Groups**: for
+- **Pools**, **Templates**, **ISO images**, **Storage**, **Users** and **Groups**: for
   administrators; users who can create VMs see Templates and ISO images
   too.
 
@@ -493,7 +493,8 @@ Below them:
   ISO image (**Insert**, **Eject**). **Boot from** chooses the disk or
   the CD first. While the VM is shut off, **Remove** takes the CD drive
   away once the system is installed (never the ISO image), and **Add CD
-  drive** puts one back.
+  drive** puts one back. With more than one storage location, **Move
+  disk** moves a disk to another ([section 5.12](#512-storage-locations)).
 - **Network:** the VM's network cards, with **Add** and **Remove**. To
   move a VM to another network, add a card on the new one, then remove
   the old card.
@@ -620,6 +621,8 @@ user, while the service runs.
 | `vmpire-admin group remove NAME` | deletes a group (its members keep their accounts) |
 | `vmpire-admin group join GROUP USER` | puts a user in a group |
 | `vmpire-admin group leave GROUP USER` | takes a user out of a group |
+| `vmpire-admin storage` | lists the storage locations ([section 5.12](#512-storage-locations)) |
+| `vmpire-admin storage add NAME FOLDER` | adds one |
 
 The password is read from the terminal, or from standard input when that
 is not a terminal, which allows scripts:
@@ -673,6 +676,8 @@ changing it, `sudo systemctl restart vmpired`.
   for VM images (folders under `/var/lib/libvirt/images` have it). An
   existing pool keeps its folder: to move one, remove the pool first
   (`virsh pool-destroy vmpire-iso; virsh pool-undefine vmpire-iso`).
+  To add a disk for VMs, use a storage location instead
+  ([section 5.12](#512-storage-locations)).
 - **libvirt:** `libvirt_uri` (default `qemu:///system`).
 
 ### 5.11 VMs that existed before VMpire
@@ -681,6 +686,67 @@ VMpire lists and manages every VM libvirt has on the system connection,
 including ones made with virt-manager or Cockpit. Only administrators
 see them until someone is given a role. VMpire never deletes disks
 outside its own storage, even when such a VM is deleted with its disks.
+
+### 5.12 Storage locations
+
+VMpire starts with one storage location, **main**: the folder
+`/var/lib/libvirt/images/vmpire`, which is often on the host's root file
+system. To keep VMs on a disk of their own, add a location.
+
+**Adding one.** VMpire uses ordinary folders on ordinary file systems and
+does not format or mount anything. Prepare the disk first (here
+`/dev/sdb`, whose contents are lost; ext4 and Btrfs do as well as XFS):
+
+```
+sudo mkfs.xfs /dev/sdb
+sudo mkdir /srv/vms
+echo "UUID=$(sudo blkid -s UUID -o value /dev/sdb) /srv/vms xfs nofail 0 0" | sudo tee -a /etc/fstab
+sudo systemctl daemon-reload
+sudo mount /srv/vms
+sudo vmpire-admin storage add big /srv/vms
+```
+
+The last command needs an empty or new folder. It makes the folders
+`images` and `templates` in it, labels them for SELinux (with `semanage`,
+from `policycoreutils-python-utils`), and tells libvirt about them.
+Folders under `/home`, `/root` and `/tmp` are refused, since VMpire's
+service has no access there.
+
+**The Storage page** shows each location's free space and what is on it:
+
+![The Storage page](images/storage.png)
+
+- **Make it the default:** new disks go there unless another is chosen.
+- **Open to users:** users who create VMs may choose it. A new location
+  is for administrators only until then.
+- **Rename**, and **Remove** for an empty one. The folder stays on the
+  host, and the first location cannot be removed.
+- **Disks may grow to** is the total size of the disks there. It may be
+  more than the disk has, since qcow2 files start small: watch the free
+  space. Administrators see a warning on the Virtual machines page when a
+  location is nearly full.
+
+**Choosing one.** With more than one location, the forms for a new VM, a
+new disk, a template and a pool ask where to keep it. A VM's disks may be
+in different locations, and a clone need not be beside its template. A
+pool's later VMs go where its first ones did.
+
+**Moving a disk.** On the VM's page, choose the disk and the location and
+click **Move**. The VM may be running: it goes on working, and changes to
+the copy when that is complete. Meanwhile its hardware cannot be changed.
+If the VM is stopped, the new disk fills up or VMpire is restarted before
+the end, the disk stays where it was. A VM with snapshots cannot have its
+disks moved. Administrators can move a template from the Templates page,
+but only one that no VM was made from: clones' disks name the template's
+file.
+
+**A missing disk.** VMpire remembers where a location's disk was mounted.
+When nothing is mounted there, the location is shown as **missing**,
+nothing is written to the empty folder (which would fill the root file
+system), and VMs with disks on it do not start. Mount the disk again, and
+within half a minute the location is back.
+
+ISO images stay in one folder, `iso_dir`.
 
 ---
 
@@ -1042,6 +1108,8 @@ Desktop*; Windows Pro, Enterprise or Server), and **Ways in** offers an
   card, bond or VLAN of the host in it. A bridge that a running
   libvirt network uses is offered under that network's name
   ([section 3.3](#33-a-bridged-network)).
+- **A storage location is missing:** its disk is not mounted. Look at
+  `findmnt` and `/etc/fstab`, and mount it ([section 5.12](#512-storage-locations)).
 - **Making a template fails:** the VM must be shut off, its disks must be
   in VMpire's storage, and there must be room for a full copy of them.
 - **Logs:** `journalctl -u vmpired`, and libvirt's own logs in
@@ -1095,8 +1163,14 @@ sessions, groups, roles on VMs and pools, templates and pools.
 Every VM disk is a **qcow2** file. A new VM's disk starts almost empty
 and grows as the guest writes.
 
-**Making a template** copies each disk, compacted, into
-`/var/lib/libvirt/images/vmpire-templates` and makes the copy read-only.
+Each storage location is two libvirt storage pools of the plain folder
+kind (`dir`), for example `vmpire-images-2` and `vmpire-templates-2`. A
+shut-off VM's disk is moved by libvirt; a running one's by QEMU's block
+copy, which keeps both files the same until the VM changes over.
+
+**Making a template** copies each disk, compacted, into the templates
+folder of a location (`/var/lib/libvirt/images/vmpire-templates` for the
+first) and makes the copy read-only.
 **A clone's disk** is a new qcow2 file whose *backing file* is the
 template's image: reads of unchanged data come from the template, and
 every write goes to the clone's own small file. QEMU opens the template

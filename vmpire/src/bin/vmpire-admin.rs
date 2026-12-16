@@ -26,6 +26,10 @@ commands:
   group join GROUP USER
   group leave GROUP USER
                        put a user in a group, or take them out
+  storage              list the storage locations
+  storage add NAME FOLDER
+                       keep VM disks in FOLDER too (empty or new, on a disk
+                       that is mounted already); needs root
 The password is read from the terminal, or from standard input if it is not one.
 The last administrator cannot be removed or made a user.";
 
@@ -48,10 +52,18 @@ fn run() -> Result<()> {
         }
     }
     let config = Config::load(&config_path)?;
+    let words: Vec<&str> = rest.iter().map(String::as_str).collect();
+    if let ["storage", "add", name, folder] = words.as_slice() {
+        return vmpire::storage_setup::add(&config, &config_path, name, folder);
+    }
+    // (add's own second half)
+    if let ["storage", "register", name, folder, mount] = words.as_slice() {
+        return vmpire::storage_setup::register(&config, name, folder, mount);
+    }
     // as root: work as vmpired's user, so the database stays the service's
     vmpire::service_user::become_service_user()?;
     let db = vmpire::db::open(&config.database())?;
-    match rest.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+    match words.as_slice() {
         ["add", name, flags @ ..] => {
             let mut level = Level::Admin;
             let mut can_create = false;
@@ -115,6 +127,23 @@ fn run() -> Result<()> {
         ["group", "leave", group, user] => {
             groups::remove_member(&db, group, user)?;
             println!("took {user} out of {group}");
+        }
+        ["storage"] => {
+            for l in vmpire::storage::list(&db)? {
+                let state = match (l.check(), l.space()) {
+                    (Err(e), _) => format!("{e:#}"),
+                    (_, Some(s)) => format!("{} free of {}", s.free_label(), s.total_label()),
+                    _ => String::new(),
+                };
+                let mut notes = Vec::new();
+                if l.is_default {
+                    notes.push("default");
+                }
+                if !l.for_users {
+                    notes.push("administrators only");
+                }
+                println!("{}: {} ({state}){}", l.name, l.folder, notes.iter().map(|n| format!(", {n}")).collect::<String>());
+            }
         }
         ["list"] => {
             let users = accounts::list_users(&db)?;

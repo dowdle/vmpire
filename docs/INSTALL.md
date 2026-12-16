@@ -93,6 +93,19 @@ against the one the server shows:
 
     sudo openssl x509 -in /var/lib/vmpire/vmpire.crt -noout -fingerprint -sha256
 
+## Storage locations
+
+VM disks and templates can be kept on more disks than the one with
+`/var/lib/libvirt/images`. Format the disk (ext4, XFS or Btrfs), mount it
+with a line in `/etc/fstab` (the option `nofail` lets the host start
+without it), and run:
+
+```
+sudo vmpire-admin storage add big /srv/vms
+```
+
+The [User's Guide](USERS-GUIDE.md#512-storage-locations) has the rest.
+
 ## Settings
 
 `/etc/vmpire/vmpire.conf` lists every setting with its default. After

@@ -159,7 +159,7 @@ user manages the VMs they create and may upload ISO images.
      figures are to be available from the JSON API (stage 8), for tools
      that are.
 
-5. **Storage locations.** Several folders for VM disks, such as one on a
+5. **Storage locations** (done). Several folders for VM disks, such as one on a
    separate large disk, instead of only `images_dir`. (They are libvirt
    storage pools of qcow2 files; VMpire calls them storage locations,
    since its pools are pools of VMs.)
@@ -177,10 +177,11 @@ user manages the VMs they create and may upload ISO images.
      choose which locations users who create VMs may use. A VM's disks
      may be in different locations, and a linked clone need not be
      beside its template.
-   - **Moving a disk** to another location, with its progress: first with
-     the VM shut off, then while it runs. A template moves only while
-     all the VMs linked to it are shut off, since their disks point to
-     it.
+   - **Moving a disk** to another location, with its progress, with the
+     VM shut off or running. A template moves only while no VM is linked
+     to it: the linked VMs' disks name its file, and changing that needs
+     rights to the disks, which the helper service of stage 6 will have.
+     Moving templates in use (all linked VMs shut off) is added there.
    - **Safety:** if a location's disk is not mounted, VMpire shows it as
      missing and neither writes there (which would fill the root file
      system) nor starts VMs that need it. It warns when a location
@@ -303,6 +304,9 @@ What until now is done by hand on the host with `virt-sysprep`,
 5. **Disk operations** on a VM's hardware page, run by the helper service
    of part 1, with their progress. Those that change a disk need the
    VM shut off, and say to have a backup first.
+   - **Moving a template in use** to another storage location, with all
+     the VMs linked to it shut off: their disks are pointed to its new
+     file (`qemu-img rebase -u`).
    - **Compact:** gives space the guest has freed back to the host
      (`virt-sparsify`). VMpire's disks already pass on the guest's
      own discards (TRIM), so this is for guests that do not trim, and

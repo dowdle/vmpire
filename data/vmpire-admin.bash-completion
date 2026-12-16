@@ -63,7 +63,7 @@ _vmpire_admin()
     local me=${words[0]} n=${#args[@]}
 
     if ((n == 0)); then
-        local commands="add passwd level can-create remove list groups group"
+        local commands="add passwd level can-create remove list groups group storage"
         ((${#conf[@]})) || commands+=" --config"
         COMPREPLY=($(compgen -W "$commands" -- "$cur"))
         return
@@ -92,6 +92,13 @@ _vmpire_admin()
             case $n in
                 1) COMPREPLY=($(compgen -W "$(_vmpire_admin_users "$me" user "${conf[@]}")" -- "$cur")) ;;
                 2) COMPREPLY=($(compgen -W "yes no" -- "$cur")) ;;
+            esac
+            ;;
+        storage)
+            # storage add NAME FOLDER
+            case $n in
+                1) COMPREPLY=($(compgen -W "add" -- "$cur")) ;;
+                3) _filedir -d ;;
             esac
             ;;
         group)
