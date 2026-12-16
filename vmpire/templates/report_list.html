@@ -1,0 +1,12 @@
+<div id="report-list">
+  {% if let Some(n) = notice %}<div class="notice ok">{{ n }}</div>{% endif %}
+  {% if let Some(e) = error %}<div class="notice error">{{ e }}</div>{% endif %}
+  {% if let Some(p) = post %}<p>Each is mailed to <strong>{{ p.to }}</strong> through {{ p.server }} when its month is over{% if p.log %}, with the month's log{% endif %}.</p>
+  {% else %}<p>They are not mailed: for that, set <code>report_to</code> in <code>/etc/vmpire/vmpire.conf</code> and restart vmpired.</p>{% endif %}
+  <p><button class="btn" hx-post="/reports/make" hx-target="#report-list" hx-swap="outerHTML" hx-disabled-elt="this">Report on this month so far</button></p>
+  {% if reports.is_empty() %}<p class="empty">No reports yet. The first is made when this month is over.</p>{% else %}
+  <table class="list"><thead><tr><th>Month</th><th>Made</th><th>Mailed</th><th></th></tr></thead>
+  <tbody>{% for r in reports %}<tr><td><a href="/reports/{{ r.month }}"><strong>{{ r.month }}</strong></a>{% if !r.whole %} <span class="tag">so far</span>{% endif %}</td><td>{{ r.made() }}</td>
+    <td>{% if let Some(t) = r.sent() %}{{ t }}{% else if let Some(e) = r.error %}<span class="badge crashed">failed</span> {{ e }}{% else %}<span class="muted">no</span>{% endif %}</td>
+    <td class="actions"><a class="btn small" href="/reports/{{ r.month }}/text">Download</a>{% if post.is_some() %} <button class="btn small" hx-post="/reports/{{ r.month }}/send" hx-target="#report-list" hx-swap="outerHTML" hx-disabled-elt="this">Mail now</button>{% endif %}</td></tr>{% endfor %}</tbody></table>{% endif %}
+</div>

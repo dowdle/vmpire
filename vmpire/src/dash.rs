@@ -142,6 +142,9 @@ async fn now_of(st: &S) -> Now {
                 crate::pools::list(&db).unwrap_or_default(),
             )
         };
+        // (reports that could not be mailed, while mailing them is on)
+        let unsent = st.post.as_ref().and_then(|_| crate::report::unsent(&st.db.lock().unwrap_or_else(|p| p.into_inner())));
+        let unsent = unsent.map(|(m, e)| format!("The report of {m} could not be mailed: {e}."));
         let count = |f: fn(VmState) -> bool| vms.iter().filter(|v| f(v.state)).count();
         let cpus = h.cpus;
         let mut pools: Vec<PoolUse> = pools
@@ -154,7 +157,7 @@ async fn now_of(st: &S) -> Now {
         pools.sort_by(|a, b| b.total.cpu.total_cmp(&a.total.cpu).then(b.running.cmp(&a.running)));
         let of = |f: fn(&Point) -> f64| move |v: &Vm| v.now.as_ref().map(f).unwrap_or(0.0);
         Ok(Now {
-            attention: attention(&h, &vms, crate::storage::warnings(&all), st.metrics.trouble()),
+            attention: attention(&h, &vms, crate::storage::warnings(&all).into_iter().chain(unsent).collect(), st.metrics.trouble()),
             promised: vms.iter().filter(|v| v.state.is_active()).map(|v| v.mem_max).sum(),
             running: count(|s| matches!(s, VmState::Running | VmState::ShuttingDown)),
             paused: count(|s| matches!(s, VmState::Paused | VmState::Suspended)),

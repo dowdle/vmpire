@@ -18,6 +18,14 @@ pub struct Config {
     pub state_dir: PathBuf,
     /// How long the activity log keeps its entries.
     pub log_days: u32,
+    /// Who monthly reports are mailed to; None: to nobody.
+    pub report_to: Option<String>,
+    /// The sender; None: vmpire at this host.
+    pub report_from: Option<String>,
+    /// Attach the month's log to its report.
+    pub report_log: bool,
+    /// The mail server, HOST:PORT.
+    pub mail_server: String,
     /// qcow2 disk images (a libvirt storage pool VMpire manages). Under
     /// /var/lib/libvirt/images by default, where QEMU can reach them and
     /// SELinux already labels files for VMs.
@@ -42,6 +50,10 @@ impl Default for Config {
             libvirt_uri: "qemu:///system".into(),
             state_dir: "/var/lib/vmpire".into(),
             log_days: 90,
+            report_to: None,
+            report_from: None,
+            report_log: false,
+            mail_server: "localhost:25".into(),
             images_dir: "/var/lib/libvirt/images/vmpire".into(),
             iso_dir: "/var/lib/libvirt/images/vmpire-iso".into(),
             templates_dir: "/var/lib/libvirt/images/vmpire-templates".into(),
@@ -92,6 +104,32 @@ impl Config {
                     let days = v.parse().ok().filter(|d| (1..=3650).contains(d));
                     c.log_days = days.with_context(|| format!("line {}: log_days is a number of days, 1 to 3650", n + 1))?
                 }
+                "report_to" | "report_from" => {
+                    let off = v == "off" && k == "report_to";
+                    if !off && (!crate::mail::valid_address(v) || (k == "report_from" && !v.contains('@'))) {
+                        bail!("line {}: {k} is one mail address{}", n + 1, if k == "report_to" { ", a user's name on this host such as root, or off" } else { "" });
+                    }
+                    *(if k == "report_to" { &mut c.report_to } else { &mut c.report_from }) = (!off).then(|| v.to_string());
+                }
+                "report_log" => {
+                    c.report_log = match v {
+                        "yes" => true,
+                        "no" => false,
+                        _ => bail!("line {}: report_log is yes or no", n + 1),
+                    }
+                }
+                "mail_server" => {
+                    let port = v.rsplit_once(':').filter(|(h, _)| !h.contains(':') || h.ends_with(']')).map(|(_, p)| p);
+                    if v.is_empty() || v.contains(char::is_whitespace) || port.is_some_and(|p| p.parse::<u16>().is_err()) {
+                        bail!("line {}: mail_server is a host, or HOST:PORT", n + 1);
+                    }
+                    // (an IPv6 address alone needs brackets before a port)
+                    c.mail_server = match port {
+                        Some(_) => v.into(),
+                        None if v.contains(':') && !v.starts_with('[') => format!("[{v}]:25"),
+                        None => format!("{v}:25"),
+                    }
+                }
                 "images_dir" => c.images_dir = v.into(),
                 "iso_dir" => c.iso_dir = v.into(),
                 "templates_dir" => c.templates_dir = v.into(),
@@ -113,6 +151,16 @@ impl Config {
             c.desktop_ports = None;
         }
         Ok(c)
+    }
+
+    /// Where and how monthly reports are mailed from `host`.
+    pub fn post(&self, host: &str) -> Option<crate::report::Post> {
+        Some(crate::report::Post {
+            to: self.report_to.clone()?,
+            from: self.report_from.clone().unwrap_or_else(|| format!("vmpire@{host}")),
+            server: self.mail_server.clone(),
+            log: self.report_log,
+        })
     }
 
     pub fn images(&self) -> PathBuf {
@@ -143,6 +191,16 @@ mod tests {
         assert_eq!(Config::parse("desktop_ports = 9700 - 9710").unwrap().desktop_ports, Some(9700..=9710));
         assert_eq!(Config::parse("desktop_ports = off").unwrap().desktop_ports, None);
         assert_eq!(Config::parse("port = 9550").unwrap().desktop_ports, None);
+        assert!(c.post("h").is_none());
+        let c = Config::parse("report_to = root\nmail_server = mail.example.org\nreport_log = yes").unwrap();
+        let p = c.post("h.example").unwrap();
+        assert_eq!((p.to.as_str(), p.from.as_str(), p.server.as_str(), p.log), ("root", "vmpire@h.example", "mail.example.org:25", true));
+        assert_eq!(Config::parse("mail_server = ::1").unwrap().mail_server, "[::1]:25");
+        assert_eq!(Config::parse("mail_server = [::1]:2525").unwrap().mail_server, "[::1]:2525");
+        assert!(Config::parse("report_to = off").unwrap().report_to.is_none());
+        for bad in ["report_to = a, b", "report_to = ", "report_from = root", "report_log = maybe", "mail_server = x:y"] {
+            assert!(Config::parse(bad).is_err(), "{bad}");
+        }
         assert!(Config::parse("port = 9550\ndesktop_ports = 9500-9599").is_err());
         for bad in ["9500", "80-90", "9600-9500", "9400-9500", "a-b"] {
             assert!(Config::parse(&format!("desktop_ports = {bad}")).is_err(), "{bad}");

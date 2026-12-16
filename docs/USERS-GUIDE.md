@@ -849,6 +849,43 @@ Good to know:
   own client, are only seen as users logged in inside it.
 - The dashboard shows; it does not send alarms.
 
+### 5.15 Monthly reports
+
+When a month is over, VMpire writes a report of it: the VMs that ran, for
+how many hours and what they used; how full the storage got; who logged in
+and how often; and the VMs, templates, pools, accounts and access that
+were made, changed or deleted. Reports are kept for five years, longer
+than the log, under **Monthly reports** on the Log page:
+
+![A monthly report](images/report.png)
+
+**Report on this month so far** makes one at any time; the one made when
+the month is over replaces it.
+
+**By mail.** To have them mailed, set in `/etc/vmpire/vmpire.conf`:
+
+```
+report_to = root
+```
+
+and restart VMpire (`sudo systemctl restart vmpired`). `report_to` is a
+user on the host, such as `root`, or one mail address. Other settings:
+
+- `report_log = yes` attaches the month's whole log, as a CSV file.
+- `report_from` is the sender, `vmpire@` the host's name unless set.
+- `mail_server` is `localhost:25` unless set.
+
+This needs a mail server that takes mail from the host without a password.
+Postfix on the host itself does, for the host's own users
+(`sudo dnf install postfix`, `sudo systemctl enable --now postfix`); to
+reach other addresses, set it up to pass mail on to your provider's or
+organization's server. VMpire itself sends without encryption or a
+password, so let it talk only to the host or a server on your own network.
+
+**Mail now** on the Monthly reports page tries it at once. A report that
+cannot be mailed is tried again every hour for two weeks, and the
+dashboard says why it failed.
+
 ---
 
 ## 6. Templates, clones and pools

@@ -1,0 +1,7 @@
+{% extends "page.html" %}
+{% block title %}Report of {{ r.month }} · VMpire{% endblock %}
+{% block content %}
+  <p class="crumbs"><a href="/log">Log</a> / <a href="/reports">Monthly reports</a> /</p>
+  <div class="titlebar"><h1>{{ r.month }}</h1><a class="btn" href="/reports/{{ r.month }}/text">Download</a></div>
+  <section class="panel"><pre class="report">{{ r.text }}</pre></section>
+{% endblock %}

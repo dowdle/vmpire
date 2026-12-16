@@ -65,7 +65,7 @@ fn run() -> Result<()> {
         .with_context(|| format!("bad listen address {}", config.listen))?;
 
     let desktops = config.desktop_ports.clone().map(|r| vmpire::desktop::Desktops::new(r, addr, tls.clone()));
-    let state = Arc::new(AppState { db: Arc::new(Mutex::new(db)), hv, isos_dir: config.isos(), novnc_dir: config.novnc_dir.clone(), desktops, live: Default::default(), metrics: Default::default(), people: Default::default(), log_days: config.log_days });
+    let state = Arc::new(AppState { db: Arc::new(Mutex::new(db)), hv, isos_dir: config.isos(), novnc_dir: config.novnc_dir.clone(), desktops, live: Default::default(), metrics: Default::default(), people: Default::default(), log_days: config.log_days, post: config.post(&host()) });
     let app = router(state.clone());
 
     vmpire::metrics::start(state.metrics.clone(), state.db.clone(), config.libvirt_uri.clone());
@@ -103,6 +103,16 @@ fn run() -> Result<()> {
                 std::thread::sleep(std::time::Duration::from_secs(30));
             }
         });
+        let st = state.clone();
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(60));
+                if let Err(e) = vmpire::report::tend(&st) {
+                    eprintln!("vmpired: warning: the monthly report: {e:#}");
+                }
+                std::thread::sleep(std::time::Duration::from_secs(240));
+            }
+        });
         eprintln!("vmpired: listening on https://{addr}/");
         let tls = axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(tls));
         axum_server::bind_rustls(addr, tls).handle(handle).serve(app.into_make_service_with_connect_info::<SocketAddr>()).await
@@ -112,6 +122,12 @@ fn run() -> Result<()> {
     drop(rt);
     note(&stopped, "VMpire stopped", "");
     Ok(())
+}
+
+/// This host's name, for the sender of its mail.
+fn host() -> String {
+    let h = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+    Some(h.trim().to_string()).filter(|h| !h.is_empty()).unwrap_or_else(|| "localhost".into())
 }
 
 /// The service's own entry in the activity log.

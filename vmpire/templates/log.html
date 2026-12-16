@@ -1,7 +1,7 @@
 {% extends "page.html" %}
 {% block title %}Log · VMpire{% endblock %}
 {% block content %}
-  <h1>Activity log</h1>
+  <div class="titlebar"><h1>Activity log</h1><a class="btn" href="/reports">Monthly reports</a></div>
   <p class="muted">What was done through VMpire, kept for {{ days }} days. Times are the host's ({{ zone }}).</p>
   {% if let Some(e) = error %}<div class="notice error">{{ e }}</div>{% endif %}
   <form class="inline logsearch" method="get" action="/log">

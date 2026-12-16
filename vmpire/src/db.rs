@@ -149,6 +149,16 @@ const SCHEMA: &[&str] = &[
     ) WITHOUT ROWID;
     ALTER TABLE sessions ADD COLUMN address TEXT NOT NULL DEFAULT '';
     ALTER TABLE sessions ADD COLUMN active_at INTEGER NOT NULL DEFAULT 0;",
+    // version 11: monthly reports (month: YYYY-MM; whole: made after it)
+    "CREATE TABLE reports (
+        month TEXT PRIMARY KEY,
+        made_at INTEGER NOT NULL,
+        whole INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        sent_at INTEGER,
+        tried_at INTEGER,
+        error TEXT
+    );",
 ];
 
 /// Opens (creating if needed) the database and brings its schema up to date.

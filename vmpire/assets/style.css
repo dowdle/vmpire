@@ -205,3 +205,4 @@ dl.facts.now { margin-bottom: 14px; }
 header.top nav a { padding: 6px 10px; }
 @media (max-width: 1300px) { header.top .host { display: none; } }
 @media (max-width: 800px) { .panel { overflow-x: auto; } table.log td { overflow-wrap: normal; } }
+pre.report { margin: 0; font: 13px/1.5 ui-monospace, "DejaVu Sans Mono", monospace; overflow-x: auto; }

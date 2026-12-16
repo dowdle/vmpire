@@ -117,6 +117,8 @@ changing it, `sudo systemctl restart vmpired`.
   are not allowed for the service's account.
 - **The activity log** (who did what): `log_days`, the days it keeps
   (default 90). Entries also go to the journal (`journalctl -u vmpired`).
+- **Monthly reports** by mail: `report_to`, a user on the host such as
+  `root` or an address. Needs a mail server on the host, such as Postfix.
 - **Ports for desktops:** `desktop_ports` (default `9500-9599`), or `off`.
 - **Other storage folders:** `images_dir` and `iso_dir`. They become
   the storage pools the first time vmpired starts with them. QEMU must be

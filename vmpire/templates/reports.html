@@ -1,0 +1,8 @@
+{% extends "page.html" %}
+{% block title %}Monthly reports · VMpire{% endblock %}
+{% block content %}
+  <p class="crumbs"><a href="/log">Log</a> /</p>
+  <h1>Monthly reports</h1>
+  <p class="muted">What each month's log and figures come to, kept for five years.</p>
+  {{ list|safe }}
+{% endblock %}

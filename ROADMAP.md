@@ -226,7 +226,7 @@ user manages the VMs they create and may upload ISO images.
    - Later stages add their own: preparing guests, disk operations,
      snapshots, backups and the JSON API.
 
-8. **Monthly report** by mail, as a history kept outside VMpire and
+8. **Monthly report** (done) by mail, as a history kept outside VMpire and
    beyond the log's 90 days.
    - **To** root on the host, or another address set in the
      configuration; off until turned on. It goes through the mail

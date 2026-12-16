@@ -41,6 +41,8 @@ pub struct AppState {
     pub people: Arc<crate::people::People>,
     /// How long the activity log goes back.
     pub log_days: u32,
+    /// Where monthly reports are mailed, if anywhere.
+    pub post: Option<crate::report::Post>,
 }
 
 pub(crate) type S = Arc<AppState>;
@@ -85,6 +87,11 @@ pub fn router(state: S) -> Router {
         .route("/account/password", post(account_password))
         .route("/log", get(log_page))
         .route("/log.csv", get(log_csv))
+        .route("/reports", get(reports_page))
+        .route("/reports/make", post(report_make))
+        .route("/reports/{month}", get(report_page))
+        .route("/reports/{month}/text", get(report_text))
+        .route("/reports/{month}/send", post(report_send))
         .route("/vms/{uuid}/log", get(vm_log))
         .route("/storage", get(storage_page))
         .route("/storage/{op}", post(storage_op))
@@ -391,6 +398,108 @@ async fn log_csv(State(st): State<S>, Auth(s): Auth, Query(q): Query<LogQuery>) 
         }
         Err(e) => (StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
     }
+}
+
+// ---- monthly reports ----
+
+#[derive(Template)]
+#[template(path = "report_list.html")]
+struct ReportList {
+    reports: Vec<crate::report::Report>,
+    post: Option<crate::report::Post>,
+    notice: Option<String>,
+    error: Option<String>,
+}
+
+#[derive(Template)]
+#[template(path = "reports.html")]
+struct ReportsPage {
+    c: Chrome,
+    list: ReportList,
+}
+
+#[derive(Template)]
+#[template(path = "report.html")]
+struct ReportPage {
+    c: Chrome,
+    r: crate::report::Report,
+}
+
+fn report_list(st: &S, r: Result<String, String>) -> ReportList {
+    let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+    let (notice, error) = match r {
+        Ok(n) => (Some(n).filter(|n| !n.is_empty()), None),
+        Err(e) => (None, Some(e)),
+    };
+    ReportList { reports: crate::report::list(&db).unwrap_or_default(), post: st.post.clone(), notice, error }
+}
+
+fn report_of(st: &S, month: &str) -> Result<crate::report::Report, Response> {
+    let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+    crate::report::get(&db, month).map_err(|e| (StatusCode::NOT_FOUND, format!("{e:#}")).into_response())
+}
+
+async fn reports_page(State(st): State<S>, Auth(s): Auth) -> Response {
+    if !s.user.is_admin() {
+        return denied();
+    }
+    let list = report_list(&st, Ok(String::new()));
+    render(ReportsPage { c: chrome(&st, s, "log").await, list })
+}
+
+async fn report_page(State(st): State<S>, Auth(s): Auth, Path(month): Path<String>) -> Response {
+    if !s.user.is_admin() {
+        return denied();
+    }
+    match report_of(&st, &month) {
+        Ok(r) => render(ReportPage { c: chrome(&st, s, "log").await, r }),
+        Err(r) => r,
+    }
+}
+
+async fn report_text(State(st): State<S>, Auth(s): Auth, Path(month): Path<String>) -> Response {
+    if !s.user.is_admin() {
+        return denied();
+    }
+    match report_of(&st, &month) {
+        Ok(r) => {
+            let name = format!("attachment; filename=\"vmpire-{}.txt\"", r.month);
+            ([(header::CONTENT_TYPE, "text/plain; charset=utf-8".to_string()), (header::CONTENT_DISPOSITION, name)], r.text).into_response()
+        }
+        Err(r) => r,
+    }
+}
+
+/// This month's report, so far.
+async fn report_make(State(st): State<S>, Auth(s): Auth) -> Response {
+    if !s.user.is_admin() {
+        return denied();
+    }
+    let month = crate::report::month_of(crate::db::now());
+    let (st2, m) = (st.clone(), month.clone());
+    let r = blocking(move || {
+        let about = crate::report::about(&st2)?;
+        let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::report::make(&db, &m, &about)
+    })
+    .await;
+    render(report_list(&st, r.map(|_| format!("Made the report of {month} so far.")).map_err(|e| format!("{e:#}"))))
+}
+
+async fn report_send(State(st): State<S>, Auth(s): Auth, Path(month): Path<String>) -> Response {
+    if !s.user.is_admin() {
+        return denied();
+    }
+    let r = match report_of(&st, &month) {
+        Ok(r) => r,
+        Err(r) => return r,
+    };
+    let act = Act::new(&st, &s, "service", "Mail report", &month);
+    let to = st.post.as_ref().map(|p| p.to.clone()).unwrap_or_default();
+    let st2 = st.clone();
+    let r = blocking(move || crate::report::send(&st2, &r)).await;
+    act.end(&r.as_ref().map(|()| format!("to {to}")));
+    render(report_list(&st, r.map(|()| format!("Sent the report of {month} to {to}.")).map_err(|e| format!("Not sent: {e:#}"))))
 }
 
 #[derive(Template)]
@@ -2851,6 +2960,7 @@ mod tests {
             metrics: Default::default(),
             people: Default::default(),
             log_days: 90,
+            post: None,
         });
         let user = User { id: 1, username: "bob".into(), level: Level::User, can_create: false, created_at: 0 };
         let s = Session { user, csrf: String::new(), address: "192.0.2.7".into() };
