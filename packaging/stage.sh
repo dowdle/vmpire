@@ -12,6 +12,7 @@ T=${TARGET_DIR:-target/release}
 
 install -D -m 755 "$T/vmpired" "$D/usr/bin/vmpired"
 install -D -m 755 "$T/vmpire-admin" "$D/usr/bin/vmpire-admin"
+install -D -m 755 contrib/simulate-use "$D/usr/bin/vmpire-simulate-use"
 install -D -m 644 data/vmpired.service "$D/usr/lib/systemd/system/vmpired.service"
 install -D -m 644 data/vmpire.sysusers "$D/usr/lib/sysusers.d/vmpire.conf"
 install -D -m 644 data/vmpire.tmpfiles "$D/usr/lib/tmpfiles.d/vmpire.conf"

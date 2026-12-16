@@ -265,7 +265,7 @@ user manages the VMs they create and may upload ISO images.
      freed 1.5 GiB ended up holding 0.7 GiB of the host's memory instead
      of 2.2 GiB, at the same speed.
    - **Simulated use** of a pool's VMs, to try out a host before people
-     use it: the script `contrib/simulate-use`.
+     use it: the command `vmpire-simulate-use`.
 
 ## Stage 6: guest preparation
 

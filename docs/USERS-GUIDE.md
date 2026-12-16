@@ -943,20 +943,48 @@ page (both take effect when the VM is next started):
 
 VMs made from a template get both choices from the template.
 
-**Trying it out** before people use the VMs: the script `simulate-use`, in
-the `contrib` folder of VMpire's source, stands in for them. Run on the
-host, it logs in to each running VM of a pool over SSH and opens web pages
-and documents, works with files, computes and pauses, for an hour or until
-stopped:
+To see what both do on a new host before people use it, simulate some use
+([section 5.17](#517-trying-out-a-host-simulated-use)).
+
+### 5.17 Trying out a host: simulated use
+
+`vmpire-simulate-use` stands in for people, to see how a new host and its
+pools do before real ones arrive. It is run on the host, and logs in to
+every running VM of a pool over SSH. There it opens web pages in Firefox,
+makes LibreOffice documents, works with files, computes, keeps some memory
+of its own, and pauses in between. Watch the host on the dashboard
+meanwhile, and each VM on the pool's page.
+
+For the pool *Lab*, whose VMs have the account *student*:
 
 ```
-./simulate-use start Lab --user student
-./simulate-use status Lab --user student
-./simulate-use stop Lab --user student
+sudo vmpire-simulate-use start Lab --user student
+sudo vmpire-simulate-use status Lab --user student
+sudo vmpire-simulate-use stop Lab --user student
 ```
 
-The VMs need Python 3 and the account (`student` here); Firefox and
-LibreOffice are used where they are installed. `--help` tells the rest.
+It asks for the account's password once and uses it for all the VMs. Names
+of single VMs work in place of the pool's. `status` tells what each VM is
+doing.
+
+**The VMs need** Python 3, an SSH server that lets the account log in (not
+root), and a network the host can reach: not a user-mode (passt) one.
+Firefox and LibreOffice are used where they are installed.
+
+| Option | What it does |
+|---|---|
+| `--level light` | Longer pauses, less memory. `normal` is the usual; `heavy` hardly pauses and keeps all of the VM's CPUs busy at times. |
+| `--minutes 120` | How long; an hour unless set. |
+| `--web https://example.org/` | Opens this page in Firefox instead of made-up ones; may be given more than once. |
+
+Good to know:
+
+- It stops by itself when the time is over, and deletes its files.
+- There are no windows: nothing shows on the VMs' desktops or consoles,
+  and **Who is on it** stays empty.
+- Nothing goes to the internet unless `--web` says so.
+- It does not check the VMs' SSH host keys, so use it only for VMs on the
+  host's own networks.
 
 ---
 

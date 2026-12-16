@@ -37,6 +37,8 @@ Recommends:     passt
 Recommends:     firewalld-filesystem
 # vmpire-admin storage add labels folders for SELinux
 Recommends:     policycoreutils-python-utils
+# vmpire-simulate-use logs in to the VMs
+Recommends:     openssh-clients
 %{?systemd_requires}
 
 %description
@@ -94,6 +96,7 @@ systemctl try-restart virtqemud.service libvirtd.service >/dev/null 2>&1 || :
 %{_docdir}/%{name}/INSTALL.md
 %{_bindir}/vmpired
 %{_bindir}/vmpire-admin
+%{_bindir}/vmpire-simulate-use
 %{_datadir}/bash-completion/completions/vmpire-admin
 %{_unitdir}/vmpired.service
 %{_sysusersdir}/vmpire.conf
