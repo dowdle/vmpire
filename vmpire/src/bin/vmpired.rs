@@ -65,9 +65,11 @@ fn run() -> Result<()> {
         .with_context(|| format!("bad listen address {}", config.listen))?;
 
     let desktops = config.desktop_ports.clone().map(|r| vmpire::desktop::Desktops::new(r, addr, tls.clone()));
-    let state = Arc::new(AppState { db: Arc::new(Mutex::new(db)), hv, isos_dir: config.isos(), novnc_dir: config.novnc_dir.clone(), desktops });
+    let state = Arc::new(AppState { db: Arc::new(Mutex::new(db)), hv, isos_dir: config.isos(), novnc_dir: config.novnc_dir.clone(), desktops, live: Default::default(), log_days: config.log_days });
     let app = router(state.clone());
 
+    note(&state, "VMpire started", concat!("version ", env!("CARGO_PKG_VERSION")));
+    let stopped = state.clone();
     let rt = tokio::runtime::Runtime::new()?;
     rt.block_on(async move {
         let handle = axum_server::Handle::new();
@@ -81,7 +83,14 @@ fn run() -> Result<()> {
         // locations whose disk was mounted late, or again: their pools start
         let st = state.clone();
         std::thread::spawn(move || {
+            let mut pruned: Option<std::time::Instant> = None;
             loop {
+                if pruned.is_none_or(|t| t.elapsed().as_secs() >= 3600) {
+                    pruned = Some(std::time::Instant::now());
+                    if let Err(e) = vmpire::log::prune(&st.db.lock().unwrap_or_else(|p| p.into_inner()), st.log_days) {
+                        eprintln!("vmpired: warning: the activity log: {e:#}");
+                    }
+                }
                 let all = vmpire::storage::list(&st.db.lock().unwrap_or_else(|p| p.into_inner())).unwrap_or_default();
                 for l in all {
                     let _ = st.hv.usable(&l);
@@ -94,10 +103,20 @@ fn run() -> Result<()> {
         });
         eprintln!("vmpired: listening on https://{addr}/");
         let tls = axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(tls));
-        axum_server::bind_rustls(addr, tls).handle(handle).serve(app.into_make_service()).await
+        axum_server::bind_rustls(addr, tls).handle(handle).serve(app.into_make_service_with_connect_info::<SocketAddr>()).await
     })
     .context("web service stopped")?;
+    // (ends what is open, which the log then has)
+    drop(rt);
+    note(&stopped, "VMpire stopped", "");
     Ok(())
+}
+
+/// The service's own entry in the activity log.
+fn note(st: &AppState, what: &str, detail: &str) {
+    use vmpire::log;
+    let e = log::Entry { user: log::SELF.into(), kind: "service".into(), what: what.into(), detail: detail.into(), ok: true, ..Default::default() };
+    log::write(&st.db.lock().unwrap_or_else(|p| p.into_inner()), &e, log::to_stderr);
 }
 
 /// The configured certificate, or a self-signed one made once in the state directory.

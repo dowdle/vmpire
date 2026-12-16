@@ -7,5 +7,6 @@
   <section class="panel" id="vm-reach" hx-get="/vms/{{ uuid }}/reach" hx-trigger="load" hx-swap="outerHTML"><h2>Ways in</h2><p class="muted">Looking…</p></section>
   <section class="panel" id="vm-guest" hx-get="/vms/{{ uuid }}/guest" hx-trigger="load" hx-swap="outerHTML"><h2>Guest</h2><p class="muted">Asking the guest…</p></section>
   {{ hw|safe }}
-  {% if let Some(a) = access %}{{ a|safe }}{% endif %}
+  {% if let Some(a) = access %}{{ a|safe }}
+  <section class="panel" id="vm-log" hx-get="/vms/{{ uuid }}/log" hx-trigger="load" hx-swap="outerHTML"><h2>Activity</h2><p class="muted">Looking…</p></section>{% endif %}
 {% endblock %}

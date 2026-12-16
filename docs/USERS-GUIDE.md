@@ -388,7 +388,8 @@ VMpire go back to the list of VMs.
 
 - **Virtual machines:** the VMs you may see, with their state and buttons
   to control them. Click a VM's name for its page.
-- **Pools**, **Templates**, **ISO images**, **Storage**, **Users** and **Groups**: for
+- **Pools**, **Templates**, **ISO images**, **Storage**, **Users**,
+  **Groups** and **Log**: for
   administrators; users who can create VMs see Templates and ISO images
   too.
 
@@ -499,6 +500,8 @@ Below them:
   move a VM to another network, add a card on the new one, then remove
   the old card.
 - **Access:** who uses or manages it ([section 5.8](#58-access-to-a-vm)).
+- **Activity:** what was done with the VM lately, and by whom, for those
+  who manage it ([section 5.13](#513-the-activity-log)).
 
 ![Hardware settings](images/hardware.png)
 
@@ -678,6 +681,7 @@ changing it, `sudo systemctl restart vmpired`.
   (`virsh pool-destroy vmpire-iso; virsh pool-undefine vmpire-iso`).
   To add a disk for VMs, use a storage location instead
   ([section 5.12](#512-storage-locations)).
+- **The activity log:** `log_days`, the days it keeps (default 90).
 - **libvirt:** `libvirt_uri` (default `qemu:///system`).
 
 ### 5.11 VMs that existed before VMpire
@@ -747,6 +751,46 @@ system), and VMs with disks on it do not start. Mount the disk again, and
 within half a minute the location is back.
 
 ISO images stay in one folder, `iso_dir`.
+
+### 5.13 The activity log
+
+VMpire records who did what, when, from which address, and whether it
+worked. Administrators see it on the **Log** page:
+
+![The activity log](images/log.png)
+
+It has logins, failed logins and logouts; what was done to VMs,
+templates, pools, storage and ISO images; consoles and desktops opened
+and closed, with how long they were open; changes to accounts, groups and
+access; and what was changed with `vmpire-admin`, under the host's name
+for that person.
+
+- **Search** by user, kind, dates, and the name of a VM or any words in
+  an entry. Searching for a pool's VM, such as `lab-03`, finds what was
+  done to the whole pool too.
+- **Download CSV** saves everything the search finds, for a spreadsheet.
+- A VM's page shows the latest about that VM to those who manage it.
+  Only administrators see addresses.
+
+Entries are kept for 90 days (`log_days` in `vmpire.conf`), and stay when
+the user or VM they name is deleted. No page changes or deletes them.
+Each also goes to the systemd journal, which keeps it by its own rules:
+
+```
+journalctl -u vmpired -g 'log:'
+journalctl -t vmpire-admin
+```
+
+Good to know:
+
+- Passwords are never recorded. A failed login with a name that is no
+  account's is shown as *(unknown name)*, since people sometimes type
+  their password there.
+- Failed logins of one name from one address within ten minutes are one
+  entry with a count (× 3). The journal has each of them.
+- Only what is done through VMpire is in the log: not VMs started with
+  `virsh` or by the host at boot, nor a guest shutting itself down.
+- Behind a reverse proxy, the address is the proxy's.
 
 ---
 
@@ -1112,6 +1156,7 @@ Desktop*; Windows Pro, Enterprise or Server), and **Ways in** offers an
   `findmnt` and `/etc/fstab`, and mount it ([section 5.12](#512-storage-locations)).
 - **Making a template fails:** the VM must be shut off, its disks must be
   in VMpire's storage, and there must be room for a full copy of them.
+- **Who did that?** See the Log page ([section 5.13](#513-the-activity-log)).
 - **Logs:** `journalctl -u vmpired`, and libvirt's own logs in
   `/var/log/libvirt/qemu/` for a VM that will not start.
 

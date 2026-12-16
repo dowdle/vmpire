@@ -5,6 +5,7 @@
 
 use crate::edit::{child, devices, disk_target, is, splice};
 use crate::hv::{Hypervisor, err, summary};
+use crate::log;
 use crate::spec::esc;
 use crate::storage::{Location, known_pools, pool_of};
 use anyhow::{Context, Result, anyhow, bail};
@@ -277,8 +278,9 @@ impl Hypervisor {
         jobs.0.remove(key).and_then(|j| j.result)
     }
 
-    /// Starts moving a disk to another location (which is usable).
-    pub fn move_disk(self: &Arc<Self>, uuid: &str, target: &str, to: &Location, db: Arc<Mutex<Connection>>) -> Result<String> {
+    /// Starts moving a disk to another location (which is usable). `done`
+    /// is told how it ended.
+    pub fn move_disk(self: &Arc<Self>, uuid: &str, target: &str, to: &Location, db: Arc<Mutex<Connection>>, done: impl FnOnce(&std::result::Result<String, String>) + Send + 'static) -> Result<String> {
         self.not_busy(uuid)?;
         let (p, total) = self.with(|c| plan(c, uuid, target, to))?;
         if to.space().is_some_and(|s| s.free < total) {
@@ -306,8 +308,10 @@ impl Hypervisor {
             if r.is_ok() {
                 let _ = db.lock().unwrap_or_else(|p| p.into_inner()).execute("DELETE FROM disk_moves WHERE to_file = ?1", params![dest]);
             }
+            let r = r.map_err(|e| format!("Moving {} to {} failed: {e:#}", p.target, p.location));
+            done(&r);
             if let Some(j) = hv.jobs().0.get_mut(&p.uuid.to_ascii_lowercase()) {
-                j.result = Some(r.map_err(|e| format!("Moving {} to {} failed: {e:#}", p.target, p.location)));
+                j.result = Some(r);
             }
         });
         Ok(format!("Started {what}."))
@@ -329,8 +333,20 @@ impl Hypervisor {
             let Ok(_busy) = self.claim(&m.uuid, "tidying up after a move") else { continue };
             match self.with(|c| settle(c, &m)) {
                 Ok(()) => {
-                    lock().execute("DELETE FROM disk_moves WHERE to_file = ?1", params![m.to])?;
-                    eprintln!("vmpired: settled an unfinished move of {} of {}", m.target, m.uuid);
+                    let name = self.get(&m.uuid).map(|v| v.name).unwrap_or_default();
+                    let db = lock();
+                    db.execute("DELETE FROM disk_moves WHERE to_file = ?1", params![m.to])?;
+                    let e = log::Entry {
+                        user: log::SELF.into(),
+                        kind: "vm".into(),
+                        what: "Move disk".into(),
+                        vm: Some(m.uuid.clone()),
+                        object: name,
+                        detail: format!("tidied up after an interrupted move of {}", m.target),
+                        ok: true,
+                        ..Default::default()
+                    };
+                    log::write(&db, &e, log::to_stderr);
                 }
                 Err(e) => eprintln!("vmpired: an unfinished move of {} of {} is not settled yet: {e:#}", m.target, m.uuid),
             }

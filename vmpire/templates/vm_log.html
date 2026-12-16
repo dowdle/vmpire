@@ -1,0 +1,13 @@
+<section class="panel" id="vm-log" hx-get="/vms/{{ uuid }}/log" hx-trigger="vm-changed from:body, vm-logged from:body, every 30s" hx-swap="outerHTML">
+  <h2>Activity</h2>
+  {% if entries.is_empty() %}<p class="muted">Nothing has been logged about this VM.</p>{% else %}
+  <table class="list log">
+    <thead><tr><th>Time</th><th>User</th>{% if admin %}<th>From</th>{% endif %}<th>What</th><th>Details</th></tr></thead>
+    <tbody>
+    {% for e in entries %}<tr><td class="time">{{ e.time() }}</td><td>{{ e.user }}</td>{% if admin %}<td>{{ e.address }}</td>{% endif %}<td>{{ e.what }}{% if !e.ok %} <span class="badge crashed">failed</span>{% endif %}</td><td class="detail">{{ e.detail }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if admin %}<p><a href="/log?q={{ name|urlencode }}">All about {{ name }} in the log</a></p>{% endif %}
+  {% endif %}
+</section>

@@ -3,6 +3,7 @@
 
 use crate::config::Config;
 use crate::hv::Hypervisor;
+use crate::log;
 use crate::storage;
 use anyhow::{Context, Result, bail};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -80,11 +81,25 @@ fn label(folder: &str) -> Result<bool> {
 pub fn register(config: &Config, name: &str, folder: &str, mount: &str) -> Result<()> {
     crate::service_user::become_service_user()?;
     let db = crate::db::open(&config.database())?;
-    let l = storage::insert(&db, name, folder, mount)?;
-    if let Err(e) = Hypervisor::new(&config.libvirt_uri).define_location(&l) {
-        storage::forget(&db, &l)?;
-        return Err(e);
-    }
+    let r = storage::insert(&db, name, folder, mount).and_then(|l| match Hypervisor::new(&config.libvirt_uri).define_location(&l) {
+        Ok(()) => Ok(l),
+        Err(e) => {
+            storage::forget(&db, &l)?;
+            Err(e)
+        }
+    });
+    let e = log::Entry {
+        user: log::shell_user(),
+        address: "vmpire-admin".into(),
+        kind: "storage".into(),
+        what: "Add location".into(),
+        object: name.into(),
+        ok: r.is_ok(),
+        detail: r.as_ref().map_or_else(|e| format!("{e:#}"), |_| folder.into()),
+        ..Default::default()
+    };
+    log::write(&db, &e, log::to_syslog);
+    let l = r?;
     println!("added the storage location {} in {folder}", l.name);
     if let Some(s) = l.space() {
         println!("{} free of {}", s.free_label(), s.total_label());

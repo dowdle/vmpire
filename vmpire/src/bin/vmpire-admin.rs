@@ -4,8 +4,10 @@ use anyhow::{Result, bail};
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 use vmpire::accounts::{self, Level};
+use rusqlite::Connection;
 use vmpire::groups;
 use vmpire::config::Config;
+use vmpire::log;
 
 const USAGE: &str = "usage: vmpire-admin [--config FILE] COMMAND
 commands:
@@ -63,7 +65,48 @@ fn run() -> Result<()> {
     // as root: work as vmpired's user, so the database stays the service's
     vmpire::service_user::become_service_user()?;
     let db = vmpire::db::open(&config.database())?;
-    match words.as_slice() {
+    let r = command(&db, &words);
+    // (what only looks is not logged)
+    if let Some((kind, what, object)) = change(&words) {
+        let e = log::Entry {
+            user: log::shell_user(),
+            address: "vmpire-admin".into(),
+            kind: kind.into(),
+            what: what.into(),
+            object,
+            ok: r.is_ok(),
+            detail: r.as_ref().map_or_else(|e| format!("{e:#}"), String::clone),
+            ..Default::default()
+        };
+        log::write(&db, &e, log::to_syslog);
+    }
+    let said = r?;
+    if !said.is_empty() {
+        println!("{said}");
+    }
+    Ok(())
+}
+
+/// What a command changes, for the activity log.
+fn change(words: &[&str]) -> Option<(&'static str, &'static str, String)> {
+    let (kind, what, object) = match words {
+        ["add", name, ..] => ("account", "Add user", name),
+        ["level", name, _] => ("account", "Change level", name),
+        ["can-create", name, _] => ("account", "Change right to create VMs", name),
+        ["passwd", name] => ("account", "Set password", name),
+        ["remove", name] => ("account", "Remove user", name),
+        ["group", "add", name] => ("group", "Add group", name),
+        ["group", "remove", name] => ("group", "Remove group", name),
+        ["group", "join", name, _] => ("group", "Add to group", name),
+        ["group", "leave", name, _] => ("group", "Take out of group", name),
+        _ => return None,
+    };
+    Some((kind, what, object.to_string()))
+}
+
+/// Does what is asked, and says what was done.
+fn command(db: &Connection, words: &[&str]) -> Result<String> {
+    match words {
         ["add", name, flags @ ..] => {
             let mut level = Level::Admin;
             let mut can_create = false;
@@ -81,55 +124,55 @@ fn run() -> Result<()> {
                 bail!("user names may use letters, digits and . _ - @ (up to 64)");
             }
             let p = new_password()?;
-            accounts::add_user(&db, name, &p, level, can_create)?;
-            println!("added {} {name}", level.label().to_lowercase());
+            accounts::add_user(db, name, &p, level, can_create)?;
+            return Ok(format!("added {} {name}", level.label().to_lowercase()));
         }
         ["level", name, level] => {
             let Some(l) = Level::parse(level) else { bail!("the level is admin or user") };
-            accounts::set_level(&db, name, l)?;
-            println!("{name} is now {}", if l == Level::Admin { "an administrator" } else { "a user" });
+            accounts::set_level(db, name, l)?;
+            return Ok(format!("{name} is now {}", if l == Level::Admin { "an administrator" } else { "a user" }));
         }
         ["can-create", name, yn @ ("yes" | "no")] => {
-            accounts::set_can_create(&db, name, *yn == "yes")?;
-            let u = accounts::get_user(&db, name)?;
-            if u.is_admin() {
-                println!("{name} is an administrator and may create VMs anyway");
+            accounts::set_can_create(db, name, *yn == "yes")?;
+            let u = accounts::get_user(db, name)?;
+            return Ok(if u.is_admin() {
+                format!("{name} is an administrator and may create VMs anyway")
             } else {
-                println!("{name} {} create VMs", if u.can_create { "may" } else { "may not" });
-            }
+                format!("{name} {} create VMs", if u.can_create { "may" } else { "may not" })
+            });
         }
         ["passwd", name] => {
             let p = new_password()?;
-            accounts::set_password(&db, name, &p)?;
-            println!("changed the password of {name}");
+            accounts::set_password(db, name, &p)?;
+            return Ok(format!("changed the password of {name}"));
         }
         ["remove", name] => {
-            accounts::remove_user(&db, name)?;
-            println!("removed {name}");
+            accounts::remove_user(db, name)?;
+            return Ok(format!("removed {name}"));
         }
         ["groups"] => {
-            for g in groups::list_groups(&db)? {
+            for g in groups::list_groups(db)? {
                 println!("{}: {}", g.name, if g.members.is_empty() { "(no members)".to_string() } else { g.members.join(", ") });
             }
         }
         ["group", "add", name] => {
-            groups::add_group(&db, name)?;
-            println!("added the group {name}");
+            groups::add_group(db, name)?;
+            return Ok(format!("added the group {name}"));
         }
         ["group", "remove", name] => {
-            groups::remove_group(&db, name)?;
-            println!("removed the group {name}");
+            groups::remove_group(db, name)?;
+            return Ok(format!("removed the group {name}"));
         }
         ["group", "join", group, user] => {
-            groups::add_member(&db, group, user)?;
-            println!("added {user} to {group}");
+            groups::add_member(db, group, user)?;
+            return Ok(format!("added {user} to {group}"));
         }
         ["group", "leave", group, user] => {
-            groups::remove_member(&db, group, user)?;
-            println!("took {user} out of {group}");
+            groups::remove_member(db, group, user)?;
+            return Ok(format!("took {user} out of {group}"));
         }
         ["storage"] => {
-            for l in vmpire::storage::list(&db)? {
+            for l in vmpire::storage::list(db)? {
                 let state = match (l.check(), l.space()) {
                     (Err(e), _) => format!("{e:#}"),
                     (_, Some(s)) => format!("{} free of {}", s.free_label(), s.total_label()),
@@ -146,7 +189,7 @@ fn run() -> Result<()> {
             }
         }
         ["list"] => {
-            let users = accounts::list_users(&db)?;
+            let users = accounts::list_users(db)?;
             let w = users.iter().map(|u| u.username.len()).max().unwrap_or(4).max(4);
             println!("{:w$}  {:6}  {:10}  CREATED", "NAME", "LEVEL", "CREATE VMS");
             for u in users {
@@ -159,7 +202,7 @@ fn run() -> Result<()> {
             std::process::exit(2);
         }
     }
-    Ok(())
+    Ok(String::new())
 }
 
 fn new_password() -> Result<String> {

@@ -4,12 +4,13 @@ use crate::access::{self, Role};
 use crate::accounts::{self, Level, Session, User};
 use crate::edit::Edit;
 use crate::hv::{Action, Hypervisor, IsoFile, VmDetails, VmSummary};
+use crate::log;
 use crate::spec::{Firmware, Net, OsKind, VmSpec};
 use crate::storage;
 use anyhow::Context;
 use askama::Template;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{DefaultBodyLimit, Form, FromRequestParts, Multipart, Path, Query, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Form, FromRequestParts, Multipart, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header, request::Parts};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
@@ -17,6 +18,8 @@ use axum::{Router, middleware};
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
 use rusqlite::Connection;
 use serde::Deserialize;
+use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tokio::io::AsyncWriteExt;
@@ -32,6 +35,10 @@ pub struct AppState {
     pub novnc_dir: PathBuf,
     /// Desktops through this host, unless turned off.
     pub desktops: Option<crate::desktop::Desktops>,
+    /// Who is connected to which VM now.
+    pub live: Live,
+    /// How long the activity log goes back.
+    pub log_days: u32,
 }
 
 type S = Arc<AppState>;
@@ -72,6 +79,9 @@ pub fn router(state: S) -> Router {
         .route("/groups/{op}", post(groups_op))
         .route("/account", get(account_page))
         .route("/account/password", post(account_password))
+        .route("/log", get(log_page))
+        .route("/log.csv", get(log_csv))
+        .route("/vms/{uuid}/log", get(vm_log))
         .route("/storage", get(storage_page))
         .route("/storage/{op}", post(storage_op))
         .route("/templates/move", post(template_move))
@@ -124,6 +134,241 @@ fn render(t: impl Template) -> Response {
     }
 }
 
+// ---- the activity log ----
+
+/// The address a request came from.
+pub(crate) fn peer(c: Option<&ConnectInfo<SocketAddr>>) -> String {
+    c.map(|c| c.0.ip().to_canonical().to_string()).unwrap_or_default()
+}
+
+/// Something a user does, for the activity log: made before, so that it
+/// knows the names of what may be gone after, and written when it ends.
+#[derive(Clone)]
+pub(crate) struct Act {
+    db: Arc<Mutex<Connection>>,
+    e: log::Entry,
+}
+
+impl Act {
+    pub(crate) fn new(st: &S, s: &Session, kind: &str, what: &str, object: &str) -> Act {
+        let e = log::Entry {
+            user: s.user.username.clone(),
+            address: s.address.clone(),
+            kind: kind.into(),
+            what: what.into(),
+            object: object.into(),
+            ..Default::default()
+        };
+        Act { db: st.db.clone(), e }
+    }
+
+    /// About a VM there is, which is named.
+    pub(crate) async fn on_vm(st: &S, s: &Session, kind: &str, what: &str, uuid: &str) -> Act {
+        let (hv, u) = (st.hv.clone(), uuid.to_string());
+        let name = blocking(move || Ok(hv.get(&u)?.name)).await.unwrap_or_default();
+        Act::new(st, s, kind, what, &name).vm(uuid)
+    }
+
+    fn vm(mut self, uuid: &str) -> Act {
+        self.e.vm = Some(uuid.to_string());
+        self
+    }
+
+    /// (Not while the database is locked.)
+    fn write(mut self, ok: bool, detail: &str) {
+        self.e.ok = ok;
+        self.e.detail = detail.into();
+        let db = self.db.lock().unwrap_or_else(|p| p.into_inner());
+        log::write(&db, &self.e, log::to_stderr);
+    }
+
+    pub(crate) fn ok(self, detail: &str) {
+        self.write(true, detail);
+    }
+
+    pub(crate) fn end<E: std::fmt::Display>(self, r: &Result<String, E>) {
+        match r {
+            Ok(m) => self.write(true, m),
+            Err(e) => self.write(false, &format!("{e:#}")),
+        }
+    }
+}
+
+/// The consoles and desktops that are open: how many times each user has
+/// each, and since when.
+#[derive(Default)]
+pub struct Live(Mutex<HashMap<(String, String, String, String), (u32, i64)>>);
+
+/// An open console or desktop, until dropped. A second window, or another
+/// of a desktop page's connections, is part of the first.
+pub(crate) struct Connected {
+    st: S,
+    key: (String, String, String, String),
+    closed: Act,
+}
+
+pub(crate) fn connected(st: &S, opened: Act, closed: &str) -> Connected {
+    let e = &opened.e;
+    let key = (e.user.clone(), e.address.clone(), closed.to_string(), e.vm.clone().unwrap_or_default());
+    let mut gone = opened.clone();
+    gone.e.what = closed.into();
+    let first = {
+        let mut live = st.live.0.lock().unwrap_or_else(|p| p.into_inner());
+        let n = live.entry(key.clone()).or_insert((0, crate::db::now()));
+        n.0 += 1;
+        n.0 == 1
+    };
+    if first {
+        opened.ok("");
+    }
+    Connected { st: st.clone(), key, closed: gone }
+}
+
+impl Drop for Connected {
+    fn drop(&mut self) {
+        let since = {
+            let mut live = self.st.live.0.lock().unwrap_or_else(|p| p.into_inner());
+            let Some(n) = live.get_mut(&self.key) else { return };
+            n.0 -= 1;
+            if n.0 > 0 {
+                return;
+            }
+            live.remove(&self.key).map(|n| n.1).unwrap_or_default()
+        };
+        self.closed.clone().ok(&format!("open for {}", log::duration(crate::db::now() - since)));
+    }
+}
+
+#[derive(Deserialize, Default, Clone)]
+#[serde(default)]
+struct LogQuery {
+    user: String,
+    kind: String,
+    q: String,
+    from: String,
+    to: String,
+    failed: String,
+    before: Option<i64>,
+}
+
+impl LogQuery {
+    fn filter(&self) -> anyhow::Result<log::Filter> {
+        let day = |d: &str, plus| (!d.is_empty()).then(|| log::day_start(d, plus)).transpose();
+        Ok(log::Filter {
+            user: self.user.clone(),
+            kind: self.kind.clone(),
+            text: self.q.clone(),
+            since: day(&self.from, 0)?,
+            until: day(&self.to, 1)?,
+            failed: self.failed == "yes",
+            vm: None,
+            before: self.before,
+        })
+    }
+
+    /// The same search, as a link's parameters.
+    fn link(&self) -> String {
+        let f = [("user", &self.user), ("kind", &self.kind), ("q", &self.q), ("from", &self.from), ("to", &self.to), ("failed", &self.failed)];
+        f.iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| format!("{k}={}", urlencode(v))).collect::<Vec<_>>().join("&")
+    }
+}
+
+#[derive(Template)]
+#[template(path = "log.html")]
+struct LogPage {
+    c: Chrome,
+    q: LogQuery,
+    users: Vec<String>,
+    kinds: [(&'static str, &'static str); log::KINDS.len()],
+    entries: Vec<log::Entry>,
+    /// Where older entries go on from.
+    older: Option<i64>,
+    days: u32,
+    zone: String,
+    error: Option<String>,
+}
+
+const LOG_PAGE: usize = 100;
+
+async fn log_page(State(st): State<S>, Auth(s): Auth, Query(q): Query<LogQuery>) -> Response {
+    if !s.user.is_admin() {
+        return denied();
+    }
+    let (st2, q2) = (st.clone(), q.clone());
+    let r = blocking(move || {
+        let f = q2.filter()?;
+        let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
+        Ok((log::find(&db, &f, LOG_PAGE + 1)?, log::users(&db)?))
+    })
+    .await;
+    let (mut entries, users, error) = match r {
+        Ok((e, u)) => (e, u, None),
+        Err(e) => (vec![], vec![], Some(format!("{e:#}"))),
+    };
+    let more = entries.len() > LOG_PAGE;
+    entries.truncate(LOG_PAGE);
+    let older = entries.last().filter(|_| more).map(|e| e.id);
+    let zone = log::local(crate::db::now(), c"%Z");
+    render(LogPage { days: st.log_days, c: chrome(&st, s, "log").await, q, users, kinds: log::KINDS, entries, older, zone, error })
+}
+
+async fn log_csv(State(st): State<S>, Auth(s): Auth, Query(q): Query<LogQuery>) -> Response {
+    if !s.user.is_admin() {
+        return denied();
+    }
+    let r = blocking(move || {
+        let f = q.filter()?;
+        let all = {
+            let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+            log::find(&db, &f, i64::MAX as usize)?
+        };
+        Ok(log::csv(&all))
+    })
+    .await;
+    match r {
+        Ok(csv) => {
+            let name = format!("attachment; filename=\"vmpire-log-{}.csv\"", log::local(crate::db::now(), c"%Y-%m-%d"));
+            ([(header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()), (header::CONTENT_DISPOSITION, name)], csv).into_response()
+        }
+        Err(e) => (StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
+    }
+}
+
+#[derive(Template)]
+#[template(path = "vm_log.html")]
+struct VmLog {
+    uuid: String,
+    entries: Vec<log::Entry>,
+    /// Administrators see addresses, and have the whole log.
+    admin: bool,
+    name: String,
+}
+
+/// Has the VM's page show its log again.
+fn logged(mut r: Response) -> Response {
+    r.headers_mut().insert("hx-trigger", HeaderValue::from_static("vm-logged"));
+    r
+}
+
+/// The latest about a VM, for those who manage it.
+async fn vm_log(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) -> Response {
+    if let Err(r) = vm_manager(&st, &s, &uuid) {
+        return r;
+    }
+    let u = uuid.clone();
+    let r = blocking(move || {
+        let name = st.hv.get(&u)?.name;
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        let pool = crate::pools::of_vm(&db, &u)?.map(|p| p.0);
+        Ok((log::find(&db, &log::Filter { vm: Some((u, pool)), ..Default::default() }, 15)?, name))
+    })
+    .await;
+    match r {
+        Ok((entries, name)) => render(VmLog { uuid, entries, admin: s.user.is_admin(), name }),
+        Err(e) => (StatusCode::NOT_FOUND, format!("{e:#}")).into_response(),
+    }
+}
+
 // ---- logins ----
 
 /// A logged-in user. Rejects with a redirect to the login page; state
@@ -149,7 +394,7 @@ impl FromRequestParts<S> for Auth {
             accounts::session(&db, &token)
         };
         let s = match s {
-            Ok(Some(s)) => s,
+            Ok(Some(s)) => Session { address: peer(parts.extensions.get()), ..s },
             Ok(None) => return Err(to_login()),
             Err(e) => return Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response()),
         };
@@ -179,12 +424,29 @@ struct LoginForm {
     password: String,
 }
 
-async fn login(State(st): State<S>, jar: CookieJar, Form(f): Form<LoginForm>) -> Response {
+async fn login(State(st): State<S>, ConnectInfo(addr): ConnectInfo<SocketAddr>, jar: CookieJar, Form(f): Form<LoginForm>) -> Response {
     let r = blocking({
         let st = st.clone();
         move || {
             let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
-            accounts::login(&db, f.username.trim(), &f.password)
+            let name = f.username.trim();
+            let r = accounts::login(&db, name, &f.password);
+            let known = accounts::get_user(&db, name).ok();
+            let mut e = log::Entry {
+                user: known.map(|u| u.username).unwrap_or_else(|| log::UNKNOWN.into()),
+                address: peer(Some(&ConnectInfo(addr))),
+                kind: "login".into(),
+                what: "Log in".into(),
+                ok: matches!(r, Ok(Some(_))),
+                ..Default::default()
+            };
+            match &r {
+                Ok(Some(_)) => {}
+                Ok(None) => e.detail = "wrong user name or password".into(),
+                Err(x) => e.detail = format!("{x:#}"),
+            }
+            log::write(&db, &e, log::to_stderr);
+            r
         }
     })
     .await;
@@ -206,11 +468,12 @@ async fn login(State(st): State<S>, jar: CookieJar, Form(f): Form<LoginForm>) ->
     }
 }
 
-async fn logout(State(st): State<S>, _a: Auth, jar: CookieJar) -> Response {
+async fn logout(State(st): State<S>, Auth(s): Auth, jar: CookieJar) -> Response {
     if let Some(c) = jar.get(COOKIE) {
         let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
         let _ = accounts::logout(&db, c.value());
     }
+    Act::new(&st, &s, "login", "Log out", "").ok("");
     let jar = jar.remove(Cookie::build(COOKIE).path("/"));
     (jar, [("hx-redirect", "/login")], "").into_response()
 }
@@ -450,6 +713,14 @@ async fn storage_op(State(st): State<S>, Auth(s): Auth, Path(op): Path<String>, 
     if !s.user.is_admin() {
         return denied();
     }
+    let what = match op.as_str() {
+        "default" => "Make default",
+        "users" => "Open or close to users",
+        "rename" => "Rename location",
+        "remove" => "Remove location",
+        _ => "Change location",
+    };
+    let act = Act::new(&st, &s, "storage", what, &f.name);
     let st2 = st.clone();
     let r = blocking(move || {
         let st = st2;
@@ -486,6 +757,7 @@ async fn storage_op(State(st): State<S>, Auth(s): Auth, Path(op): Path<String>, 
         })
     })
     .await;
+    act.end(&r);
     let (notice, error) = match r {
         Ok(m) => (Some(m), None),
         Err(e) => (None, Some(format!("{e:#}"))),
@@ -573,6 +845,8 @@ async fn vm_access_op(
     }
     // who = user:NAME or group:NAME
     let who = f.get("who").map(|v| v.trim().to_string()).unwrap_or_default();
+    let what = if op == "grant" { "Give access" } else { "Take access away" };
+    let act = Act::on_vm(&st, &s, "access", what, &uuid).await;
     let r = (|| {
         let (kind, name) = who.split_once(':').ok_or_else(|| anyhow::anyhow!("choose a user or group"))?;
         let kind = access::Kind::parse(kind).ok_or_else(|| anyhow::anyhow!("choose a user or group"))?;
@@ -598,11 +872,12 @@ async fn vm_access_op(
             _ => anyhow::bail!("unknown change"),
         }
     })();
+    act.end(&r);
     let (notice, error) = match r {
         Ok(m) => (Some(m), None),
         Err(e) => (None, Some(format!("{e:#}"))),
     };
-    render(vm_access(&st, &s.user, &uuid, notice, error))
+    logged(render(vm_access(&st, &s.user, &uuid, notice, error)))
 }
 
 #[derive(Template)]
@@ -754,6 +1029,26 @@ async fn vm_edit(
     if let Err(r) = vm_manager(&st, &s, &uuid) {
         return r;
     }
+    let what = match op.as_str() {
+        "cpu-mem" => "Change CPUs, memory",
+        "cpu-type" => "Change CPU type",
+        "autostart" => "Change autostart",
+        "disk-add" => "Add disk",
+        "disk-move" => "Move disk",
+        "disk-grow" => "Grow disk",
+        "disk-remove" => "Remove disk",
+        "cd" => "Change CD",
+        "cd-remove" => "Remove CD drive",
+        "cd-add" => "Add CD drive",
+        "nic-add" => "Add network card",
+        "nic-remove" => "Remove network card",
+        "boot" => "Change boot order",
+        "reset" => "Reset to template",
+        _ => "Change VM",
+    };
+    let moving = op == "disk-move";
+    let act = Act::on_vm(&st, &s, "vm", what, &uuid).await;
+    let act2 = act.clone();
     let hv = st.hv.clone();
     let u = uuid.clone();
     let (st2, user) = (st.clone(), s.user.clone());
@@ -768,7 +1063,7 @@ async fn vm_edit(
             "cpu-type" => Edit::Cpu(hv.parse_cpu(&get("cpu"))?),
             "autostart" => Edit::Autostart(get("on") == "yes"),
             "disk-add" => Edit::AddDisk { gib: num("gib")?, pool: location(&st2, &user, &get("storage"))?.images_pool },
-            "disk-move" => return hv.move_disk(&u, &get("target"), &location(&st2, &user, &get("storage"))?, st2.db.clone()),
+            "disk-move" => return hv.move_disk(&u, &get("target"), &location(&st2, &user, &get("storage"))?, st2.db.clone(), move |r| act2.end(r)),
             "disk-grow" => Edit::GrowDisk { target: get("target"), gib: num("gib")? },
             "disk-remove" => Edit::RemoveDisk { target: get("target"), delete_image: true },
             "cd" => {
@@ -786,12 +1081,16 @@ async fn vm_edit(
         hv.edit(&u, edit)
     })
     .await;
+    // (a move that has started tells how it ended)
+    if !moving || r.is_err() {
+        act.end(&r);
+    }
     let (notice, error) = match r {
         Ok(m) => (Some(m), None),
         Err(e) => (None, Some(format!("{e:#}"))),
     };
     match hw(&st, &s.user, Role::Manage, uuid, notice, error).await {
-        Ok(t) => render(t),
+        Ok(t) => logged(render(t)),
         Err(r) => r,
     }
 }
@@ -814,9 +1113,11 @@ async fn vm_action(
         Ok(r) => r,
         Err(r) => return r,
     };
+    let act = Act::on_vm(&st, &s, "vm", action.label(), &uuid).await;
     let hv = st.hv.clone();
     let u = uuid.clone();
     let r = blocking(move || hv.act(&u, action)).await;
+    act.end(&r.as_ref().map(|_| String::new()));
     let error = r.err().map(|e| format!("{} failed: {e:#}", action.label()));
     if q.view.as_deref() == Some("status") {
         match status(&st, &s.user, role, uuid, error).await {
@@ -841,6 +1142,7 @@ async fn vm_delete(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>,
     if let Err(r) = vm_manager(&st, &s, &uuid) {
         return r;
     }
+    let act = Act::on_vm(&st, &s, "vm", "Delete", &uuid).await;
     let hv = st.hv.clone();
     let u = uuid.clone();
     let delete_disks = f.disks.as_deref() == Some("yes");
@@ -856,6 +1158,11 @@ async fn vm_delete(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>,
             eprintln!("vmpired: could not remove the assignments of VM {uuid}: {e:#}");
         }
     }
+    act.end(&r.as_ref().map(|(_, rep)| match (delete_disks, rep.kept.is_empty()) {
+        (_, false) => format!("kept disks: {}", rep.kept.join(", ")),
+        (true, true) => "with its disks".into(),
+        (false, true) => String::new(),
+    }));
     match r {
         Ok((name, rep)) => {
             if !rep.kept.is_empty() {
@@ -972,6 +1279,11 @@ async fn new_vm_from_template(State(st): State<S>, Auth(s): Auth, Form(input): F
         st2.hv.create_from_template(&t, i.name.trim(), i.start.is_some(), &location(&st2, &user, &i.storage)?.images_pool)
     })
     .await;
+    let act = Act::new(&st, &s, "vm", "Create", input.name.trim());
+    match &r {
+        Ok(uuid) => act.vm(uuid).ok(&format!("from the template {}", input.template)),
+        Err(e) => act.end(&Err(e)),
+    }
     match r {
         Ok(uuid) => {
             let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
@@ -1087,6 +1399,11 @@ async fn new_vm(State(st): State<S>, Auth(s): Auth, Form(input): Form<NewVmInput
         hv.create_vm(&spec, i.start.is_some(), &location(&st2, &user, &i.storage)?.images_pool)
     })
     .await;
+    let act = Act::new(&st, &s, "vm", "Create", input.name.trim());
+    match &r {
+        Ok(uuid) => act.vm(uuid).ok(&format!("{} CPU{}, {} GiB memory, {} GiB disk", input.vcpus, if input.vcpus == 1 { "" } else { "s" }, input.memory_gib.trim(), input.disk_gib)),
+        Err(e) => act.end(&Err(e)),
+    }
     match r {
         Ok(uuid) => {
             let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
@@ -1269,6 +1586,7 @@ async fn vm_make_template(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<S
     }
     let name = f.name.trim().to_string();
     let keep = f.keep.as_deref() == Some("yes");
+    let act = Act::on_vm(&st, &s, "template", "Make template", &uuid).await;
     let (st2, user, u) = (st.clone(), s.user.clone(), uuid.clone());
     let r = blocking(move || {
         let taken = {
@@ -1297,6 +1615,7 @@ async fn vm_make_template(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<S
         Ok(name)
     })
     .await;
+    act.end(&r.as_ref().map(|n| format!("the template {n}; the VM was {}", if keep { "kept" } else { "turned into it" })));
     match r {
         Ok(name) => hx_redirect(&format!("/templates?made={}", urlencode(&name))),
         Err(e) => match status(&st, &s.user, role, uuid, Some(format!("Making the template failed: {e:#}"))).await {
@@ -1377,6 +1696,7 @@ async fn template_move(State(st): State<S>, Auth(s): Auth, Form(f): Form<Templat
     if !s.user.is_admin() {
         return denied();
     }
+    let act = Act::new(&st, &s, "template", "Move template", &f.name);
     let (st2, user) = (st.clone(), s.user.clone());
     let r = blocking(move || {
         let lock = || st2.db.lock().unwrap_or_else(|p| p.into_inner());
@@ -1397,6 +1717,7 @@ async fn template_move(State(st): State<S>, Auth(s): Auth, Form(f): Form<Templat
         Ok(format!("Moved the template {} to {}.", t.name, to.name))
     })
     .await;
+    act.end(&r);
     let (notice, error) = match r {
         Ok(m) => (Some(m), None),
         Err(e) => (None, Some(format!("{e:#}"))),
@@ -1408,6 +1729,7 @@ async fn template_delete(State(st): State<S>, Auth(s): Auth, Form(f): Form<Templ
     if !s.user.may_create() {
         return denied();
     }
+    let act = Act::new(&st, &s, "template", "Delete template", &f.name);
     let (st2, user, name) = (st.clone(), s.user.clone(), f.name.clone());
     let r = blocking(move || {
         let t = {
@@ -1430,6 +1752,7 @@ async fn template_delete(State(st): State<S>, Auth(s): Auth, Form(f): Form<Templ
         Ok(t.name)
     })
     .await;
+    act.end(&r.as_ref().map(|_| String::new()));
     let (notice, error) = match r {
         Ok(n) => (Some(format!("Deleted the template {n}.")), None),
         Err(e) => (None, Some(format!("{e:#}"))),
@@ -1611,6 +1934,8 @@ async fn pool_new(State(st): State<S>, Auth(s): Auth, Form(f): Form<PoolNewForm>
     if !s.user.is_admin() {
         return denied();
     }
+    let act = Act::new(&st, &s, "pool", "Create pool", f.name.trim());
+    let template = f.template.clone();
     let (st2, user) = (st.clone(), s.user.clone());
     let r = blocking(move || {
         let name = f.name.trim().to_string();
@@ -1628,6 +1953,11 @@ async fn pool_new(State(st): State<S>, Auth(s): Auth, Form(f): Form<PoolNewForm>
         Ok((name, made, f.count, err))
     })
     .await;
+    act.end(&match &r {
+        Ok((_, made, _, None)) => Ok(format!("{} from the template {template}", vms(*made as usize))),
+        Ok((_, made, want, Some(e))) => Err(format!("made {made} of {want} VMs: {e:#}")),
+        Err(e) => Err(format!("{e:#}")),
+    });
     match r {
         Ok((name, _, _, None)) => hx_redirect(&format!("/pools/{}", urlencode(&name))),
         Ok((name, made, want, Some(e))) => {
@@ -1732,6 +2062,18 @@ async fn pool_op(
     if !s.user.is_admin() {
         return denied();
     }
+    let what = match op.as_str() {
+        "start" => "Start pool",
+        "shutdown" => "Shut down pool",
+        "force-off" => "Force off pool",
+        "reset" => "Reset pool to template",
+        "size" => "Change pool size",
+        "grant" => "Give access to pool",
+        "revoke" => "Take pool access away",
+        "delete" => "Delete pool",
+        _ => "Change pool",
+    };
+    let act = Act::new(&st, &s, "pool", what, &name);
     let st2 = st.clone();
     let n2 = name.clone();
     let r = blocking(move || -> anyhow::Result<(String, bool)> {
@@ -1815,6 +2157,7 @@ async fn pool_op(
         Ok((msg, false))
     })
     .await;
+    act.end(&r.as_ref().map(|(m, gone)| if *gone { "with its VMs and their disks".to_string() } else { m.clone() }));
     let (notice, error) = match r {
         Ok((pool, true)) => return hx_redirect(&format!("/pools?deleted={}", urlencode(&pool))),
         Ok((m, false)) => (Some(m), None),
@@ -1874,12 +2217,14 @@ async fn iso_upload(State(st): State<S>, Auth(s): Auth, mut mp: Multipart) -> Re
         return denied();
     }
     let admin = s.user.is_admin();
+    let mut act = Act::new(&st, &s, "iso", "Upload ISO", "");
     let r: anyhow::Result<String> = async {
         while let Some(mut field) = mp.next_field().await? {
             if field.name() != Some("file") {
                 continue;
             }
             let name = field.file_name().unwrap_or("").to_string();
+            act.e.object = name.clone();
             if !valid_iso_name(&name) {
                 anyhow::bail!("ISO file names must end in .iso and use only letters, digits and . _ - +");
             }
@@ -1911,6 +2256,7 @@ async fn iso_upload(State(st): State<S>, Auth(s): Auth, mut mp: Multipart) -> Re
         anyhow::bail!("no file was sent")
     }
     .await;
+    act.end(&r);
     match r {
         Ok(msg) => render(iso_list(&st, admin, None, Some(msg)).await),
         Err(e) => render(iso_list(&st, admin, Some(format!("{e:#}")), None).await),
@@ -1928,7 +2274,9 @@ async fn iso_delete(State(st): State<S>, Auth(s): Auth, Form(f): Form<IsoDeleteF
     }
     let hv = st.hv.clone();
     let name = f.name.clone();
-    match blocking(move || hv.delete_iso(&name)).await {
+    let r = blocking(move || hv.delete_iso(&name)).await;
+    Act::new(&st, &s, "iso", "Delete ISO", &f.name).end(&r.as_ref().map(|_| String::new()));
+    match r {
         Ok(()) => render(iso_list(&st, true, None, Some(format!("Deleted {}.", f.name))).await),
         Err(e) => render(iso_list(&st, true, Some(format!("{e:#}")), None).await),
     }
@@ -2009,6 +2357,15 @@ async fn users_op(
     }
     let name = f.get("name").map(|v| v.trim().to_string()).unwrap_or_default();
     let me = s.user.username.eq_ignore_ascii_case(&name);
+    let what = match op.as_str() {
+        "add" => "Add user",
+        "level" => "Change level",
+        "can-create" => "Change right to create VMs",
+        "passwd" => "Set password",
+        "remove" => "Remove user",
+        _ => "Change user",
+    };
+    let act = Act::new(&st, &s, "account", what, &name);
     let st2 = st.clone();
     let r = blocking(move || -> anyhow::Result<String> {
         let get = |k: &str| f.get(k).map(|v| v.trim().to_string()).unwrap_or_default();
@@ -2057,6 +2414,7 @@ async fn users_op(
         }
     })
     .await;
+    act.end(&r);
     let (notice, error) = match r {
         Ok(m) => (Some(m), None),
         Err(e) => (None, Some(format!("{e:#}"))),
@@ -2131,6 +2489,15 @@ async fn groups_op(
         return denied();
     }
     let get = |k: &str| f.get(k).map(|v| v.trim().to_string()).unwrap_or_default();
+    let what = match op.as_str() {
+        "add" => "Add group",
+        "remove" => "Remove group",
+        "join" => "Add to group",
+        "leave" => "Take out of group",
+        _ => "Change group",
+    };
+    let named = if get("group").is_empty() { get("name") } else { get("group") };
+    let act = Act::new(&st, &s, "group", what, &named);
     let r = {
         let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
         let (name, group, user) = (get("name"), get("group"), get("user"));
@@ -2142,6 +2509,7 @@ async fn groups_op(
             _ => Err(anyhow::anyhow!("unknown change")),
         }
     };
+    act.end(&r);
     let (notice, error) = match r {
         Ok(m) => (Some(m), None),
         Err(e) => (None, Some(format!("{e:#}"))),
@@ -2181,6 +2549,7 @@ struct PasswordInput {
 
 async fn account_password(State(st): State<S>, Auth(s): Auth, jar: CookieJar, Form(f): Form<PasswordInput>) -> Response {
     let username = s.user.username.clone();
+    let act = Act::new(&st, &s, "account", "Change own password", &username);
     if f.new != f.again {
         return render(PasswordForm { username, error: Some("The new passwords do not match.".into()), notice: None });
     }
@@ -2191,6 +2560,7 @@ async fn account_password(State(st): State<S>, Auth(s): Auth, jar: CookieJar, Fo
         accounts::change_own_password(&db, s.user.id, &f.current, &f.new, &token)
     })
     .await;
+    act.end(&r.as_ref().map(|_| String::new()));
     match r {
         Ok(()) => render(PasswordForm { username, error: None, notice: Some("Your password is changed.".into()) }),
         Err(e) => {
@@ -2244,16 +2614,23 @@ async fn console_ws(
     if let Err(r) = vm_role(&st, &s, &uuid) {
         return r;
     }
+    let act = Act::on_vm(&st, &s, "connection", "Open console", &uuid).await;
     let hv = st.hv.clone();
     let stream = match blocking(move || hv.open_console(&uuid)).await {
         Ok(s) => s,
-        Err(e) => return (StatusCode::CONFLICT, format!("{e:#}")).into_response(),
+        Err(e) => {
+            act.end(&Err(&e));
+            return (StatusCode::CONFLICT, format!("{e:#}")).into_response();
+        }
     };
     let stream = match stream.set_nonblocking(true).and_then(|_| tokio::net::UnixStream::from_std(stream)) {
         Ok(s) => s,
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     };
-    ws.protocols(["binary"]).on_upgrade(move |socket| relay(socket, stream))
+    ws.protocols(["binary"]).on_upgrade(move |socket| async move {
+        let _open = connected(&st, act, "Close console");
+        relay(socket, stream).await
+    })
 }
 
 /// Copies VNC bytes both ways until either side closes.
@@ -2327,6 +2704,31 @@ mod tests {
         for bad in ["vnc.html", "core/../../etc/passwd", "core//x.js", "core/.hidden", "core/%2e%2e/x", "app/ui.js"] {
             assert_eq!(novnc_rel(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn connections() {
+        let st = Arc::new(AppState {
+            db: Arc::new(Mutex::new(crate::db::open_memory().unwrap())),
+            hv: Arc::new(Hypervisor::new("test:///default")),
+            isos_dir: PathBuf::new(),
+            novnc_dir: PathBuf::new(),
+            desktops: None,
+            live: Default::default(),
+            log_days: 90,
+        });
+        let user = User { id: 1, username: "bob".into(), level: Level::User, can_create: false, created_at: 0 };
+        let s = Session { user, csrf: String::new(), address: "192.0.2.7".into() };
+        let open = |vm: &str| connected(&st, Act::new(&st, &s, "connection", "Open desktop", vm).vm(vm), "Close desktop");
+        let log = || log::find(&st.db.lock().unwrap(), &Default::default(), 10).unwrap().iter().map(|e| format!("{} {}", e.what, e.object)).collect::<Vec<_>>();
+        // a desktop's second connection is part of the first
+        let (a, b, c) = (open("v1"), open("v1"), open("v2"));
+        drop(a);
+        assert_eq!(log(), ["Open desktop v2", "Open desktop v1"]);
+        drop(b);
+        assert_eq!(log()[0], "Close desktop v1");
+        drop(c);
+        assert_eq!((log().len(), st.live.0.lock().unwrap().len()), (4, 0));
     }
 
     #[test]

@@ -16,6 +16,8 @@ pub struct Config {
     pub libvirt_uri: String,
     /// Where VMpire keeps its database and generated certificate.
     pub state_dir: PathBuf,
+    /// How long the activity log keeps its entries.
+    pub log_days: u32,
     /// qcow2 disk images (a libvirt storage pool VMpire manages). Under
     /// /var/lib/libvirt/images by default, where QEMU can reach them and
     /// SELinux already labels files for VMs.
@@ -39,6 +41,7 @@ impl Default for Config {
             desktop_ports: Some(9500..=9599),
             libvirt_uri: "qemu:///system".into(),
             state_dir: "/var/lib/vmpire".into(),
+            log_days: 90,
             images_dir: "/var/lib/libvirt/images/vmpire".into(),
             iso_dir: "/var/lib/libvirt/images/vmpire-iso".into(),
             templates_dir: "/var/lib/libvirt/images/vmpire-templates".into(),
@@ -85,6 +88,10 @@ impl Config {
                 }
                 "libvirt_uri" => c.libvirt_uri = v.into(),
                 "state_dir" => c.state_dir = v.into(),
+                "log_days" => {
+                    let days = v.parse().ok().filter(|d| (1..=3650).contains(d));
+                    c.log_days = days.with_context(|| format!("line {}: log_days is a number of days, 1 to 3650", n + 1))?
+                }
                 "images_dir" => c.images_dir = v.into(),
                 "iso_dir" => c.iso_dir = v.into(),
                 "templates_dir" => c.templates_dir = v.into(),

@@ -209,7 +209,7 @@ user manages the VMs they create and may upload ISO images.
      Shutting down, resetting or deleting a VM or pool in use says who
      is connected.
 
-7. **Activity log.** Who did what, and when, kept in VMpire's database.
+7. **Activity log** (done). Who did what, and when, kept in VMpire's database.
    - **What:** logins, failed logins and logouts; VMs started, stopped,
      made, changed, reset and deleted; consoles and desktops opened and
      closed; changes to accounts, groups, access, templates, pools,
@@ -218,7 +218,7 @@ user manages the VMs they create and may upload ISO images.
      passwords or tokens.
    - **A Log page** for administrators: search by user, VM, kind and
      date, and download as CSV. A VM's page shows its own log to those
-     who manage it. The dashboard shows the latest entries.
+     who manage it. The dashboard (part 4) will show the latest entries.
    - Entries are kept for a set time (90 days unless changed), and also
      go to the systemd journal, for keeping elsewhere. They outlive
      the VM or user they are about, and cannot be edited from the web

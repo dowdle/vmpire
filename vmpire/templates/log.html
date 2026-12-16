@@ -1,0 +1,27 @@
+{% extends "page.html" %}
+{% block title %}Log · VMpire{% endblock %}
+{% block content %}
+  <h1>Activity log</h1>
+  <p class="muted">What was done through VMpire, kept for {{ days }} days. Times are the host's ({{ zone }}).</p>
+  {% if let Some(e) = error %}<div class="notice error">{{ e }}</div>{% endif %}
+  <form class="inline logsearch" method="get" action="/log">
+    <label>User <select name="user"><option value="">Everyone</option>{% for u in users %}<option{% if *u == q.user %} selected{% endif %}>{{ u }}</option>{% endfor %}</select></label>
+    <label>About <select name="kind"><option value="">Everything</option>{% for k in kinds %}<option value="{{ k.0 }}"{% if k.0 == q.kind %} selected{% endif %}>{{ k.1 }}</option>{% endfor %}</select></label>
+    <label>VM or text <input name="q" value="{{ q.q }}" maxlength="100"></label>
+    <label>From <input type="date" name="from" value="{{ q.from }}"></label>
+    <label>To <input type="date" name="to" value="{{ q.to }}"></label>
+    <label class="check"><input type="checkbox" name="failed" value="yes"{% if q.failed == "yes" %} checked{% endif %}> Failed only</label>
+    <button class="btn primary" type="submit">Search</button>
+    <a class="btn" href="/log.csv?{{ q.link() }}">Download CSV</a>
+  </form>
+  {% if entries.is_empty() %}<p class="muted">Nothing found.</p>{% else %}
+  <table class="list log">
+    <thead><tr><th>Time</th><th>User</th><th>From</th><th>What</th><th>On</th><th>Details</th></tr></thead>
+    <tbody>
+    {% for e in entries %}<tr><td class="time">{{ e.time() }}</td><td>{{ e.user }}</td><td>{{ e.address }}</td><td>{{ e.what }}{% if !e.ok %} <span class="badge crashed">failed</span>{% endif %}{% if e.times > 1 %} × {{ e.times }}{% endif %}</td><td>{{ e.object }}</td><td class="detail">{{ e.detail }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% if let Some(b) = older %}<p><a class="btn" href="/log?before={{ b }}&amp;{{ q.link() }}">Older</a></p>{% endif %}
+{% endblock %}

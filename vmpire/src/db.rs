@@ -115,6 +115,23 @@ const SCHEMA: &[&str] = &[
         to_file TEXT NOT NULL UNIQUE
     );
     ALTER TABLE pools ADD COLUMN location_id INTEGER REFERENCES storage_locations(id) ON DELETE SET NULL;",
+    // version 9: the activity log (names, not references: entries outlive
+    // the users and VMs they are about)
+    "CREATE TABLE activity (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        at INTEGER NOT NULL,
+        user TEXT NOT NULL,
+        address TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        what TEXT NOT NULL,
+        vm_uuid TEXT,
+        object TEXT NOT NULL,
+        detail TEXT NOT NULL,
+        ok INTEGER NOT NULL,
+        times INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE INDEX activity_at ON activity (at);
+    CREATE INDEX activity_vm ON activity (vm_uuid);",
 ];
 
 /// Opens (creating if needed) the database and brings its schema up to date.

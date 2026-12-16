@@ -10,7 +10,8 @@
     {% if c.may_upload %}<a href="/isos"{% if c.nav == "isos" %} class="here"{% endif %}>ISO images</a>{% endif %}
     {% if c.admin %}<a href="/storage"{% if c.nav == "storage" %} class="here"{% endif %}>Storage</a>
     <a href="/users"{% if c.nav == "users" %} class="here"{% endif %}>Users</a>
-    <a href="/groups"{% if c.nav == "groups" %} class="here"{% endif %}>Groups</a>{% endif %}
+    <a href="/groups"{% if c.nav == "groups" %} class="here"{% endif %}>Groups</a>
+    <a href="/log"{% if c.nav == "log" %} class="here"{% endif %}>Log</a>{% endif %}
   </nav>
   <div class="who"><span class="host">{{ c.host }}</span> · <a class="me" href="/account" title="My account">{{ c.username }}</a> <button class="btn small" hx-post="/logout">Log out</button></div>
 </header>

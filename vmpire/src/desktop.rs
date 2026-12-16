@@ -10,11 +10,11 @@
 //! here; it is checked, and never passed on.
 
 use crate::reach::{self, ENTANGLEMENT_PORT, Web};
-use crate::web::{AppState, COOKIE, blocking, same_origin};
+use crate::web::{Act, AppState, COOKIE, blocking, connected, peer, same_origin};
 use crate::{access, accounts};
 use anyhow::{Context, Result, anyhow, bail};
 use axum::body::Body;
-use axum::extract::{Request, State};
+use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum_extra::extract::cookie::CookieJar;
@@ -109,7 +109,7 @@ fn serve(st: &S, d: &Desktops, port: u16) -> std::io::Result<()> {
     let app = axum::Router::new().fallback(relay).with_state((st.clone(), port));
     let acceptor = RustlsAcceptor::new(d.tls.clone()).acceptor(NoDelayAcceptor::new());
     tokio::spawn(async move {
-        if let Err(e) = axum_server::from_tcp(listener).acceptor(acceptor).serve(app.into_make_service()).await {
+        if let Err(e) = axum_server::from_tcp(listener).acceptor(acceptor).serve(app.into_make_service_with_connect_info::<SocketAddr>()).await {
             eprintln!("vmpired: desktops: port {port} stopped: {e}");
         }
     });
@@ -246,11 +246,13 @@ fn is_websocket(h: &HeaderMap) -> bool {
     h.get(header::UPGRADE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.eq_ignore_ascii_case("websocket"))
 }
 
-/// Whether the cookie's user may use the VM now: None, not logged in.
-fn may(st: &S, token: &str, uuid: &str) -> Option<bool> {
+/// The cookie's login, and whether its user may use the VM now: None, not
+/// logged in.
+fn may(st: &S, token: &str, uuid: &str) -> Option<(accounts::Session, bool)> {
     let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
     let s = accounts::session(&db, token).ok().flatten()?;
-    Some(access::role(&db, &s.user, uuid).is_some())
+    let may = access::role(&db, &s.user, uuid).is_some();
+    Some((s, may))
 }
 
 /// Still the VM on that port, and still the user's to use.
@@ -259,7 +261,7 @@ fn still(st: &S, token: &str, uuid: &str, port: u16) -> bool {
         let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
         vm_on(&db, port).ok().flatten().as_deref() == Some(uuid)
     };
-    here && may(st, token, uuid) == Some(true)
+    here && may(st, token, uuid).is_some_and(|m| m.1)
 }
 
 async fn relay(State((st, port)): State<(S, u16)>, req: Request) -> Response {
@@ -272,12 +274,12 @@ async fn relay(State((st, port)): State<(S, u16)>, req: Request) -> Response {
     };
     let Ok(Some(uuid)) = vm else { return page(StatusCode::NOT_FOUND, "There is no VM here any more.") };
     let token = CookieJar::from_headers(req.headers()).get(COOKIE).map(|c| c.value().to_string()).unwrap_or_default();
-    match may(&st, &token, &uuid) {
-        Some(true) => {}
-        Some(false) => return page(StatusCode::FORBIDDEN, "This VM is not one of yours."),
+    let login = match may(&st, &token, &uuid) {
+        Some((s, true)) => accounts::Session { address: peer(req.extensions().get::<ConnectInfo<SocketAddr>>()), ..s },
+        Some((_, false)) => return page(StatusCode::FORBIDDEN, "This VM is not one of yours."),
         None if req.uri().path() == "/" && !home.is_empty() => return Redirect::to(&format!("{home}/login")).into_response(),
         None => return page(StatusCode::FORBIDDEN, "Log in to VMpire first."),
-    }
+    };
     if req.method() != Method::GET && req.method() != Method::HEAD {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
     }
@@ -285,7 +287,7 @@ async fn relay(State((st, port)): State<(S, u16)>, req: Request) -> Response {
     if is_websocket(req.headers()) && !same_origin(req.headers()) {
         return (StatusCode::FORBIDDEN, "wrong origin").into_response();
     }
-    match pass_on(&st, d, req, uuid, token, port).await {
+    match pass_on(&st, d, req, uuid, login, token, port).await {
         Ok(r) => r,
         Err(e) => page(StatusCode::BAD_GATEWAY, &format!("{e:#}")),
     }
@@ -317,7 +319,7 @@ async fn find(st: &S, d: &Desktops, uuid: &str) -> Result<IpAddr> {
     bail!("Entanglement's web page does not answer in the VM. It may still be starting: try again in a minute.")
 }
 
-async fn pass_on(st: &S, d: &Desktops, mut req: Request, uuid: String, token: String, port: u16) -> Result<Response> {
+async fn pass_on(st: &S, d: &Desktops, mut req: Request, uuid: String, login: accounts::Session, token: String, port: u16) -> Result<Response> {
     let addr = find(st, d, &uuid).await?;
     let Some(stream) = reach::tls(addr, ENTANGLEMENT_PORT).await else {
         d.found.lock().unwrap_or_else(|p| p.into_inner()).remove(&uuid);
@@ -355,8 +357,10 @@ async fn pass_on(st: &S, d: &Desktops, mut req: Request, uuid: String, token: St
     let theirs = hyper::upgrade::on(&mut answer);
     let ours = hyper::upgrade::on(&mut req);
     let st = st.clone();
+    let act = Act::on_vm(&st, &login, "connection", "Open desktop", &uuid).await;
     tokio::spawn(async move {
         let (Ok(a), Ok(b)) = tokio::join!(ours, theirs) else { return };
+        let _open = connected(&st, act, "Close desktop");
         let (mut a, mut b) = (TokioIo::new(a), TokioIo::new(b));
         let revoked = async {
             loop {

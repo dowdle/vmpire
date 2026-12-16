@@ -72,6 +72,8 @@ impl User {
 pub struct Session {
     pub user: User,
     pub csrf: String,
+    /// Where the request came from (filled in by the web service).
+    pub address: String,
 }
 
 /// Sessions end after this long without use.
@@ -271,7 +273,7 @@ pub fn session(db: &Connection, token: &str) -> Result<Option<Session>> {
         .optional()?;
     let Some((Some(user), csrf)) = row else { return Ok(None) };
     db.execute("UPDATE sessions SET last_seen = ?1 WHERE token_hash = ?2", params![t, h])?;
-    Ok(Some(Session { user, csrf }))
+    Ok(Some(Session { user, csrf, address: String::new() }))
 }
 
 pub fn logout(db: &Connection, token: &str) -> Result<()> {
