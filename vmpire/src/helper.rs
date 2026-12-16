@@ -29,6 +29,8 @@ pub const SOCKET: &str = "/run/vmpire-helper.sock";
 const TOOLS_USER: &str = "vmpire-tools";
 const SYSPREP: &str = "/usr/bin/virt-sysprep";
 const CUSTOMIZE: &str = "/usr/bin/virt-customize";
+/// What the tools' small VM is made from: lists of packages of the host's.
+const APPLIANCE: &str = "/usr/lib64/guestfs/supermin.d";
 /// A tool that takes longer than this is stopped.
 const LIMIT: Duration = Duration::from_secs(30 * 60);
 /// The service ends after this long without a request.
@@ -406,6 +408,8 @@ impl Drop for Lent {
 struct Work {
     dir: PathBuf,
     tools: Option<(u32, u32)>,
+    /// Another place to make the tools' small VM from than the usual.
+    appliance: Option<PathBuf>,
 }
 
 impl Work {
@@ -413,9 +417,12 @@ impl Work {
         let base = std::env::var_os("CACHE_DIRECTORY").map(PathBuf::from).unwrap_or_else(|| "/var/tmp".into());
         let dir = base.join(format!("vmpire-{}-{:08x}", std::process::id(), rand::random::<u32>()));
         std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(&dir).with_context(|| format!("cannot make {}", dir.display()))?;
-        let w = Work { dir, tools };
+        let mut w = Work { dir, tools, appliance: None };
         if let Some((u, g)) = tools {
             std::os::unix::fs::chown(&w.dir, Some(u), Some(g))?;
+        }
+        if ["/usr/sbin/btrfs", "/usr/bin/btrfs"].iter().any(|p| Path::new(p).exists()) {
+            w.appliance = with_btrfs(Path::new(APPLIANCE), &w.dir).context("cannot prepare the tools")?;
         }
         Ok(w)
     }
@@ -436,6 +443,9 @@ impl Work {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if let Some(a) = &self.appliance {
+            c.env("LIBGUESTFS_PATH", a);
+        }
         if let Some((u, g)) = self.tools {
             // (as root, this drops the supplementary groups too)
             c.uid(u).gid(g);
@@ -494,6 +504,37 @@ impl Drop for Work {
     }
 }
 
+/// Enterprise Linux's libguestfs leaves btrfs-progs out of the small VM, as
+/// RHEL has no Btrfs; AlmaLinux does. Makes a copy of its lists, in `work`,
+/// with btrfs-progs on them; None if it is on them already.
+fn with_btrfs(lists: &Path, work: &Path) -> Result<Option<PathBuf>> {
+    let mut names = Vec::new();
+    for e in std::fs::read_dir(lists).into_iter().flatten().flatten() {
+        let listed = e.file_name().to_string_lossy().contains("packages")
+            && std::fs::read_to_string(e.path()).is_ok_and(|t| t.lines().any(|l| l.trim() == "btrfs-progs"));
+        if listed {
+            return Ok(None);
+        }
+        names.push(e.file_name());
+    }
+    if names.is_empty() {
+        return Ok(None);
+    }
+    let (top, d) = (work.join("guestfs"), work.join("guestfs/supermin.d"));
+    std::fs::create_dir_all(&d)?;
+    for n in names {
+        std::os::unix::fs::symlink(lists.join(&n), d.join(&n))?;
+    }
+    let list = d.join("zz-packages-btrfs");
+    std::fs::write(&list, "btrfs-progs\n")?;
+    // (the tools' account reads them; they stay this one's)
+    for p in [&top, &d] {
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755))?;
+    }
+    std::fs::set_permissions(&list, std::fs::Permissions::from_mode(0o644))?;
+    Ok(Some(top))
+}
+
 /// `[   2.4] Performing "machine-id" ...`: machine-id.
 fn performing(line: &str) -> Option<&str> {
     line.split_once("Performing \"")?.1.split_once('"').map(|x| x.0)
@@ -526,7 +567,10 @@ fn explain(name: &str, errors: &[String]) -> String {
         return "no operating system was found on its disks (is one installed, or are they encrypted?)".into();
     }
     if let Some(fs) = all.split_once("unknown filesystem type '").and_then(|(_, r)| r.split_once('\'')).map(|x| x.0) {
-        return format!("this host cannot read the guest's file system ({fs}){}", if fs == "btrfs" { ": Enterprise Linux hosts have no Btrfs" } else { "" });
+        return format!("this host's kernel cannot read the guest's file system ({fs})");
+    }
+    if all.contains("execvp: btrfs:") {
+        return "the guest's file system is Btrfs: install btrfs-progs on the host".into();
     }
     // the first line that says what is wrong; the rest is how to report it
     let prefix = format!("{name}: error: ");
@@ -581,11 +625,28 @@ mod tests {
     }
 
     #[test]
+    fn btrfs_is_added_where_it_is_missing() {
+        let t = std::env::temp_dir().join(format!("vmpire-btrfs-{}", std::process::id()));
+        let (lists, work) = (t.join("lists"), t.join("work"));
+        std::fs::create_dir_all(&lists).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        assert_eq!(with_btrfs(&lists, &work).unwrap(), None);
+        std::fs::write(lists.join("packages"), "bash\ne2fsprogs\n").unwrap();
+        let top = with_btrfs(&lists, &work).unwrap().unwrap();
+        assert_eq!(std::fs::read_to_string(top.join("supermin.d/packages")).unwrap(), "bash\ne2fsprogs\n");
+        assert_eq!(std::fs::read_to_string(top.join("supermin.d/zz-packages-btrfs")).unwrap(), "btrfs-progs\n");
+        std::fs::write(lists.join("packages"), "bash\nbtrfs-progs\n").unwrap();
+        assert_eq!(with_btrfs(&lists, &t.join("other")).unwrap(), None);
+        std::fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
     fn failures() {
         let l = |s: &str| s.lines().map(String::from).collect::<Vec<_>>();
         assert!(explain("virt-sysprep", &l("virt-sysprep: error: no operating systems were found in the guest image")).contains("no operating system was found"));
         assert_eq!(explain("virt-sysprep", &l("x\nvirt-sysprep: error: disk broke\nIf reporting bugs, run")), "virt-sysprep: disk broke");
-        assert!(explain("virt-customize", &l("virt-customize: error: libguestfs error: mount: /tmp/x: unknown filesystem type 'btrfs'.")).starts_with("this host cannot read the guest's file system (btrfs): Ent"));
+        assert!(explain("virt-customize", &l("virt-customize: error: libguestfs error: mount: /tmp/x: unknown filesystem type 'btrfs'.")).ends_with("the guest's file system (btrfs)"));
+        assert!(explain("virt-customize", &l("virt-customize: error: libguestfs error: inspect_os: execvp: btrfs: No such file or directory")).contains("install btrfs-progs"));
         assert_eq!(last_lines("a\n\nb\x1b[0m\n".as_bytes(), |_| {}), ["a", "b[0m"]);
     }
 

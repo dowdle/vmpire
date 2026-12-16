@@ -39,6 +39,8 @@ Recommends:     firewalld-filesystem
 Recommends:     policycoreutils-python-utils
 # virt-sysprep and virt-customize, which vmpire-helper runs
 Recommends:     guestfs-tools
+# guests on Btrfs (RHEL has neither this nor Btrfs; AlmaLinux has both)
+Recommends:     btrfs-progs
 # vmpire-simulate-use logs in to the VMs
 Recommends:     openssh-clients
 %{?systemd_requires}
