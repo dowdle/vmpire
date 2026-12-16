@@ -242,6 +242,28 @@ user manages the VMs they create and may upload ISO images.
      from the Log page, and one can be made at any time. A report that
      could not be sent is tried again.
 
+9. **Memory sharing.** The kernel can merge identical memory pages of
+   VMs (KSM), which helps most with pools. In a test with three idle KDE
+   desktops made from one template, about a third of their memory was
+   identical: the most that merging could save. Turning it on stays with
+   the host's administrator (the `ksmtuned` service, which merges only
+   when memory runs short); the User's Guide will say how, and when it
+   is not worth it.
+   - **On the dashboard:** whether merging is on, how much memory it
+     saves now, and that the savings can shrink at any time, as VMs
+     write to merged pages. Memory promised to VMs is still counted in
+     full.
+   - **Never share this VM's memory:** a choice in the New VM form and on
+     a VM's hardware page, off by default, for VMs with sensitive data:
+     merging can let one VM learn what is in another's memory. It takes
+     effect at the VM's next full start. VMs made from a template, pool
+     VMs included, get the template's choice.
+   - **Returning unused memory:** memory that a guest has freed goes back
+     to the host (free page reporting, in the VM's memory balloon
+     device), with or without merging. **To settle first,** by testing on
+     both supported systems: how much it returns, what it costs, which
+     guests support it, and whether it should be on for new VMs.
+
 ## Stage 6: guest preparation
 
 What until now is done by hand on the host with `virt-sysprep`,
