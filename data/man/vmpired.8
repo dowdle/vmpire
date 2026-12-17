@@ -69,7 +69,9 @@ Show the version, and exit.
 All settings in
 .I /etc/vmpire/vmpire.conf
 are optional; the file installed lists each one, with its default, as a
-comment. The main ones:
+comment, and
+.BR vmpire.conf (5)
+describes them all. The main ones:
 .TP
 .BR listen ", " port
 The address and HTTPS port of the web interface: all addresses, port 9443.
@@ -149,6 +151,7 @@ writes to the systemd journal:
 Each change made in the web interface, and each login, is also in the
 activity log (the Log page).
 .SH SEE ALSO
+.BR vmpire.conf (5),
 .BR vmpire-admin (8),
 .BR vmpire-helper (8),
 .BR vmpire-simulate-use (8),

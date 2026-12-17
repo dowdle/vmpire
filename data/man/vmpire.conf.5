@@ -1,0 +1,203 @@
+.TH VMPIRE.CONF 5 2026-12 "VMpire 0.6.0" "File Formats"
+.nr HY 0
+.nh
+.SH NAME
+vmpire.conf \- settings of VMpire, the web-based manager for KVM virtual machines
+.SH SYNOPSIS
+.I /etc/vmpire/vmpire.conf
+.SH DESCRIPTION
+.I vmpire.conf
+holds the settings of
+.BR vmpired (8),
+VMpire's web service, which
+.BR vmpire-admin (8)
+and
+.BR vmpire-helper (8)
+read too. Every setting is optional: without the file, or without a line
+for a setting, its default is used. The file installed lists each setting
+with its default, as a comment.
+.PP
+Each line is
+.IR KEY " = " VALUE .
+Spaces around the
+.B =
+do not matter. Empty lines, and lines that start with
+.BR # ,
+are ignored; a
+.B #
+later in a line is part of the value. Values are not quoted.
+.PP
+A mistake, such as an unknown setting or a value that is not allowed,
+stops
+.B vmpired
+from starting; the journal names the line
+.RB ( "journalctl \-u vmpired" ).
+.B vmpired
+reads the file only when it starts:
+.PP
+.RS
+.EX
+sudo systemctl restart vmpired
+.EE
+.RE
+.PP
+Running VMs are not affected by a restart. Logins to VMpire stay.
+.SH THE WEB INTERFACE
+.TP
+.B listen
+The address the web interface listens on.
+.B ::
+(the default) is every address, IPv6 and IPv4;
+.B 0.0.0.0
+is every IPv4 address; one address limits it to that one.
+.TP
+.B port
+Its HTTPS port: 9443. The firewalld service
+.B vmpire
+opens 9443; for another port, open that one instead.
+.TP
+.B certificate
+.TQ
+.B key
+A certificate and its private key, PEM files, to use instead of the
+self-signed certificate that VMpire makes at its first start. Give both or
+neither. The
+.B vmpire
+user must be able to read them. The certificate file may hold the whole
+chain.
+.TP
+.B desktop_ports
+For
+.BR "Open desktop" ,
+which reaches a VM's Entanglement web page through this host, also when the
+VM is on a NAT network: a range of ports, one for each VM whose desktop is
+open, where VMpire checks the login and the role. 9500\-9599 unless set.
+The ports must be 1024 or above, and must not include
+.BR port .
+.B off
+turns Open desktop off. Open the range in the firewall with the firewalld
+service
+.BR vmpire-desktops ,
+which has the default range.
+.SH LIBVIRT AND STORAGE
+.TP
+.B libvirt_uri
+The libvirt connection VMpire manages:
+.BR qemu:///system .
+.TP
+.B images_dir
+The folder of VM disks, qcow2 files, in the first storage location
+.RB ( main ;
+the libvirt storage pool
+.BR vmpire-images ):
+.IR /var/lib/libvirt/images/vmpire .
+More locations are added with
+.BR "vmpire-admin storage add" ,
+not here.
+.TP
+.B iso_dir
+The folder of installation ISO images (the pool
+.BR vmpire-iso ):
+.IR /var/lib/libvirt/images/vmpire-iso .
+It belongs to the
+.B vmpire
+user, which writes uploads there.
+.TP
+.B templates_dir
+The folder of templates' read-only base images (the pool
+.BR vmpire-templates ):
+.IR /var/lib/libvirt/images/vmpire-templates .
+.PP
+QEMU must be able to reach these folders, and with SELinux their files need
+a label for VM images:
+.I /var/lib/libvirt/images
+has both.
+.PP
+These three are used only when VMpire makes the storage pools, at its first
+start: from then on libvirt's pools keep their folders, and changing the
+settings has no effect. For VM disks on another disk, add a storage
+location instead.
+.TP
+.B state_dir
+Where VMpire keeps its database,
+.IR vmpire.db ,
+and its self-signed certificate:
+.IR /var/lib/vmpire .
+.TP
+.B novnc_dir
+Where the system's noVNC is (the
+.B novnc
+package), for the console in the browser:
+.IR /usr/share/novnc .
+.SH THE ACTIVITY LOG AND MONTHLY REPORTS
+.TP
+.B log_days
+How many days the activity log (who did what, the Log page) keeps its
+entries, 1 to 3650: 90. They also go to the systemd journal, which keeps
+them by its own rules.
+.TP
+.B report_to
+Mail the report of each month (VMs, hours run, storage, logins and
+changes) to this user on the host, such as
+.BR root ,
+or to this one address.
+.B off
+(the default) mails nothing; the reports are on the Log page either way,
+kept for five years.
+.TP
+.B report_from
+The sender of the reports, an address with an
+.BR @ :
+.BI vmpire@ HOST
+unless set, with this host's name.
+.TP
+.B report_log
+.B yes
+attaches the month's whole activity log to its report, as CSV;
+.B no
+(the default) does not.
+.TP
+.B mail_server
+The mail server the reports go to, a host name or address, with
+.BI : PORT
+if it is not 25:
+.BR localhost:25 .
+It must take mail from this host without a password, as Postfix on the
+host itself does. An IPv6 address with a port goes in brackets:
+.BR [2001:db8::25]:587 .
+.SH FOR DEVELOPMENT
+.TP
+.B helper_socket
+Where
+.B vmpired
+asks
+.BR vmpire-helper (8):
+.IR /run/vmpire-helper.sock ,
+which is also in
+.BR vmpire-helper.socket .
+Change it only for a development copy of VMpire run as a user.
+.SH EXAMPLE
+VMpire on one address with a certificate of its own, Open desktop on other
+ports, and a monthly report for root:
+.PP
+.RS
+.EX
+listen = 192.0.2.10
+certificate = /etc/pki/tls/certs/vmhost.example.org.crt
+key = /etc/pki/tls/private/vmhost.example.org.key
+desktop_ports = 10000\-10049
+report_to = root
+.EE
+.RE
+.SH FILES
+.TP
+.I /etc/vmpire/vmpire.conf
+The file. A package upgrade keeps changes made to it.
+.SH SEE ALSO
+.BR vmpired (8),
+.BR vmpire-admin (8),
+.BR vmpire-helper (8),
+.BR firewall-cmd (1)
+.PP
+.I /usr/share/doc/vmpire/INSTALL.md
+and the VMpire User's Guide, at https://github.com/dowdle/vmpire

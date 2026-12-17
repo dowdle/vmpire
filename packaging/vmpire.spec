@@ -4,7 +4,7 @@
 
 Name:           vmpire
 Version:        0.6.0
-Release:        2%{?dist}
+Release:        3%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
 License:        GPL-3.0-or-later AND 0BSD
@@ -116,6 +116,7 @@ fi
 %{_bindir}/vmpire-simulate-use
 %{_datadir}/bash-completion/completions/vmpire-admin
 %{_datadir}/bash-completion/completions/vmpire-simulate-use
+%{_mandir}/man5/vmpire.conf.5*
 %{_mandir}/man8/vmpire-admin.8*
 %{_mandir}/man8/vmpire-helper.8*
 %{_mandir}/man8/vmpire-simulate-use.8*
@@ -134,6 +135,9 @@ fi
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
+* Thu Dec 17 2026 VMpire developers - 0.6.0-3
+- A man page for vmpire.conf.
+
 * Thu Dec 17 2026 VMpire developers - 0.6.0-2
 - Man pages for vmpire-admin, vmpired, vmpire-helper and
   vmpire-simulate-use.

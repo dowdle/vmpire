@@ -7,7 +7,8 @@ libvirt, and serves HTTPS on port 9443.
 This is the short version; the User's Guide (`USERS-GUIDE.md`, and the
 PDF on the releases page) covers everything, with screenshots.
 The commands have man pages: `man vmpire-admin`, `man vmpired`,
-`man vmpire-helper` and `man vmpire-simulate-use`.
+`man vmpire-helper` and `man vmpire-simulate-use`, and the settings
+file has `man vmpire.conf`.
 
 ## Requirements
 
