@@ -1,5 +1,7 @@
 //! The web interface: axum routes, askama pages, htmx partials.
 
+use crate::customize::Settings;
+use crate::helper::Secret;
 use crate::access::{self, Role};
 use crate::accounts::{self, Level, Session, User};
 use crate::edit::Edit;
@@ -75,6 +77,7 @@ pub fn router(state: S) -> Router {
         .route("/pools/new", post(pool_new))
         .route("/pools/{name}", get(pool_page))
         .route("/pools/{name}/bulk", get(pool_bulk))
+        .route("/pools/{name}/rows", get(pool_rows))
         .route("/pools/{name}/{op}", post(pool_op))
         .route("/templates/delete", post(template_delete))
         .route("/vms/{uuid}/{action}", post(vm_action))
@@ -1082,6 +1085,13 @@ struct VmHw {
     nets: Vec<(String, String)>,
     cpus: crate::cpu::CpuChoices,
     storages: Vec<(String, String)>,
+    /// The guest's settings, for who may change them; none for Windows.
+    guest: Option<GuestFields>,
+    /// Settings are kept, and applied again after a reset.
+    kept: bool,
+    /// Whose password a reset asks for.
+    ask_for: Option<String>,
+    no_helper: Option<&'static str>,
     /// What the VM is busy with, and percent done: nothing can be changed.
     job: Option<(String, u64)>,
     notice: Option<String>,
@@ -1148,11 +1158,22 @@ async fn hw(st: &S, user: &User, role: Role, uuid: String, mut notice: Option<St
     let (st2, user) = (st.clone(), user.clone());
     let r = blocking(move || {
         let storages = location_choices(&st2, &user);
-        Ok((hv.details(&uuid)?, hv.isos().unwrap_or_default(), net_choices(&hv), hv.cpu_choices().unwrap_or_default(), storages))
+        let (kept, again) = {
+            let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
+            (crate::customize::of_vm(&db, &uuid)?, crate::customize::after_reset(&db, &uuid, "x")?)
+        };
+        let guest = (role.manages() && !hv.os_kind(&uuid)?.starts_with("windows")).then(|| GuestFields { existing: true, ..GuestFields::new(&kept.clone().unwrap_or_default(), &user) });
+        let ask_for = again.filter(|g| g.set_password).map(|g| g.user);
+        let guest = (guest, kept.is_some(), ask_for);
+        Ok((guest, hv.details(&uuid)?, hv.isos().unwrap_or_default(), net_choices(&hv), hv.cpu_choices().unwrap_or_default(), storages))
     })
     .await;
     match r {
-        Ok((d, isos, nets, cpus, storages)) => Ok(VmHw {
+        Ok(((guest, kept, ask_for), d, isos, nets, cpus, storages)) => Ok(VmHw {
+            guest,
+            kept,
+            ask_for,
+            no_helper: st.helper.missing(),
             cpus,
             storages,
             manage: role.manages() && job.is_none(),
@@ -1260,6 +1281,8 @@ async fn vm_edit(
         "nic-remove" => "Remove network card",
         "boot" => "Change boot order",
         "reset" => "Reset to template",
+        "customize" => "Set up guest",
+        "customize-forget" => "Forget guest settings",
         _ => "Change VM",
     };
     let moving = op == "disk-move";
@@ -1293,7 +1316,13 @@ async fn vm_edit(
             "nic-add" => Edit::AddNic { net: parse_net(&hv, &get("net"))? },
             "nic-remove" => Edit::RemoveNic { mac: get("mac") },
             "boot" => Edit::BootCdFirst(get("first") == "cd"),
-            "reset" => return hv.reset_to_template(&u),
+            "reset" => return reset_vm(&st2, &u, password(f.get("password").map(String::as_str).unwrap_or_default())?),
+            "customize" => return customize_vm(&st2, &user, &u, &GuestInput::from_map(&f)),
+            "customize-forget" => {
+                let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
+                crate::customize::keep_for_vm(&db, &u, None)?;
+                return Ok("VMpire no longer sets this guest up after a reset.".into());
+            }
             _ => anyhow::bail!("unknown change"),
         };
         hv.edit(&u, edit)
@@ -1311,6 +1340,33 @@ async fn vm_edit(
         Ok(t) => logged(render(t)),
         Err(r) => r,
     }
+}
+
+/// Sets up the guest of a VM there is already.
+fn customize_vm(st: &S, by: &User, uuid: &str, i: &GuestInput) -> anyhow::Result<String> {
+    let (mut g, secret) = i.settings(by)?;
+    if g.is_empty() {
+        anyhow::bail!("there is nothing to change: every field is empty");
+    }
+    let (pool, kept) = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        (crate::pools::of_vm(&db, uuid)?, crate::customize::of_vm(&db, uuid)?)
+    };
+    let kept = kept.unwrap_or_default();
+    if !by.is_admin() {
+        g.script = kept.script.clone();
+    }
+    // (what was installed and run stays in the settings for a reset)
+    let now = g.since(&kept);
+    st.hv.customize(uuid, &st.helper, &now, secret)?;
+    let more = if now.at_first_start() { " Packages and scripts follow when it starts." } else { "" };
+    if let Some((p, _)) = pool {
+        return Ok(format!("Set up the guest: {}.{more} After a reset it gets the settings of the pool {p} again.", now.label()));
+    }
+    let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+    crate::customize::keep_for_vm(&db, uuid, Some(&g))?;
+    let what = if now.is_empty() { "its packages and script were there already".into() } else { now.label() };
+    Ok(format!("Set up the guest: {what}.{more}"))
 }
 
 #[derive(Deserialize)]
@@ -1401,6 +1457,108 @@ fn urlencode(s: &str) -> String {
         .collect()
 }
 
+// ---- settings for the guest ----
+
+#[derive(Template, Default)]
+#[template(path = "guest_fields.html")]
+struct GuestFields {
+    hostname: String,
+    timezone: String,
+    user: String,
+    set_password: bool,
+    ssh_keys: String,
+    packages: String,
+    script: String,
+    /// Only administrators give scripts.
+    admin: bool,
+    /// For a VM there is already, rather than a new one.
+    existing: bool,
+    /// For a pool: its VMs have their own names.
+    pool: bool,
+    /// The password is asked for later, not here.
+    ask: bool,
+}
+
+impl GuestFields {
+    fn new(s: &Settings, user: &User) -> GuestFields {
+        GuestFields {
+            hostname: s.hostname.clone().unwrap_or_default(),
+            timezone: s.timezone.clone().unwrap_or_default(),
+            user: if s.user.is_empty() { "root".into() } else { s.user.clone() },
+            set_password: s.set_password,
+            ssh_keys: s.ssh_keys.join("\n"),
+            packages: s.packages.join(" "),
+            script: s.script.clone().unwrap_or_default(),
+            admin: user.is_admin(),
+            ..Default::default()
+        }
+    }
+}
+
+/// What a form with these fields says.
+#[derive(Deserialize, Clone, Default)]
+#[serde(default)]
+struct GuestInput {
+    customize: Option<String>,
+    hostname: String,
+    timezone: String,
+    guest_user: String,
+    password: String,
+    set_password: Option<String>,
+    ssh_keys: String,
+    packages: String,
+    script: String,
+}
+
+impl GuestInput {
+    fn from_map(f: &std::collections::HashMap<String, String>) -> GuestInput {
+        let get = |k: &str| f.get(k).cloned().unwrap_or_default();
+        GuestInput {
+            customize: f.get("customize").cloned(),
+            hostname: get("hostname"),
+            timezone: get("timezone"),
+            guest_user: get("guest_user"),
+            password: get("password"),
+            set_password: f.get("set_password").cloned(),
+            ssh_keys: get("ssh_keys"),
+            packages: get("packages"),
+            script: get("script"),
+        }
+    }
+
+    /// The settings as they stand, good or not.
+    fn raw(&self) -> Settings {
+        let some = |v: &str| Some(v.trim().to_string()).filter(|v| !v.is_empty());
+        Settings {
+            hostname: some(&self.hostname),
+            timezone: some(&self.timezone),
+            user: some(&self.guest_user).unwrap_or_else(|| "root".into()),
+            set_password: self.set_password.is_some() || !self.password.is_empty(),
+            ssh_keys: self.ssh_keys.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(String::from).collect(),
+            packages: self.packages.split(|c: char| c == ',' || c.is_whitespace()).filter(|p| !p.is_empty()).map(String::from).collect(),
+            script: some(&self.script),
+        }
+    }
+
+    fn settings(&self, by: &User) -> anyhow::Result<(Settings, Option<Secret>)> {
+        let s = self.raw();
+        if s.script.is_some() && !by.is_admin() {
+            anyhow::bail!("only administrators give scripts to run");
+        }
+        s.check()?;
+        Ok((s, password(&self.password)?))
+    }
+}
+
+/// A password from a form, None if it is empty.
+fn password(p: &str) -> anyhow::Result<Option<Secret>> {
+    if p.is_empty() {
+        return Ok(None);
+    }
+    crate::customize::check_password(p)?;
+    Ok(Some(Secret(p.into())))
+}
+
 // ---- new VM ----
 
 #[derive(Template)]
@@ -1441,6 +1599,10 @@ struct NewVmPage {
 #[template(path = "new_vm_from.html")]
 struct FromTemplateForm {
     error: Option<String>,
+    customize: bool,
+    guest: GuestFields,
+    /// Why VMpire cannot set up guests here.
+    no_helper: Option<&'static str>,
     name: String,
     template: String,
     start: bool,
@@ -1458,6 +1620,8 @@ struct FromTemplateInput {
     #[serde(default)]
     storage: String,
     start: Option<String>,
+    #[serde(flatten)]
+    guest: GuestInput,
 }
 
 /// The "From a template" form, or None when there are no templates.
@@ -1478,12 +1642,55 @@ async fn from_template_form(st: &S, user: &User, i: FromTemplateInput, error: Op
         })
         .collect();
     let storages = location_choices(st, user);
-    Some(FromTemplateForm { error, name: i.name, template: i.template, start: i.start.is_some(), templates, storage: i.storage, storages })
+    Some(FromTemplateForm { customize: i.guest.customize.is_some(), guest: GuestFields::new(&i.guest.raw(), user), no_helper: st.helper.missing(), error, name: i.name, template: i.template, start: i.start.is_some(), templates, storage: i.storage, storages })
 }
 
 #[derive(Deserialize)]
 struct NewVmQuery {
     template: Option<String>,
+}
+
+/// Makes a VM from a template and sets up its guest before it starts. If
+/// that fails, there is no VM.
+fn make_customized(st: &S, t: &crate::templates::Template, name: &str, start: bool, images: &str, g: &Settings, secret: Option<Secret>) -> anyhow::Result<String> {
+    if t.os.starts_with("windows") {
+        anyhow::bail!("only Linux guests can be set up; {} is made from a Windows VM", t.name);
+    }
+    if let Some(why) = st.helper.missing() {
+        anyhow::bail!("{why}");
+    }
+    let uuid = st.hv.create_from_template(t, name, false, images)?;
+    if let Err(e) = st.hv.customize(&uuid, &st.helper, g, secret) {
+        st.hv.delete_vm(&uuid, true).with_context(|| format!("setting up the guest failed ({e:#}), and the new VM could not be removed"))?;
+        return Err(e.context("setting up the guest failed, so no VM was made"));
+    }
+    if start {
+        st.hv.act(&uuid, Action::Start).context("the VM was created but did not start")?;
+    }
+    Ok(uuid)
+}
+
+/// Resets a VM to its template and sets up the guest again as it was.
+/// Returns what there is to say besides that it was reset.
+fn reset_vm(st: &S, uuid: &str, secret: Option<Secret>) -> anyhow::Result<String> {
+    let name = st.hv.get(uuid)?.name;
+    let g = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::customize::after_reset(&db, uuid, &name)?
+    };
+    if g.is_some() && let Some(why) = st.helper.missing() {
+        anyhow::bail!("its guest could not be set up again ({why}); nothing was changed");
+    }
+    let mut said = st.hv.reset_to_template(uuid)?;
+    if let Some(g) = g {
+        let no_password = g.set_password && secret.is_none();
+        st.hv.customize(uuid, &st.helper, &g, secret).with_context(|| format!("{name} was reset, but its guest was not set up again"))?;
+        said += " Its guest was set up again.";
+        if no_password {
+            said += &format!(" {} has the template's password: none was given.", g.user);
+        }
+    }
+    Ok(said)
 }
 
 async fn new_vm_from_template(State(st): State<S>, Auth(s): Auth, Form(input): Form<FromTemplateInput>) -> Response {
@@ -1496,12 +1703,22 @@ async fn new_vm_from_template(State(st): State<S>, Auth(s): Auth, Form(input): F
             let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
             crate::templates::get(&db, &i.template)?
         };
-        st2.hv.create_from_template(&t, i.name.trim(), i.start.is_some(), &location(&st2, &user, &i.storage)?.images_pool)
+        let l = location(&st2, &user, &i.storage)?;
+        let name = i.name.trim();
+        if i.guest.customize.is_none() {
+            return st2.hv.create_from_template(&t, name, i.start.is_some(), &l.images_pool);
+        }
+        let (mut g, secret) = i.guest.settings(&user)?;
+        g.hostname.get_or_insert_with(|| crate::customize::hostname_for(name));
+        let uuid = make_customized(&st2, &t, name, i.start.is_some(), &l.images_pool, &g, secret)?;
+        let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::customize::keep_for_vm(&db, &uuid, Some(&g))?;
+        Ok(uuid)
     })
     .await;
     let act = Act::new(&st, &s, "vm", "Create", input.name.trim());
     match &r {
-        Ok(uuid) => act.vm(uuid).ok(&format!("from the template {}", input.template)),
+        Ok(uuid) => act.vm(uuid).ok(&format!("from the template {}{}", input.template, if input.guest.customize.is_some() { ", its guest set up" } else { "" })),
         Err(e) => act.end(&Err(e)),
     }
     match r {
@@ -2032,6 +2249,9 @@ struct PoolList {
     pools: Vec<PoolSummary>,
     templates: Vec<String>,
     storages: Vec<(String, String)>,
+    /// For a new pool's guests.
+    guest: GuestFields,
+    no_helper: Option<&'static str>,
     error: Option<String>,
     notice: Option<String>,
 }
@@ -2056,12 +2276,63 @@ struct PoolBody {
     error: Option<String>,
     /// Who has its VMs open, for before stopping them.
     others: Option<String>,
+    /// What its VMs' guests are given.
+    settings: Option<Settings>,
+    guest: GuestFields,
+    no_helper: Option<&'static str>,
+    /// What is being done to its VMs, and percent done.
+    job: Option<(String, u64)>,
+    /// How its VMs use the host's memory, as set or as its first VM has it.
+    give_back: bool,
+    never_share: bool,
+    /// Its VMs have no CD drive, and VMs with one that run.
+    no_cd: bool,
+    cd_running: Vec<String>,
+}
+
+/// Takes the CD drives out of a shut-off VM if its pool has none. Returns
+/// how many it had.
+fn pool_cd(st: &S, pool_id: i64, uuid: &str) -> anyhow::Result<usize> {
+    let none = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::pools::no_cd(&db, pool_id)?
+    };
+    if !none {
+        return Ok(0);
+    }
+    let cds: Vec<String> = st.hv.details(uuid)?.disks.into_iter().filter(|d| d.cdrom).map(|d| d.target).collect();
+    for target in &cds {
+        st.hv.edit(uuid, Edit::RemoveCd { target: target.clone() })?;
+    }
+    Ok(cds.len())
+}
+
+/// Gives a pool VM the pool's memory settings, where it has some.
+fn pool_memory(st: &S, pool_id: i64, uuid: &str) -> anyhow::Result<()> {
+    let (give_back, never_share) = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::pools::memory(&db, pool_id)?
+    };
+    if let Some(on) = give_back {
+        st.hv.edit(uuid, Edit::GiveBack(on))?;
+    }
+    if let Some(on) = never_share {
+        st.hv.edit(uuid, Edit::NeverShare(on))?;
+    }
+    Ok(())
+}
+
+fn pool_settings(st: &S, p: &crate::pools::Pool) -> Option<Settings> {
+    let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+    crate::customize::of_pool(&db, p.id).unwrap_or_default()
 }
 
 #[derive(Template)]
 #[template(path = "pool_bulk.html")]
 struct PoolBulk {
     p: String,
+    /// Whose password a reset asks for.
+    ask_for: Option<String>,
     others: Option<String>,
 }
 
@@ -2091,16 +2362,55 @@ async fn pool_bulk(State(st): State<S>, Auth(s): Auth, Path(name): Path<String>,
     if others.as_deref().unwrap_or_default() == q.was {
         return StatusCode::NO_CONTENT.into_response();
     }
-    render(PoolBulk { p: pool.name, others })
+    render(PoolBulk { ask_for: pool_settings(&st, &pool).filter(|g| g.set_password).map(|g| g.user), p: pool.name, others })
 }
 
 impl PoolBody {
     fn bulk(&self) -> PoolBulk {
-        PoolBulk { p: self.pool.name.clone(), others: self.others.clone() }
+        PoolBulk { ask_for: self.ask_for(), p: self.pool.name.clone(), others: self.others.clone() }
     }
+    /// Whose password is asked for when VMs are made or reset.
+    fn ask_for(&self) -> Option<String> {
+        self.settings.as_ref().filter(|g| g.set_password).map(|g| g.user.clone())
+    }
+    fn list_rows(&self) -> PoolRows<'_> {
+        PoolRows { p: &self.pool.name, rows: &self.rows }
+    }
+}
+
+/// The pool's VMs and their states, which follow what happens to them.
+#[derive(Template)]
+#[template(path = "pool_rows.html")]
+struct PoolRows<'a> {
+    p: &'a str,
+    rows: &'a [PoolRow],
+}
+
+impl PoolRows<'_> {
     fn running(&self) -> usize {
         self.rows.iter().filter(|r| r.vm.as_ref().is_some_and(|v| v.state.is_active())).count()
     }
+    /// What it shows now; it is drawn again when this changes.
+    fn was(&self) -> String {
+        let all: String = self.rows.iter().map(|r| format!("{} {} {}\n", r.uuid, r.name, r.vm.as_ref().map_or("", |v| v.state.slug()))).collect();
+        format!("{:x}", all.bytes().fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b))))
+    }
+}
+
+async fn pool_rows(State(st): State<S>, Auth(s): Auth, Path(name): Path<String>, Query(q): Query<BulkQuery>) -> Response {
+    if !s.user.is_admin() {
+        return denied();
+    }
+    let pool = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::pools::get(&db, &name)
+    };
+    let Ok(pool) = pool else { return StatusCode::NO_CONTENT.into_response() };
+    let hv = st.hv.clone();
+    let p2 = pool.clone();
+    let Ok(rows) = blocking(move || Ok(rows_of(&hv, &p2))).await else { return StatusCode::NO_CONTENT.into_response() };
+    let t = PoolRows { p: &pool.name, rows: &rows };
+    if t.was() == q.was { StatusCode::NO_CONTENT.into_response() } else { render(t) }
 }
 
 #[derive(Template)]
@@ -2158,7 +2468,8 @@ async fn pool_list(st: &S, notice: Option<String>, error: Option<String>) -> Poo
     })
     .await
     .unwrap_or_default();
-    PoolList { pools, templates, storages, error, notice }
+    let guest = GuestFields { user: "root".into(), admin: true, pool: true, ..Default::default() };
+    PoolList { guest, no_helper: st.helper.missing(), pools, templates, storages, error, notice }
 }
 
 #[derive(Deserialize)]
@@ -2176,17 +2487,18 @@ async fn pools_page(State(st): State<S>, Auth(s): Auth, Query(q): Query<PoolsQue
 
 /// Makes VMs for the pool with the lowest free numbers until it has
 /// `count`. Returns how many were made and the first failure.
-fn grow_pool(st: &S, pool: &str, count: u32, start: bool) -> (u32, Option<anyhow::Error>) {
-    let r = (|| -> anyhow::Result<(crate::pools::Pool, crate::templates::Template, storage::Location)> {
+fn grow_pool(st: &S, pool: &str, count: u32, start: bool, secret: Option<Secret>, tell: &dyn Fn(&str, u64)) -> (u32, Option<anyhow::Error>) {
+    let r = (|| -> anyhow::Result<(crate::pools::Pool, crate::templates::Template, storage::Location, Option<Settings>)> {
         let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
         let p = crate::pools::get(&db, pool)?;
         let t = crate::templates::get(&db, &p.template)?;
         let l = storage::of_vm_pool(&db, p.id)?;
+        let g = crate::customize::of_pool(&db, p.id)?;
         drop(db);
         st.hv.usable(&l)?;
-        Ok((p, t, l))
+        Ok((p, t, l, g))
     })();
-    let (p, t, l) = match r {
+    let (p, t, l, g) = match r {
         Ok(x) => x,
         Err(e) => return (0, Some(e)),
     };
@@ -2196,9 +2508,24 @@ fn grow_pool(st: &S, pool: &str, count: u32, start: bool) -> (u32, Option<anyhow
     let want = (count as usize).saturating_sub(p.vms.len());
     let mut made = 0;
     for n in p.free_numbers(want) {
-        let r = st.hv.create_from_template(&t, &p.vm_name(n), start, &l.images_pool).and_then(|uuid| {
-            let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
-            crate::pools::add_vm(&db, p.id, n, &uuid)
+        let name = p.vm_name(n);
+        tell(&format!("making {name}"), u64::from(made) * 100 / want as u64);
+        let r = match &g {
+            Some(g) => make_customized(st, &t, &name, false, &l.images_pool, &g.named(&name), secret.clone()),
+            None => st.hv.create_from_template(&t, &name, false, &l.images_pool),
+        };
+        // (made shut off: the pool's settings are there when it starts)
+        let r = r.and_then(|uuid| {
+            {
+                let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+                crate::pools::add_vm(&db, p.id, n, &uuid)?;
+            }
+            pool_memory(st, p.id, &uuid).with_context(|| format!("{name} was made, but its memory settings were not changed"))?;
+            pool_cd(st, p.id, &uuid).with_context(|| format!("{name} was made, but its CD drive could not be taken out"))?;
+            if start {
+                st.hv.act(&uuid, Action::Start).with_context(|| format!("{name} was made but did not start"))?;
+            }
+            Ok(())
         });
         match r {
             Ok(()) => made += 1,
@@ -2212,10 +2539,13 @@ fn grow_pool(st: &S, pool: &str, count: u32, start: bool) -> (u32, Option<anyhow
 struct PoolNewForm {
     name: String,
     template: String,
-    count: u32,
+    /// (a number: the flattened fields only allow text here)
+    count: String,
     #[serde(default)]
     storage: String,
     start: Option<String>,
+    #[serde(flatten)]
+    guest: GuestInput,
 }
 
 async fn pool_new(State(st): State<S>, Auth(s): Auth, Form(f): Form<PoolNewForm>) -> Response {
@@ -2224,38 +2554,93 @@ async fn pool_new(State(st): State<S>, Auth(s): Auth, Form(f): Form<PoolNewForm>
     }
     let act = Act::new(&st, &s, "pool", "Create pool", f.name.trim());
     let template = f.template.clone();
-    let (st2, user) = (st.clone(), s.user.clone());
+    let template2 = template.clone();
+    let (st2, user, act2) = (st.clone(), s.user.clone(), act.clone());
+    // (None: it goes on in the background)
     let r = blocking(move || {
         let name = f.name.trim().to_string();
-        if !(1..=crate::pools::MAX_VMS).contains(&f.count) {
+        let count: u32 = f.count.trim().parse().map_err(|_| anyhow::anyhow!("the number of VMs must be a whole number"))?;
+        if !(1..=crate::pools::MAX_VMS).contains(&count) {
             anyhow::bail!("a pool holds 1 to {} VMs", crate::pools::MAX_VMS);
         }
+        let customize = f.guest.customize.is_some();
+        let (g, secret) = if customize { f.guest.settings(&user)? } else { Default::default() };
         {
             let l = location(&st2, &user, &f.storage)?;
             let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
             let t = crate::templates::get(&db, &f.template)?;
+            if customize && t.os.starts_with("windows") {
+                anyhow::bail!("only Linux guests can be set up; {} is made from a Windows VM", t.name);
+            }
+            if customize && let Some(why) = st2.helper.missing() {
+                anyhow::bail!("{why}");
+            }
             crate::pools::create(&db, &name, t.id, user.id)?;
             storage::set_of_vm_pool(&db, &name, l.id)?;
+            if customize {
+                let id = crate::pools::get(&db, &name)?.id;
+                crate::customize::keep_for_pool(&db, id, Some(&Settings { hostname: None, ..g }))?;
+            }
         }
-        let (made, err) = grow_pool(&st2, &name, f.count, f.start.is_some());
-        Ok((name, made, f.count, err))
+        let start = f.start.is_some();
+        if !customize {
+            let (made, err) = grow_pool(&st2, &name, count, start, None, &|_, _| {});
+            return Ok((name, Some((made, count, err))));
+        }
+        grow_in_background(&st2, &name, count, count, start, secret, move |r| act2.end(&r.as_ref().map(|m| format!("{m} From the template {template}, guests set up"))))?;
+        Ok((name, None))
     })
     .await;
-    act.end(&match &r {
-        Ok((_, made, _, None)) => Ok(format!("{} from the template {template}", vms(*made as usize))),
-        Ok((_, made, want, Some(e))) => Err(format!("made {made} of {want} VMs: {e:#}")),
-        Err(e) => Err(format!("{e:#}")),
-    });
+    match &r {
+        Ok((_, None)) => {}
+        Ok((_, Some((made, _, None)))) => act.ok(&format!("{} from the template {}", vms(*made as usize), template2)),
+        Ok((_, Some((made, want, Some(e))))) => act.end(&Err::<String, _>(format!("made {made} of {want} VMs: {e:#}"))),
+        Err(e) => act.end(&Err::<String, _>(format!("{e:#}"))),
+    }
     match r {
-        Ok((name, _, _, None)) => hx_redirect(&format!("/pools/{}", urlencode(&name))),
-        Ok((name, made, want, Some(e))) => {
-            render(pool_list(&st, None, Some(format!("Made the pool {name} with {made} of {want} VMs: {e:#}"))).await)
-        }
+        Ok((name, Some((made, want, Some(e))))) => render(pool_list(&st, None, Some(format!("Made the pool {name} with {made} of {want} VMs: {e:#}"))).await),
+        Ok((name, _)) => hx_redirect(&format!("/pools/{}", urlencode(&name))),
         Err(e) => render(pool_list(&st, None, Some(format!("{e:#}"))).await),
     }
 }
 
-async fn pool_body(st: &S, me: &str, name: &str, notice: Option<String>, error: Option<String>) -> Result<PoolBody, Response> {
+/// Grows a pool whose guests are set up, which takes some seconds a VM.
+fn grow_in_background(st: &S, pool: &str, count: u32, more: u32, start: bool, secret: Option<Secret>, done: impl FnOnce(&Result<String, String>) + Send + 'static) -> anyhow::Result<()> {
+    let (st2, name) = (st.clone(), pool.to_string());
+    st.hv.in_background(
+        &crate::moves::pool_key(pool),
+        "making VMs",
+        move |tell| match grow_pool(&st2, &name, count, start, secret, tell) {
+            (made, None) => Ok(format!("Made {}.", vms(made as usize))),
+            (made, Some(e)) => Err(e.context(format!("made {made} of {}", vms(more as usize)))),
+        },
+        done,
+    )
+}
+
+/// Resets the pool's shut-off VMs.
+fn reset_pool(st: &S, p: &crate::pools::Pool, secret: Option<Secret>, tell: &dyn Fn(&str, u64)) -> anyhow::Result<String> {
+    let busy = not_off(st, &p.vms);
+    let mut n = 0;
+    let mut failed = Vec::new();
+    for (i, (number, u)) in p.vms.iter().enumerate() {
+        if st.hv.get(u).is_ok_and(|v| !v.state.is_active()) {
+            tell(&format!("resetting {}", p.vm_name(*number)), (i * 100 / p.vms.len()) as u64);
+            match reset_vm(st, u, secret.clone()) {
+                Ok(_) => n += 1,
+                Err(e) => failed.push(format!("{}: {e:#}", p.vm_name(*number))),
+            }
+        }
+    }
+    let skipped = if busy.is_empty() { String::new() } else { format!("; skipped {} (not shut off)", busy.join(", ")) };
+    let said = format!("Reset {} to the template {}{skipped}.", vms(n), p.template);
+    if !failed.is_empty() {
+        anyhow::bail!("{said} Failed: {}", failed.join("; "));
+    }
+    Ok(said)
+}
+
+async fn pool_body(st: &S, user: &User, name: &str, mut notice: Option<String>, mut error: Option<String>) -> Result<PoolBody, Response> {
     let r = {
         let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
         crate::pools::get(&db, name).map(|p| {
@@ -2283,15 +2668,50 @@ async fn pool_body(st: &S, me: &str, name: &str, notice: Option<String>, error: 
     let hv = st.hv.clone();
     let p2 = pool.clone();
     let rows = blocking(move || Ok(rows_of(&hv, &p2))).await.unwrap_or_default();
-    let others = pool_others(st, &pool, me);
-    Ok(PoolBody { others, pool, rows, list, users, groups, roles: Role::ALL, notice, error })
+    let others = pool_others(st, &pool, &user.username);
+    let key = crate::moves::pool_key(&pool.name);
+    match st.hv.job_result(&key) {
+        Some(Ok(m)) if notice.is_none() => notice = Some(m),
+        Some(Err(e)) if error.is_none() => error = Some(e),
+        _ => {}
+    }
+    let settings = pool_settings(st, &pool);
+    let set = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::pools::memory(&db, pool.id).unwrap_or_default()
+    };
+    let first = match pool.vms.first() {
+        Some((_, u)) => {
+            let (hv, u) = (st.hv.clone(), u.clone());
+            blocking(move || hv.details(&u)).await.ok().map(|d| (d.give_back, d.never_share))
+        }
+        None => None,
+    };
+    let no_cd = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::pools::no_cd(&db, pool.id).unwrap_or_default()
+    };
+    let cd_running = if no_cd {
+        let (hv, vms) = (st.hv.clone(), pool.vms.clone());
+        blocking(move || {
+            Ok(vms.iter().filter_map(|(_, u)| hv.details(u).ok()).filter(|d| d.summary.state.is_active() && d.disks.iter().any(|k| k.cdrom)).map(|d| d.summary.name).collect())
+        })
+        .await
+        .unwrap_or_default()
+    } else {
+        vec![]
+    };
+    let give_back = set.0.or(first.map(|f| f.0)).unwrap_or(true);
+    let never_share = set.1.or(first.map(|f| f.1)).unwrap_or(false);
+    let guest = GuestFields { pool: true, ask: true, ..GuestFields::new(&settings.clone().unwrap_or_default(), user) };
+    Ok(PoolBody { no_cd, cd_running, give_back, never_share, settings, guest, no_helper: st.helper.missing(), job: st.hv.job(&key), others, pool, rows, list, users, groups, roles: Role::ALL, notice, error })
 }
 
 async fn pool_page(State(st): State<S>, Auth(s): Auth, Path(name): Path<String>) -> Response {
     if !s.user.is_admin() {
         return denied();
     }
-    match pool_body(&st, &s.user.username, &name, None, None).await {
+    match pool_body(&st, &s.user, &name, None, None).await {
         Ok(body) => render(PoolPage { c: chrome(&st, s, "pools").await, body }),
         Err(r) => r,
     }
@@ -2357,14 +2777,19 @@ async fn pool_op(
         "force-off" => "Force off pool",
         "reset" => "Reset pool to template",
         "size" => "Change pool size",
+        "guest" => "Change pool's guest settings",
+        "memory" => "Change pool's memory settings",
+        "cd" => "Change pool's CD drives",
         "grant" => "Give access to pool",
         "revoke" => "Take pool access away",
         "delete" => "Delete pool",
         _ => "Change pool",
     };
     let act = Act::new(&st, &s, "pool", what, &name);
-    let st2 = st.clone();
+    let (st2, act2, user) = (st.clone(), act.clone(), s.user.clone());
     let n2 = name.clone();
+    let later = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let begun = later.clone();
     let r = blocking(move || -> anyhow::Result<(String, bool)> {
         let st = st2;
         let get = |k: &str| f.get(k).map(|v| v.trim().to_string()).unwrap_or_default();
@@ -2372,30 +2797,99 @@ async fn pool_op(
             let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
             crate::pools::get(&db, &n2)?
         };
+        let key = crate::moves::pool_key(&p.name);
+        if !matches!(op.as_str(), "grant" | "revoke") {
+            st.hv.not_busy(&key)?;
+        }
+        let settings = pool_settings(&st, &p);
+        // (what tells how it ended, once it goes on in the background)
+        let background = || begun.store(true, std::sync::atomic::Ordering::Relaxed);
         let msg = match op.as_str() {
             "start" => pool_act(&st, &p, Action::Start)?,
             "shutdown" => pool_act(&st, &p, Action::Shutdown)?,
             "force-off" => pool_act(&st, &p, Action::ForceOff)?,
-            "reset" => {
-                let busy = not_off(&st, &p.vms);
-                let mut n = 0;
-                for (_, u) in &p.vms {
-                    if st.hv.get(u).is_ok_and(|v| !v.state.is_active()) {
-                        st.hv.reset_to_template(u)?;
-                        n += 1;
+            "reset" if settings.is_some() => {
+                if let Some(why) = st.helper.missing() {
+                    anyhow::bail!("the guests could not be set up again ({why}); nothing was changed");
+                }
+                let (st2, secret) = (st.clone(), password(&get("password"))?);
+                st.hv.in_background(&key, "resetting VMs", move |tell| reset_pool(&st2, &p, secret, tell), move |r| act2.end(r))?;
+                background();
+                return Ok((String::new(), false));
+            }
+            "reset" => reset_pool(&st, &p, None, &|_, _| {})?,
+            "cd" => {
+                let on = get("no_cd") == "yes";
+                {
+                    let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+                    crate::pools::set_no_cd(&db, p.id, on)?;
+                }
+                if !on {
+                    "VMs added from now on have the template's CD drive. VMs there are stay as they are; add one on a VM's page.".to_string()
+                } else {
+                    let (mut taken, mut running, mut failed) = (0, Vec::new(), Vec::new());
+                    for (n, u) in &p.vms {
+                        let Ok(vm) = st.hv.get(u) else { continue };
+                        if vm.state.is_active() {
+                            if st.hv.details(u).is_ok_and(|d| d.disks.iter().any(|k| k.cdrom)) {
+                                running.push(vm.name);
+                            }
+                            continue;
+                        }
+                        match pool_cd(&st, p.id, u) {
+                            Ok(k) => taken += usize::from(k > 0),
+                            Err(e) => failed.push(format!("{}: {e:#}", p.vm_name(*n))),
+                        }
+                    }
+                    if !failed.is_empty() {
+                        anyhow::bail!("took the CD drive out of {}; not: {}", vms(taken), failed.join("; "));
+                    }
+                    let left = if running.is_empty() { String::new() } else { format!(" Running, so not changed: {}. Shut them down and save this again.", running.join(", ")) };
+                    format!("Took the CD drive out of {}; VMs added from now on have none.{left}", vms(taken))
+                }
+            }
+            "memory" => {
+                let (give_back, never_share) = (get("give_back") == "yes", get("never_share") == "yes");
+                {
+                    let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+                    crate::pools::set_memory(&db, p.id, give_back, never_share)?;
+                }
+                let (mut done, mut running, mut failed) = (0, 0, Vec::new());
+                for (n, u) in &p.vms {
+                    match pool_memory(&st, p.id, u) {
+                        Ok(()) => {
+                            done += 1;
+                            running += usize::from(st.hv.get(u).is_ok_and(|v| v.state.is_active()));
+                        }
+                        Err(e) => failed.push(format!("{}: {e:#}", p.vm_name(*n))),
                     }
                 }
-                if busy.is_empty() {
-                    format!("Reset {} to the template {}.", vms(n), p.template)
-                } else {
-                    format!("Reset {} to the template {}; skipped {} (not shut off).", vms(n), p.template, busy.join(", "))
+                if !failed.is_empty() {
+                    anyhow::bail!("changed {}; not: {}", vms(done), failed.join("; "));
                 }
+                let later = if running > 0 { format!(" {} that run take it at their next full start (shut down, then start).", vms(running)) } else { String::new() };
+                format!("Changed {}, and VMs added from now on get it too.{later}", vms(done))
+            }
+            "guest" => {
+                let i = GuestInput::from_map(&f);
+                let (g, _) = i.settings(&user)?;
+                let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+                let on = i.customize.is_some();
+                crate::customize::keep_for_pool(&db, p.id, on.then_some(&Settings { hostname: None, ..g }))?;
+                if on { "Saved. VMs get these settings when they are added or reset.".into() } else { "The pool's guests are not set up any more. VMs there are stay as they are until they are reset.".to_string() }
             }
             "size" => {
                 let count: u32 = get("count").parse().map_err(|_| anyhow::anyhow!("the number of VMs must be a whole number"))?;
                 let have = p.vms.len() as u32;
-                if count > have {
-                    let (made, err) = grow_pool(&st, &p.name, count, get("start") == "yes");
+                if count > have && settings.is_some() {
+                    if count > crate::pools::MAX_VMS {
+                        anyhow::bail!("a pool holds at most {} VMs", crate::pools::MAX_VMS);
+                    }
+                    grow_in_background(&st, &p.name, count, count - have, get("start") == "yes", password(&get("password"))?, move |r| act2.end(r))?;
+                    background();
+                    return Ok((String::new(), false));
+                } else if count > have {
+                    let (made, err) = grow_pool(&st, &p.name, count, get("start") == "yes", None, &|_, _| {});
                     if let Some(e) = err {
                         return Err(e.context(format!("made {made} of {}", vms((count - have) as usize))));
                     }
@@ -2446,13 +2940,15 @@ async fn pool_op(
         Ok((msg, false))
     })
     .await;
-    act.end(&r.as_ref().map(|(m, gone)| if *gone { "with its VMs and their disks".to_string() } else { m.clone() }));
+    if !later.load(std::sync::atomic::Ordering::Relaxed) {
+        act.end(&r.as_ref().map(|(m, gone)| if *gone { "with its VMs and their disks".to_string() } else { m.clone() }));
+    }
     let (notice, error) = match r {
         Ok((pool, true)) => return hx_redirect(&format!("/pools?deleted={}", urlencode(&pool))),
-        Ok((m, false)) => (Some(m), None),
+        Ok((m, false)) => (Some(m).filter(|m| !m.is_empty()), None),
         Err(e) => (None, Some(format!("{e:#}"))),
     };
-    match pool_body(&st, &s.user.username, &name, notice, error).await {
+    match pool_body(&st, &s.user, &name, notice, error).await {
         Ok(b) => render(b),
         Err(r) => r,
     }

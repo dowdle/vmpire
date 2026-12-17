@@ -274,7 +274,7 @@ user manages the VMs they create and may upload ISO images.
 What until now is done by hand on the host with `virt-sysprep`,
 `virt-customize` and `qemu-img`, from the web pages.
 
-1. **Helper service** (built; being tested). The web service has no access to the VMs' disks,
+1. **Helper service** (done, 0.6.0). The web service has no access to the VMs' disks,
    so a small separate service with the rights to them runs the tools.
    It takes only a VM, template or uploaded image and settings from a
    fixed list, never a path or command line, and only while the VM is shut off. Scripts
@@ -283,8 +283,7 @@ What until now is done by hand on the host with `virt-sysprep`,
    - The tools (`guestfs-tools`) are recommended by the packages, not required; without them the page says what to
      install.
 
-2. **Generalize while making a template** (Linux guests; built, being
-   tested): on by
+2. **Generalize while making a template** (Linux guests; done, 0.6.0): on by
    default, done to the template's copy of the disks, so a VM that is
    kept stays as it was. It clears the machine ID, SSH host keys,
    logs, DHCP leases and the rest of what `virt-sysprep` removes,
@@ -295,10 +294,10 @@ What until now is done by hand on the host with `virt-sysprep`,
      perhaps: an answer file (`unattend.xml`) filled in for each VM with
      its name and settings.
 
-3. **Customize a new VM made from a template** (Linux guests), before
+3. **Customize a new VM made from a template** (Linux guests; done, 0.6.0), before
    its first start: host name (the VM's name unless changed), time
    zone, a user's or root's password, SSH public keys, packages to
-   install, and, for administrators, files and scripts. For a pool,
+   install, and, for administrators, a script (which can write files). For a pool,
    the same settings for all its VMs, each with its own host name.
    The same for an existing VM while it is shut off.
    - The changes go into the VM's own overlay, never the template's
@@ -306,6 +305,8 @@ What until now is done by hand on the host with `virt-sysprep`,
      settings and applies them again, except passwords, which it does
      not store and asks for.
    - Passwords never appear on a command line.
+   - Packages are installed and scripts run inside the VM at its first
+     start, over its own network: the helper service has none.
 
 4. **VMs from disk images,** such as the cloud images of Fedora, Debian,
    Ubuntu and AlmaLinux: an installed system without running an
@@ -327,7 +328,8 @@ What until now is done by hand on the host with `virt-sysprep`,
      such VMs get SATA disks and an e1000e network card.
    - **To settle first:** whether cloud images get their settings from
      `virt-customize` or through cloud-init, which they all have and
-     which may otherwise undo or hold up the settings.
+     which may otherwise undo or hold up the settings. (Found so far:
+     Debian's cloud image has no network without cloud-init.)
 
 5. **Disk operations** on a VM's hardware page, run by the helper service
    of part 1, with their progress. Those that change a disk need the

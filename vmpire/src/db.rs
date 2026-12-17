@@ -159,6 +159,17 @@ const SCHEMA: &[&str] = &[
         tried_at INTEGER,
         error TEXT
     );",
+    // version 12: settings for the guests in VMs (customize.rs), as JSON
+    "CREATE TABLE guest_settings (
+        vm_uuid TEXT PRIMARY KEY,
+        settings TEXT NOT NULL
+    );
+    ALTER TABLE pools ADD COLUMN guest_settings TEXT;
+    -- how its VMs use the host's memory (NULL: as the template has it)
+    ALTER TABLE pools ADD COLUMN give_back INTEGER;
+    ALTER TABLE pools ADD COLUMN never_share INTEGER;",
+    // version 13: pools whose VMs have no CD drive
+    "ALTER TABLE pools ADD COLUMN no_cd INTEGER NOT NULL DEFAULT 0;",
 ];
 
 /// Opens (creating if needed) the database and brings its schema up to date.

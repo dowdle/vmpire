@@ -45,6 +45,10 @@ pub fn template_key(name: &str) -> String {
     format!("template:{}", name.to_lowercase())
 }
 
+pub fn pool_key(name: &str) -> String {
+    format!("pool:{}", name.to_lowercase())
+}
+
 /// Marks something busy until dropped.
 pub struct Busy<'a> {
     hv: &'a Hypervisor,
@@ -262,6 +266,33 @@ impl Hypervisor {
         if let Some(j) = self.jobs().0.get_mut(&key.to_ascii_lowercase()) {
             j.progress = Progress::Percent(n);
         }
+    }
+
+    /// Does long work on something in the background, which is busy until
+    /// then. `work` is given a way to tell how far it is; `done` is told
+    /// how it ended, as `job_result` is.
+    pub fn in_background(
+        self: &Arc<Self>,
+        key: &str,
+        what: &str,
+        work: impl FnOnce(&dyn Fn(&str, u64)) -> Result<String> + Send + 'static,
+        done: impl FnOnce(&std::result::Result<String, String>) + Send + 'static,
+    ) -> Result<()> {
+        self.begin(key, what, Progress::Percent(0))?;
+        let (hv, key) = (self.clone(), key.to_string());
+        std::thread::spawn(move || {
+            let tell = |what: &str, percent: u64| {
+                hv.set_job(&key, what);
+                hv.set_percent(&key, percent);
+            };
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&tell))).unwrap_or_else(|_| Err(anyhow!("internal error")));
+            let r = r.map_err(|e| format!("{e:#}"));
+            done(&r);
+            if let Some(j) = hv.jobs().0.get_mut(&key.to_ascii_lowercase()) {
+                j.result = Some(r);
+            }
+        });
+        Ok(())
     }
 
     /// The job a VM is busy with: what, and percent done.

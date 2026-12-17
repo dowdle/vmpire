@@ -1,0 +1,19 @@
+<div id="pool-vms" hx-get="/pools/{{ p|urlencode }}/rows?was={{ self.was() }}" hx-trigger="every 3s" hx-swap="outerHTML">
+  <p class="muted">{{ rows.len() }} VMs, {{ self.running() }} running.</p>
+  <table class="list">
+    <thead><tr><th class="num">No.</th><th>VM</th><th>State</th><th>CPUs</th><th>Memory</th><th></th></tr></thead>
+    <tbody>{% for r in rows %}
+      <tr>
+        <td class="num muted">{{ r.number }}</td>
+        {% if let Some(vm) = r.vm %}
+        <td><a href="/vms/{{ r.uuid }}"><strong>{{ r.name }}</strong></a></td>
+        <td><span class="badge {{ vm.state.class() }}">{{ vm.state.label() }}</span></td>
+        <td>{{ vm.vcpus }}</td><td>{{ vm.memory() }}</td>
+        <td class="actions">{% if vm.state.is_active() %}<a class="btn small" href="/vms/{{ r.uuid }}/console" target="_blank" rel="noopener">Console</a>{% endif %}</td>
+        {% else %}
+        <td><strong>{{ r.name }}</strong></td><td colspan="4" class="muted">missing: no longer defined in libvirt</td>
+        {% endif %}
+      </tr>
+    {% endfor %}</tbody>
+  </table>
+</div>

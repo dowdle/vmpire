@@ -109,6 +109,27 @@ pub fn of_vm(db: &Connection, uuid: &str) -> Result<Option<(String, u32)>> {
         .optional()?)
 }
 
+/// How a pool's VMs use the host's memory: (gives freed memory back, never
+/// shares it), None where they are as the template has it.
+pub fn memory(db: &Connection, pool_id: i64) -> Result<(Option<bool>, Option<bool>)> {
+    Ok(db.query_row("SELECT give_back, never_share FROM pools WHERE id = ?1", params![pool_id], |r| Ok((r.get(0)?, r.get(1)?)))?)
+}
+
+pub fn set_memory(db: &Connection, pool_id: i64, give_back: bool, never_share: bool) -> Result<()> {
+    db.execute("UPDATE pools SET give_back = ?2, never_share = ?3 WHERE id = ?1", params![pool_id, give_back, never_share])?;
+    Ok(())
+}
+
+/// Whether the pool's VMs have their CD drives taken out.
+pub fn no_cd(db: &Connection, pool_id: i64) -> Result<bool> {
+    Ok(db.query_row("SELECT no_cd FROM pools WHERE id = ?1", params![pool_id], |r| r.get(0))?)
+}
+
+pub fn set_no_cd(db: &Connection, pool_id: i64, on: bool) -> Result<()> {
+    db.execute("UPDATE pools SET no_cd = ?2 WHERE id = ?1", params![pool_id, on])?;
+    Ok(())
+}
+
 /// Pools made from a template.
 pub fn using_template(db: &Connection, template_id: i64) -> Result<Vec<String>> {
     let mut st = db.prepare("SELECT name FROM pools WHERE template_id = ?1 ORDER BY name")?;
@@ -184,6 +205,21 @@ pub fn revoke(db: &Connection, pool_id: i64, kind: Kind, name: &str) -> Result<S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn memory_settings() {
+        let db = crate::db::open_memory().unwrap();
+        db.execute_batch("INSERT INTO users (id, username, password_hash, level, created_at) VALUES (1, 'a', 'x', 'admin', 0);
+            INSERT INTO templates (id, name, os, domain_xml, disks, source_vm, created_by, created_at) VALUES (1, 't', 'linux', '<domain/>', '', 'v', 1, 0);").unwrap();
+        create(&db, "lab", 1, 1).unwrap();
+        let id = get(&db, "lab").unwrap().id;
+        assert_eq!(memory(&db, id).unwrap(), (None, None));
+        set_memory(&db, id, true, false).unwrap();
+        assert_eq!(memory(&db, id).unwrap(), (Some(true), Some(false)));
+        assert!(!no_cd(&db, id).unwrap());
+        set_no_cd(&db, id, true).unwrap();
+        assert!(no_cd(&db, id).unwrap());
+    }
     use crate::accounts::{Level, add_user, get_user};
 
     #[test]

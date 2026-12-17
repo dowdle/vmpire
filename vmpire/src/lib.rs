@@ -14,6 +14,7 @@ pub mod service_user;
 pub mod spec;
 pub mod guest;
 pub mod log;
+pub mod customize;
 pub mod dash;
 pub mod mail;
 pub mod memory;

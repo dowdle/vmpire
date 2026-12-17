@@ -1,35 +1,53 @@
-<div id="pool">
+<div id="pool"{% if job.is_some() %} hx-get="/pools/{{ pool.name|urlencode }}" hx-select="#pool" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
   {% let p = pool.name.as_str() %}
   {% if let Some(n) = notice %}<div class="notice ok">{{ n }}</div>{% endif %}
   {% if let Some(e) = error %}<div class="notice error">{{ e }}</div>{% endif %}
-  <p class="muted">Made from the template <strong>{{ pool.template }}</strong> on {{ pool.created() }}. {{ rows.len() }} VMs, {{ self.running() }} running.</p>
-  {{ self.bulk()|safe }}
-  <table class="list">
-    <thead><tr><th class="num">No.</th><th>VM</th><th>State</th><th>CPUs</th><th>Memory</th><th></th></tr></thead>
-    <tbody>{% for r in rows %}
-      <tr>
-        <td class="num muted">{{ r.number }}</td>
-        {% if let Some(vm) = r.vm %}
-        <td><a href="/vms/{{ r.uuid }}"><strong>{{ r.name }}</strong></a></td>
-        <td><span class="badge {{ vm.state.class() }}">{{ vm.state.label() }}</span></td>
-        <td>{{ vm.vcpus }}</td><td>{{ vm.memory() }}</td>
-        <td class="actions">{% if vm.state.is_active() %}<a class="btn small" href="/vms/{{ r.uuid }}/console" target="_blank" rel="noopener">Console</a>{% endif %}</td>
-        {% else %}
-        <td><strong>{{ r.name }}</strong></td><td colspan="4" class="muted">missing: no longer defined in libvirt</td>
-        {% endif %}
-      </tr>
-    {% endfor %}</tbody>
-  </table>
+  {% if let Some(j) = job %}<div class="notice info">Busy: {{ j.0 }} <progress max="100" value="{{ j.1 }}"></progress> {{ j.1 }}%. The pool can be changed when it is done.</div>{% endif %}
+  <p class="muted">Made from the template <strong>{{ pool.template }}</strong> on {{ pool.created() }}.</p>
+  {% if job.is_none() %}{{ self.bulk()|safe }}{% endif %}
+  {{ self.list_rows()|safe }}
   <section class="panel" id="pool-usage" hx-get="/pools/{{ p|urlencode }}/usage" hx-trigger="load" hx-swap="outerHTML"><h2>Use</h2><p class="muted">Looking…</p></section>
+  {% if job.is_none() %}
   <section class="panel">
     <h2>Size</h2>
     <form class="inline" hx-post="/pools/{{ p|urlencode }}/size" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="find button" hx-confirm="Change the number of VMs in {{ p }}? Shrinking deletes the highest-numbered VMs and their disks.">
       <label>VMs <input name="count" type="number" min="0" max="200" value="{{ rows.len() }}" required></label>
+      {% if let Some(u) = self.ask_for() %}<label>{{ u }}'s password in new ones <input name="password" type="password" autocomplete="new-password" maxlength="256"></label>{% endif %}
       <label class="check"><input type="checkbox" name="start" value="yes"> Start new ones</label>
       <button class="btn" type="submit">Set</button>
     </form>
     <p class="muted">Growing adds VMs with the lowest free numbers; shrinking deletes the highest-numbered ones, which must be shut off.</p>
   </section>
+  <section class="panel">
+    <h2>Memory</h2>
+    <form class="form" hx-post="/pools/{{ p|urlencode }}/memory" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="find button">
+      <label class="check"><input type="checkbox" name="give_back" value="yes"{% if give_back %} checked{% endif %}> Give memory they have freed back to the host</label>
+      <label class="check"><input type="checkbox" name="never_share" value="yes"{% if never_share %} checked{% endif %}> Never share their memory with other VMs (for sensitive data)</label>
+      <div><button class="btn" type="submit">Apply to all its VMs</button></div>
+    </form>
+    <p class="muted">For every VM of the pool, and those added later. Running VMs take it at their next full start: shut down, then start.</p>
+  </section>
+  <section class="panel">
+    <h2>CD drive</h2>
+    <form class="form" hx-post="/pools/{{ p|urlencode }}/cd" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="find button">
+      <label class="check"><input type="checkbox" name="no_cd" value="yes"{% if no_cd %} checked{% endif %}> No CD drive in its VMs</label>
+      <div><button class="btn" type="submit">Apply to all its VMs</button></div>
+    </form>
+    <p class="muted">Takes the CD drive out of its shut-off VMs and of VMs added later. ISO images are kept.{% if !cd_running.is_empty() %} Still with one, because they run: {{ cd_running.join(", ") }}.{% endif %}</p>
+  </section>
+  <section class="panel">
+    <h2>Guest settings</h2>
+    {% if let Some(why) = no_helper %}<p class="muted">To have VMpire set up the guests: {{ why }}.</p>{% else %}
+    <p class="muted">For VMs added from now on, and for every VM when it is reset to the template. VMs there are now do not change until then.</p>
+    <form class="form" hx-post="/pools/{{ p|urlencode }}/guest" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="find button">
+  <fieldset class="guest">
+    <label class="check"><input type="checkbox" name="customize" value="yes"{% if settings.is_some() %} checked{% endif %}> Set up the guests (Linux): each its own name as host name, and the settings below</label>
+    <div class="more">{{ guest|safe }}</div>
+  </fieldset>
+      <div><button class="btn" type="submit">Save</button></div>
+    </form>{% endif %}
+  </section>
+  {% endif %}
   <section class="panel">
     <h2>Access</h2>
     <p class="muted">A role on the pool is that role on each of its VMs. Single VMs can also be assigned on their own pages.</p>
@@ -52,8 +70,8 @@
       <button class="btn" type="submit">Assign</button>
     </form>{% endif %}
   </section>
-  <form class="danger-zone" hx-post="/pools/{{ p|urlencode }}/delete" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="find button" hx-confirm="Delete the pool {{ p }}, all {{ rows.len() }} of its VMs and their disks? This cannot be undone.">
+  {% if job.is_none() %}<form class="danger-zone" hx-post="/pools/{{ p|urlencode }}/delete" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="find button" hx-confirm="Delete the pool {{ p }}, all {{ rows.len() }} of its VMs and their disks? This cannot be undone.">
       <span>Delete the pool with all its VMs and their disks (they must be shut off).</span>
       <button class="btn danger" type="submit">Delete pool</button>
-  </form>
+  </form>{% endif %}
 </div>

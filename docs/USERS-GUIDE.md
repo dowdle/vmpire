@@ -2,7 +2,7 @@
 
 # VMpire User's Guide
 
-Version 0.5.0 · December 2026
+Version 0.6.0 · December 2026
 
 VMpire is free software under the GNU General Public License, version 3
 or later.
@@ -143,8 +143,8 @@ remote desktops they use Entanglement's web page or its client (see
 
 | System | Package | Tested |
 |---|---|---|
-| **Fedora** | `vmpire-0.5.0-1.fc45.x86_64.rpm` | Fedora 45 |
-| **Enterprise Linux 10** (RHEL 10, AlmaLinux 10, Rocky Linux 10) | `vmpire-0.5.0-1.el10.x86_64.rpm` | AlmaLinux 10.3 |
+| **Fedora** | `vmpire-0.6.0-1.fc45.x86_64.rpm` | Fedora 45 |
+| **Enterprise Linux 10** (RHEL 10, AlmaLinux 10, Rocky Linux 10) | `vmpire-0.6.0-1.el10.x86_64.rpm` | AlmaLinux 10.3 |
 
 Enterprise Linux 10 needs **EPEL** for noVNC. Enterprise Linux 9,
 Debian and Ubuntu are not supported as hosts (0.3.0 was the last release
@@ -164,14 +164,14 @@ host, with `sudo`.
 **Fedora:**
 
 ```
-sudo dnf install ./vmpire-0.5.0-1.fc45.x86_64.rpm
+sudo dnf install ./vmpire-0.6.0-1.fc45.x86_64.rpm
 ```
 
 **Enterprise Linux 10** (turn on EPEL first, for noVNC):
 
 ```
 sudo dnf install epel-release
-sudo dnf install ./vmpire-0.5.0-1.el10.x86_64.rpm
+sudo dnf install ./vmpire-0.6.0-1.el10.x86_64.rpm
 ```
 
 The package manager installs libvirt, QEMU, OVMF, swtpm and noVNC with
@@ -968,7 +968,8 @@ and VMs.
 
 It asks for the account's password once and uses it for all the VMs. Names
 of single VMs work in place of the pool's. `status` tells what each VM is
-doing.
+doing, or, after the end, how it went: how many things it did and how many
+went wrong.
 
 **The VMs need** Python 3, an SSH server that lets the account log in (not
 root), and a network the host can reach: not a user-mode (passt) one.
@@ -982,7 +983,8 @@ Firefox and LibreOffice are used where they are installed.
 
 Good to know:
 
-- It stops by itself when the time is over, and deletes its files.
+- It stops by itself when the time is over, and deletes its files, except
+  a small log that the next start or `stop` removes.
 - There are no windows: nothing shows on the VMs' desktops or consoles,
   and **Who is on it** stays empty.
 - Nothing goes to the internet unless `--web` says so.
@@ -1099,6 +1101,45 @@ demonstrations.
 
 A template cannot be deleted while VMs use it.
 
+**Setting up the guest.** Tick **Set up the guest before its first start**
+to give a Linux VM what makes it its own, without logging in to it:
+
+| Setting | What it does |
+|---|---|
+| Host name | The VM's name, unless you type another. Characters that host names cannot have become hyphens: `web_1` becomes `web-1`. |
+| Time zone | Such as `Europe/London`. |
+| User in the guest | Whose password and SSH keys are set: `root`, or a user the template has. |
+| New password | For that user. VMpire does not keep it. |
+| SSH public keys | Added to those the user has, one on a line. |
+| Packages to install | Their names in the guest's distribution. Installed when the VM first starts, over its own network. |
+| Script to run | Administrators only. Runs once as root inside the VM at its first start, after the packages; without a `#!` line, with `sh`. It can also write files. |
+
+Leave empty what should stay as the template has it. This takes some
+seconds more. If it fails, the form says why and no VM is made.
+
+Packages and the script take a while after the VM has started, and need
+systemd in the guest. If the packages cannot be installed, because the VM
+has no network yet, it tries again for a few minutes and then at the next
+start. To follow it, inside the VM: `journalctl -u vmpire-first-start`.
+
+VMpire keeps these settings, except the password, and applies them again
+after **Reset to template**. If a password was set, there is a field for it
+beside that button; left empty, the user has the template's password.
+VMpire stores the script as you typed it, so do not put passwords in it.
+
+**Guest settings** on a shut-off VM's page shows them and changes them
+later. It works for any Linux VM whose disks are in VMpire's storage, also
+one not made from a template. Packages already given are not installed
+again, and a script runs again only when its text is changed. **Forget the
+settings** leaves the guest as it is, and a reset then gives the template's
+state alone.
+
+![Guest settings on a shut-off VM's page](images/vm-guest-settings.png)
+
+All of this needs `guestfs-tools` on the host, like generalizing, with the
+same limits ([section 6.2](#62-making-a-template)). Windows guests are not
+set up this way.
+
 ### 6.4 Changing a template
 
 A template's images are never changed, because its clones read from them.
@@ -1147,11 +1188,32 @@ The pool's page controls all its VMs together:
 - **Size:** growing adds VMs with the lowest free numbers (filling gaps);
   shrinking deletes the highest-numbered ones with their disks (they must
   be shut off).
+- **Memory:** **Give memory they have freed back to the host** and **Never
+  share their memory with other VMs**
+  ([section 5.16](#516-sharing-memory-between-vms)) for all its VMs at
+  once, and for those added later. Running VMs take it at their next full
+  start: shut down, then start; a restart from inside is not enough.
+- **CD drive:** **No CD drive in its VMs** takes the drive out of the
+  shut-off VMs and of those added later (ISO images are kept). Running VMs
+  keep theirs: shut them down and click the button again. Unticked, VMs
+  added later have the template's drive; one VM gets one back with **Add
+  CD drive** on its page.
+- **Guest settings:** what each VM's guest is given before its first start
+  ([section 6.3](#63-vms-from-a-template-clones)); they can be chosen when
+  the pool is made, too. Every VM gets its own name as its host name
+  (`lab-01`). A change here is for VMs added from then on, and for the
+  others when they are reset. With **Ask for this user's password each
+  time**, there is a field for it beside **Reset all to template** and
+  under Size. Settings given to one VM on its own page last until it is
+  reset.
 - **Access:** a role on the pool is that role on each of its VMs. Here
   the group `class` uses every VM in `lab`. Single pool VMs can still be
   assigned on their own pages.
 - **Delete pool** deletes the pool with all its VMs and their disks (all
   shut off).
+
+Setting up guests takes some seconds for each VM. The page shows how far it
+is; you can leave it meanwhile.
 
 ### 6.6 Example: a classroom
 
@@ -1423,7 +1485,8 @@ libvirt's own XML: the template a clone came from).
 
 **VMpire's database** (`/var/lib/vmpire/vmpire.db`, SQLite) holds only
 what libvirt does not: accounts (with Argon2 password hashes), login
-sessions, groups, roles on VMs and pools, templates and pools.
+sessions, groups, roles on VMs and pools, templates and pools, and the
+settings for guests, without their passwords.
 
 ### 11.2 A click, from browser to VM
 
@@ -1523,4 +1586,6 @@ and only while someone looks at the dashboard or a pool.
   list of requests from vmpired, on images it looks up itself, never a path
   or a command. The tools that open a guest's disks (`guestfs-tools`) run
   in a small VM, as an account without rights (`vmpire-tools`) that owns
-  only those images while it works on them.
+  only those images while it works on them. Passwords for guests go to it in
+  the request, never on a command line, and are not stored or logged. It has
+  no network: packages are installed by the VM itself.

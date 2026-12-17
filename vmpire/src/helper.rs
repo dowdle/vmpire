@@ -9,8 +9,9 @@
 //! run as an account of their own without rights, vmpire-tools, which owns
 //! just the images being worked on for as long as that takes.
 
-use crate::hv::{Hypervisor, err};
-use crate::storage::is_templates_pool;
+use crate::customize::{self, Settings};
+use crate::hv::{Hypervisor, err, summary};
+use crate::storage::{is_images_pool, is_templates_pool};
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -36,7 +37,7 @@ const LIMIT: Duration = Duration::from_secs(30 * 60);
 /// The service ends after this long without a request.
 const IDLE: Duration = Duration::from_secs(120);
 /// The longest request, in bytes.
-const REQUEST: u64 = 64 * 1024;
+const REQUEST: u64 = 512 * 1024;
 
 /// An image in a libvirt storage pool.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -92,6 +93,28 @@ pub enum Request {
     /// Clears a new template's identity. Its images, in the order of the
     /// VM's disks: complete ones, which nothing uses yet.
     Generalize { images: Vec<Image>, keep: Vec<Keep> },
+    /// Puts settings on the disks of a shut-off VM.
+    Customize { vm: String, settings: Box<Settings>, password: Option<Secret> },
+}
+
+impl Request {
+    /// For the journal: not what may be secret.
+    fn label(&self) -> String {
+        match self {
+            Request::Generalize { images, keep } => format!("generalize {images:?}, keep {keep:?}"),
+            Request::Customize { vm, settings, .. } => format!("customize the VM {vm}: {}", settings.label()),
+        }
+    }
+}
+
+/// A password: never shown, not even by {:?}.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Secret(pub String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("(secret)")
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -191,6 +214,16 @@ impl Service {
                 }
                 return Err(e).context("waiting for requests");
             }
+            // An upgrade replaced this program: what was asked is done, and
+            // what is asked now waits for the new one, which systemd starts
+            // as soon as this one is gone.
+            if n > 0 && replaced() {
+                while std::sync::Arc::strong_count(&me) > 1 {
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                eprintln!("vmpire-helper: a new version was installed; it takes over");
+                return Ok(());
+            }
             if n == 0 {
                 // (a request being served holds another reference)
                 if std::sync::Arc::strong_count(&me) == 1 {
@@ -214,7 +247,7 @@ impl Service {
             }
         };
         let r = self.request(&mut s).and_then(|r| {
-            eprintln!("vmpire-helper: {r:?}");
+            eprintln!("vmpire-helper: {}", r.label());
             self.run(&r, &|t| tell(&Reply::Step(t.into())))
         });
         tell(&match r {
@@ -247,6 +280,7 @@ impl Service {
         }).unwrap_or_else(|p| p.into_inner());
         match r {
             Request::Generalize { images, keep } => self.generalize(images, keep, step),
+            Request::Customize { vm, settings, password } => self.customize(vm, settings, password.as_ref(), step),
         }
     }
 
@@ -273,6 +307,104 @@ impl Service {
         disks(&mut c);
         work.run(c, step)?;
         Ok("generalized".into())
+    }
+
+    fn customize(&self, vm: &str, s: &Settings, password: Option<&Secret>, step: &dyn Fn(&str)) -> Result<String> {
+        s.check()?;
+        if let Some(p) = password {
+            customize::check_password(&p.0)?;
+        }
+        if s.set_password != password.is_some() || s.is_empty() {
+            bail!("the settings are not complete");
+        }
+        let paths = self.vm_images(vm)?;
+        let work = Work::new(self.tools)?;
+        let _lent = paths.iter().map(|p| Lent::new(p, self.tools)).collect::<Result<Vec<_>>>()?;
+        step("setting up the guest");
+        let mut c = work.tool(CUSTOMIZE);
+        c.args(["--no-logfile", "--format", "qcow2"]);
+        for p in &paths {
+            c.arg("-a").arg(p);
+        }
+        c.arg("--run").arg(work.file("check", &customize::checks(s))?);
+        if let Some(h) = &s.hostname {
+            c.args(["--hostname", h]);
+        }
+        if let Some(z) = &s.timezone {
+            c.args(["--timezone", z]);
+        }
+        let file = |name: &str, text: &str| -> Result<String> { Ok(work.file(name, text)?.display().to_string()) };
+        if !s.ssh_keys.is_empty() {
+            c.arg("--ssh-inject").arg(format!("{}:file:{}", s.user, file("keys", &(s.ssh_keys.join("\n") + "\n"))?));
+        }
+        if s.at_first_start() {
+            c.args(["--mkdir", "/var/lib/vmpire"]);
+            let mut put = |name: &str, text: &str| -> Result<()> {
+                c.arg("--upload").arg(format!("{}:/var/lib/vmpire/{name}", file(name, text)?));
+                Ok(())
+            };
+            put("unit", customize::FIRST_START_UNIT)?;
+            put("first-start", customize::FIRST_START)?;
+            if !s.packages.is_empty() {
+                put("new-packages", &(s.packages.join("\n") + "\n"))?;
+            }
+            if let Some(t) = &s.script {
+                put("script", &customize::script_text(t))?;
+            }
+        }
+        c.arg("--run").arg(work.file("finish", &customize::finish(s))?);
+        if let Some(p) = password {
+            // (in a file: command lines can be seen by others)
+            c.arg("--password").arg(format!("{}:file:{}", s.user, file("password", &format!("{}\n", p.0))?));
+        }
+        work.run(c, step)?;
+        Ok("set up".into())
+    }
+
+    /// The disks of a shut-off VM: qcow2 images in VMpire's storage, alone
+    /// or on a template's, that no other VM has.
+    fn vm_images(&self, uuid: &str) -> Result<Vec<PathBuf>> {
+        self.hv.with(|c| {
+            let d = c.lookup_domain_by_uuid_string(uuid).map_err(|_| anyhow!("no such VM"))?;
+            let sum = summary(&d)?;
+            if sum.state.is_active() {
+                bail!("{} is {}; shut it down first", sum.name, sum.state.label());
+            }
+            let xml = d.xml_desc(sys::VIR_DOMAIN_XML_INACTIVE).map_err(err)?;
+            if crate::templates::os_kind(&xml).starts_with("windows") {
+                bail!("only Linux guests can be set up this way");
+            }
+            let pool_of = |v: &virt::storage_vol::StorageVol| v.lookup_storage_pool().and_then(|p| p.name());
+            let mut paths = Vec::new();
+            for (target, file) in crate::templates::vm_disks(&xml)? {
+                let v = c.lookup_storage_vol_by_path(&file).map_err(|_| anyhow!("the disk {target} is not in VMpire's storage"))?;
+                if !pool_of(&v).is_ok_and(|p| is_images_pool(&p)) {
+                    bail!("the disk {target} is not in VMpire's storage");
+                }
+                let vx = v.xml_desc(0).map_err(err)?;
+                if let Some(b) = crate::templates::backing_path(&vx) {
+                    let base = c.lookup_storage_vol_by_path(&b).map_err(|_| anyhow!("the image {target} is based on is missing"))?;
+                    if !pool_of(&base).is_ok_and(|p| is_templates_pool(&p)) {
+                        bail!("the disk {target} is based on an image that is not a template's");
+                    }
+                    alone(&base.xml_desc(0).map_err(err)?)?;
+                } else {
+                    alone(&vx).with_context(|| format!("the disk {target}"))?;
+                }
+                paths.push(PathBuf::from(file));
+            }
+            let me = d.uuid_string().map_err(err)?;
+            for o in c.list_all_domains(0).map_err(err)? {
+                if o.uuid_string().is_ok_and(|u| u == me) {
+                    continue;
+                }
+                let has = |x: &str| paths.iter().any(|p| names(x, &p.to_string_lossy()));
+                if o.xml_desc(sys::VIR_DOMAIN_XML_INACTIVE).is_ok_and(|x| has(&x)) || o.xml_desc(0).is_ok_and(|x| has(&x)) {
+                    bail!("a disk of {} is also the VM {}'s", sum.name, o.name().unwrap_or_default());
+                }
+            }
+            Ok(paths)
+        })
     }
 
     /// The files of images that are a new template's: in a template pool,
@@ -315,6 +447,12 @@ impl Service {
             Ok(paths)
         })
     }
+}
+
+/// Whether this program's file is gone, as when a package upgrade puts a
+/// new one in its place.
+fn replaced() -> bool {
+    std::fs::read_link("/proc/self/exe").is_ok_and(|p| p.to_string_lossy().ends_with(" (deleted)"))
 }
 
 /// Whether a definition of a VM or volume names a file.
@@ -454,6 +592,17 @@ impl Work {
         c
     }
 
+    /// A file for a tool to read, which nobody else can.
+    fn file(&self, name: &str, text: &str) -> Result<PathBuf> {
+        let p = self.dir.join(name);
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&p)?;
+        f.write_all(text.as_bytes())?;
+        if let Some((u, g)) = self.tools {
+            std::os::unix::fs::fchown(&f, Some(u), Some(g))?;
+        }
+        Ok(p)
+    }
+
     fn run(&self, mut c: Command, step: &dyn Fn(&str)) -> Result<()> {
         let name = Path::new(c.get_program()).file_name().unwrap_or_default().to_string_lossy().into_owned();
         let mut child = c.spawn().with_context(|| format!("cannot run {name} (install guestfs-tools)"))?;
@@ -472,14 +621,17 @@ impl Work {
             }
             false
         });
+        let mut errors_out = Vec::new();
         if let Some(o) = child.stdout.take() {
-            last_lines(o, |l| {
+            let said = last_lines(o, |l| {
                 if let Some(s) = performing(l) {
                     step(s);
                 }
             });
+            errors_out.extend(said.into_iter().filter(|l| l.starts_with(customize::MARK)));
         }
-        let errors = errors.and_then(|t| t.join().ok()).unwrap_or_default();
+        errors_out.extend(errors.and_then(|t| t.join().ok()).unwrap_or_default());
+        let errors = errors_out;
         *done.lock().unwrap_or_else(|p| p.into_inner()) = true;
         let stopped = watch.join().unwrap_or(false);
         let status = child.wait()?;
@@ -563,6 +715,9 @@ fn last_lines(r: impl Read, mut each: impl FnMut(&str)) -> Vec<String> {
 /// A tool's failure, in a sentence.
 fn explain(name: &str, errors: &[String]) -> String {
     let all = errors.join(" ");
+    if let Some(l) = errors.iter().find_map(|l| l.strip_prefix(customize::MARK)) {
+        return l.into();
+    }
     if all.contains("no operating systems were found") {
         return "no operating system was found on its disks (is one installed, or are they encrypted?)".into();
     }
@@ -604,6 +759,24 @@ mod tests {
         for bad in [r#"{"generalize":{"images":[],"keep":["--script"]}}"#, r#"{"run":"x"}"#, r#"{"generalize":{"images":[],"keep":[],"path":"/x"}}"#, "x"] {
             assert!(serde_json::from_str::<Request>(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn passwords_are_not_shown() {
+        let settings = Settings { user: "ann".into(), set_password: true, script: Some("token=abc".into()), ..Default::default() };
+        let r = Request::Customize { vm: "u".into(), settings: Box::new(settings), password: Some(Secret("hunter2".into())) };
+        assert!(!format!("{r:?}").contains("hunter2"));
+        assert_eq!(r.label(), "customize the VM u: password, script");
+        let t = serde_json::to_string(&r).unwrap();
+        assert!(t.contains("hunter2") && !t.contains('\n'));
+        assert_eq!(serde_json::from_str::<Request>(&t).unwrap(), r);
+        let said: Vec<String> = vec!["VMpire: there is no user ann in the guest".into(), "virt-customize: error: check: command exited with an error".into()];
+        assert_eq!(explain("virt-customize", &said), "there is no user ann in the guest");
+    }
+
+    #[test]
+    fn not_replaced() {
+        assert!(!replaced());
     }
 
     #[test]

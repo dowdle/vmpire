@@ -20,12 +20,12 @@ PDF on the releases page) covers everything, with screenshots.
 
 Fedora:
 
-    sudo dnf install ./vmpire-0.5.0-1.fc45.x86_64.rpm
+    sudo dnf install ./vmpire-0.6.0-1.fc45.x86_64.rpm
 
 Enterprise Linux 10 (EPEL first, for noVNC):
 
     sudo dnf install epel-release
-    sudo dnf install ./vmpire-0.5.0-1.el10.x86_64.rpm
+    sudo dnf install ./vmpire-0.6.0-1.el10.x86_64.rpm
 
 The package creates the `vmpire` account and adds it to the `libvirt`
 group, which is what allows it to manage VMs.

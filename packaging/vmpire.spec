@@ -3,7 +3,7 @@
 # packaging/build-rpm.sh makes both and runs rpmbuild.
 
 Name:           vmpire
-Version:        0.5.0
+Version:        0.6.0
 Release:        1%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
@@ -95,6 +95,18 @@ systemctl try-restart virtqemud.service libvirtd.service >/dev/null 2>&1 || :
 %systemd_postun_with_restart vmpired.service
 %systemd_postun vmpire-helper.socket vmpire-helper.service
 
+%posttrans
+# A helper from before 0.6.0 does not hand over to a new version by
+# itself, and would refuse what the new web service asks. It is stopped
+# here unless it is working (its tools are its child processes); the next
+# request starts the new one.
+if [ -d /run/systemd/system ] && systemctl -q is-active vmpire-helper.service 2>/dev/null; then
+    pid=$(systemctl show -p MainPID --value vmpire-helper.service 2>/dev/null)
+    if [ -n "$pid" ] && [ "$pid" != 0 ] && ! grep -qs "^PPid:[[:space:]]*$pid\$" /proc/[0-9]*/status; then
+        systemctl stop vmpire-helper.service >/dev/null 2>&1 || :
+    fi
+fi
+
 %files
 %license LICENSE vmpire/assets/htmx-LICENSE
 %doc README.md
@@ -118,6 +130,20 @@ systemctl try-restart virtqemud.service libvirtd.service >/dev/null 2>&1 || :
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
+* Thu Dec 17 2026 VMpire developers - 0.6.0-1
+- Memory sharing: the dashboard shows what KSM saves; a VM can be left out
+  of merging, and gives memory it has freed back to the host (on for new
+  VMs). Pools set both for all their VMs.
+- vmpire-simulate-use stands in for people using a pool's VMs.
+- vmpire-helper, a service started when needed, works on the disks of
+  shut-off VMs with guestfs-tools, as an account without rights.
+- Making a template generalizes the copy of a Linux guest (machine ID, SSH
+  host keys, logs and the like), also on Btrfs on AlmaLinux hosts.
+- Guest settings for Linux VMs made from a template, for pools and for
+  shut-off VMs: host name, time zone, a password, SSH keys, packages and a
+  script run at the first start. Kept and applied again after a reset.
+- Pools can take the CD drive out of their VMs.
+
 * Tue Dec 15 2026 VMpire developers - 0.5.0-1
 - A dashboard for administrators: the host, its VMs, pools and storage, with
   graphs of the last hour, day and month. VM and pool pages show the same

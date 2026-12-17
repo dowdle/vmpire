@@ -121,8 +121,18 @@ def inside(a):
     what = a.what.removeprefix("inside-")
     pid = running()
     if what == "status":
-        last = open(LOG).read().splitlines()[-1:] if pid and os.path.exists(LOG) else []
-        print(f"running; {last[0] if last else 'starting'}" if pid else "not running")
+        lines = open(LOG).read().splitlines() if os.path.exists(LOG) else []
+        did = [l for l in lines if re.match(r"[\d:]{8} \w", l)]
+        wrong = [l for l in did if ": " in l]
+        if pid:
+            print(f"running; {did[-1] if did else 'starting'}")
+        elif lines:
+            # (the log is kept when a run ends, until the next start or stop)
+            how = "finished" if lines[-1].endswith(" end") else "ended early"
+            at = time.strftime("%b %d %H:%M", time.localtime(os.path.getmtime(LOG)))
+            print(f"{how} {at}; did {len(did) - len(wrong) - (how == 'finished')} things, {len(wrong)} went wrong" + (f", the last: {wrong[-1]}" if wrong else ""))
+        else:
+            print("not running")
     elif what == "stop":
         if pid:
             os.kill(pid, signal.SIGTERM)
@@ -286,11 +296,15 @@ def run(a):
     """The simulation itself: the leader of its own process group."""
     os.nice(5)
 
-    def end(*_):
+    def end(*stopped):
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         os.killpg(0, signal.SIGTERM)
         time.sleep(3)
-        shutil.rmtree(HOME, ignore_errors=True)
+        for f in glob.glob(HOME + "/*"):
+            if f != LOG:
+                shutil.rmtree(f, ignore_errors=True) if os.path.isdir(f) else os.unlink(f)
+        if not stopped:
+            say("end")
         os._exit(0)
 
     people = LEVELS[a.level][2] or max(1, (os.cpu_count() or 1))

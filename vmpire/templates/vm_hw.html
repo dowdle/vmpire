@@ -16,6 +16,7 @@
     </dl>
     {% if d.template.is_some() && manage %}
     <form class="inline" hx-post="/vms/{{ u }}/hw/reset" hx-target="#vm-hw" hx-swap="outerHTML" hx-disabled-elt="find button" hx-confirm="Reset {{ d.summary.name }} to its template? Everything changed on its template disks since it was made is lost.">
+      {% if let Some(a) = ask_for %}<label>{{ a }}'s password after the reset <input name="password" type="password" autocomplete="new-password" maxlength="256"></label>{% endif %}
       <button class="btn danger" type="submit"{% if !off %} disabled title="Shut the VM down first"{% endif %}>Reset to template</button>
       <small class="muted">Throws away all changes to its template disks; disks added later are kept.</small>
     </form>
@@ -137,4 +138,19 @@
     </div>
     {% endif %}
   </section>
+
+  {% if manage %}{% if let Some(g) = guest %}
+  <section class="panel">
+    <h2>Guest settings</h2>
+    {% if let Some(why) = no_helper %}<p class="muted">To have VMpire set the guest's host name, password, SSH keys and more: {{ why }}.</p>
+    {% else if !off %}<p class="muted">Host name, time zone, a password, SSH keys and packages can be set here while the VM is shut off (Linux).</p>
+    {% else %}
+    <p class="muted">Written to the VM's disks now (Linux guests).{% if d.template.is_some() %} VMpire keeps the settings, except the password, and applies them again after a reset to the template.{% endif %}</p>
+    <form class="form" hx-post="/vms/{{ u }}/hw/customize" hx-target="#vm-hw" hx-swap="outerHTML" hx-disabled-elt="find button">
+      {{ g|safe }}
+      <div class="bulk"><button class="btn" type="submit">Set up the guest</button>
+      {% if kept && d.template.is_some() %}<button class="btn" type="button" hx-post="/vms/{{ u }}/hw/customize-forget" hx-target="#vm-hw" hx-swap="outerHTML" hx-confirm="Forget the settings? The guest stays as it is; after a reset it is as the template was.">Forget the settings</button>{% endif %}</div>
+    </form>{% endif %}
+  </section>
+  {% endif %}{% endif %}
 </div>

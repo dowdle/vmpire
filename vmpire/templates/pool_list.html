@@ -25,6 +25,12 @@
       <label>VMs <input name="count" type="number" min="1" max="200" value="5" required></label>
     </div>
     {% if storages.len() > 1 %}<label>Keep the VMs' disks in <select name="storage">{% for l in storages %}<option value="{{ l.0 }}">{{ l.1 }}</option>{% endfor %}</select></label>{% endif %}
+    {% if let Some(why) = no_helper %}<small class="muted">To set the guests' host names, passwords, SSH keys and more here: {{ why }}.</small>
+    {% else %}<fieldset class="guest">
+    <label class="check"><input type="checkbox" name="customize" value="yes"> Set up the guests before their first start (Linux): each its own name as host name, and the settings below</label>
+    <div class="more">{{ guest|safe }}</div>
+  </fieldset>
+    {% endif %}
     <label class="check"><input type="checkbox" name="start" value="yes"> Start them after creating</label>
     <div><button class="btn primary" type="submit">Create pool</button></div>
   </form>{% endif %}

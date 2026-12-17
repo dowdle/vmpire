@@ -276,6 +276,7 @@ pub fn forget_vm(db: &Connection, uuid: &str) -> Result<()> {
     db.execute("DELETE FROM vm_group_access WHERE vm_uuid = ?1", params![key(uuid)])?;
     crate::pools::forget_vm(db, uuid)?;
     crate::desktop::forget_vm(db, uuid)?;
+    crate::customize::keep_for_vm(db, uuid, None)?;
     Ok(())
 }
 

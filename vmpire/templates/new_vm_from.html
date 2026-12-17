@@ -9,8 +9,14 @@
       <small>See the <a href="/templates">Templates</a> page.</small></label>
   </div>
   {% if storages.len() > 1 %}<label>Keep its disks in <select name="storage">{% for l in storages %}<option value="{{ l.0 }}"{% if l.0 == *storage %} selected{% endif %}>{{ l.1 }}</option>{% endfor %}</select></label>{% endif %}
+  {% if let Some(why) = no_helper %}<small class="muted">To set the guest's host name, password, SSH keys and more here: {{ why }}.</small>
+  {% else %}<fieldset class="guest">
+    <label class="check"><input type="checkbox" name="customize" value="yes"{% if customize %} checked{% endif %}> Set up the guest before its first start (Linux): host name, password, SSH keys and more</label>
+    <div class="more">{{ guest|safe }}</div>
+  </fieldset>
+  {% endif %}
   <label class="check"><input type="checkbox" name="start" value="yes"{% if start %} checked{% endif %}> Start it after creating</label>
   <div><button class="btn primary" type="submit">Create VM from template</button></div>
-  <small class="muted">Ready in a moment: the VM shares the template's disks and stores only its own changes.</small>
+  <small class="muted">Ready in a moment: the VM shares the template's disks and stores only its own changes. Setting up the guest takes some seconds more.</small>
 </form>
 <h2 class="or">Or install a new one</h2>

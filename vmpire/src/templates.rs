@@ -184,7 +184,7 @@ pub fn template_xml(xml: &str, name: &str, bases: &[(String, String)]) -> Result
 }
 
 /// The image a volume is an overlay on, from its description.
-fn backing_path(vol_xml: &str) -> Option<String> {
+pub(crate) fn backing_path(vol_xml: &str) -> Option<String> {
     let doc = Document::parse(vol_xml).ok()?;
     doc.descendants()
         .find(|n| n.has_tag_name("backingStore"))
@@ -194,7 +194,7 @@ fn backing_path(vol_xml: &str) -> Option<String> {
 }
 
 /// The disks of a VM: (target, source file).
-fn vm_disks(xml: &str) -> Result<Vec<(String, String)>> {
+pub(crate) fn vm_disks(xml: &str) -> Result<Vec<(String, String)>> {
     let doc = Document::parse(xml)?;
     let mut out = Vec::new();
     for n in devices(&doc)?.children().filter(|n| is(n, "disk") && n.attribute("device") == Some("disk")) {
