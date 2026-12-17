@@ -2,7 +2,7 @@
 
 # VMpire User's Guide
 
-Version 0.6.0 · December 2026
+Version 0.6.1 · December 2026
 
 VMpire is free software under the GNU General Public License, version 3
 or later.
@@ -143,8 +143,8 @@ remote desktops they use Entanglement's web page or its client (see
 
 | System | Package | Tested |
 |---|---|---|
-| **Fedora** | `vmpire-0.6.0-2.fc45.x86_64.rpm` | Fedora 45 |
-| **Enterprise Linux 10** (RHEL 10, AlmaLinux 10, Rocky Linux 10) | `vmpire-0.6.0-2.el10.x86_64.rpm` | AlmaLinux 10.3 |
+| **Fedora** | `vmpire-0.6.1-1.fc45.x86_64.rpm` | Fedora 45 |
+| **Enterprise Linux 10** (RHEL 10, AlmaLinux 10, Rocky Linux 10) | `vmpire-0.6.1-1.el10.x86_64.rpm` | AlmaLinux 10.3 |
 
 Enterprise Linux 10 needs **EPEL** for noVNC. Enterprise Linux 9,
 Debian and Ubuntu are not supported as hosts (0.3.0 was the last release
@@ -164,19 +164,23 @@ host, with `sudo`.
 **Fedora:**
 
 ```
-sudo dnf install ./vmpire-0.6.0-2.fc45.x86_64.rpm
+sudo dnf install ./vmpire-0.6.1-1.fc45.x86_64.rpm
 ```
 
 **Enterprise Linux 10** (turn on EPEL first, for noVNC):
 
 ```
 sudo dnf install epel-release
-sudo dnf install ./vmpire-0.6.0-2.el10.x86_64.rpm
+sudo dnf install ./vmpire-0.6.1-1.el10.x86_64.rpm
 ```
 
 The package manager installs libvirt, QEMU, OVMF, swtpm and noVNC with
 it. The package creates the `vmpire` account, which the service runs as,
 and puts it in the `libvirt` group, which lets it manage VMs.
+
+The commands it installs have man pages: `man vmpire-admin`, `man vmpired`,
+`man vmpire-helper`, `man vmpire-simulate-use`, and `man vmpire.conf` for
+the settings.
 
 ### 2.2 Make sure libvirt runs
 

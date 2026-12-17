@@ -23,12 +23,12 @@ file has `man vmpire.conf`.
 
 Fedora:
 
-    sudo dnf install ./vmpire-0.6.0-2.fc45.x86_64.rpm
+    sudo dnf install ./vmpire-0.6.1-1.fc45.x86_64.rpm
 
 Enterprise Linux 10 (EPEL first, for noVNC):
 
     sudo dnf install epel-release
-    sudo dnf install ./vmpire-0.6.0-2.el10.x86_64.rpm
+    sudo dnf install ./vmpire-0.6.1-1.el10.x86_64.rpm
 
 The package creates the `vmpire` account and adds it to the `libvirt`
 group, which is what allows it to manage VMs.

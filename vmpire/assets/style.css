@@ -157,9 +157,11 @@ h2.or { font-size: 15px; color: var(--muted); font-weight: 600; margin: 28px 0 1
 ul.ways { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
 ul.ways li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .template-zone select { font: inherit; font-size: 13px; color: var(--ink); padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
-table.log td { font-size: 13px; overflow-wrap: anywhere; }
+/* Names keep their width (break-word breaks only what would overflow);
+   the long detail column may break anywhere. */
+table.log td { font-size: 13px; overflow-wrap: break-word; }
 table.log td.time { white-space: nowrap; font-variant-numeric: tabular-nums; }
-table.log td.detail { color: var(--muted); }
+table.log td.detail { color: var(--muted); overflow-wrap: anywhere; }
 form.logsearch { flex-wrap: wrap; }
 
 /* dashboard; the two series colours are checked for colour blindness */

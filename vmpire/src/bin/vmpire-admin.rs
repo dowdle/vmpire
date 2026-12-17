@@ -32,6 +32,7 @@ commands:
   storage add NAME FOLDER
                        keep VM disks in FOLDER too (empty or new, on a disk
                        that is mounted already); needs root
+  --help, --version    show this, or the version
 The password is read from the terminal, or from standard input if it is not one.
 The last administrator cannot be removed or made a user.";
 
@@ -53,8 +54,24 @@ fn run() -> Result<()> {
             rest.push(a);
         }
     }
-    let config = Config::load(&config_path)?;
     let words: Vec<&str> = rest.iter().map(String::as_str).collect();
+    // (before the database: these work for anyone, anywhere)
+    match words.as_slice() {
+        ["--help" | "-h" | "help"] => {
+            println!("{USAGE}");
+            return Ok(());
+        }
+        ["--version"] => {
+            println!("vmpire-admin {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        [] => {
+            eprintln!("{USAGE}");
+            std::process::exit(2);
+        }
+        _ => {}
+    }
+    let config = Config::load(&config_path)?;
     if let ["storage", "add", name, folder] = words.as_slice() {
         return vmpire::storage_setup::add(&config, &config_path, name, folder);
     }

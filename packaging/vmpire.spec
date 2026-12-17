@@ -3,8 +3,8 @@
 # packaging/build-rpm.sh makes both and runs rpmbuild.
 
 Name:           vmpire
-Version:        0.6.0
-Release:        3%{?dist}
+Version:        0.6.1
+Release:        1%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
 License:        GPL-3.0-or-later AND 0BSD
@@ -135,8 +135,12 @@ fi
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
-* Thu Dec 17 2026 VMpire developers - 0.6.0-3
+* Thu Dec 17 2026 VMpire developers - 0.6.1-1
 - A man page for vmpire.conf.
+- vmpire-admin --help and --version work without the database, for any
+  user; with no command it shows the usage.
+- The dashboard's latest activity keeps user names whole.
+- The SSH public keys box shows each key on one line.
 
 * Thu Dec 17 2026 VMpire developers - 0.6.0-2
 - Man pages for vmpire-admin, vmpired, vmpire-helper and

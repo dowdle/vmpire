@@ -1,4 +1,4 @@
-.TH VMPIRE-ADMIN 8 2026-12 "VMpire 0.6.0" "System Administration"
+.TH VMPIRE-ADMIN 8 2026-12 "VMpire 0.6.1" "System Administration"
 .nr HY 0
 .nh
 .SH NAME
@@ -9,6 +9,9 @@ vmpire-admin \- manage VMpire's accounts, groups and storage locations
 .IR FILE ]
 .I COMMAND
 .RI [ ARGUMENTS ]
+.br
+.B vmpire-admin
+.BR \-\-help " | " \-\-version
 .SH DESCRIPTION
 .B vmpire-admin
 changes VMpire's accounts and groups, and adds storage locations, from the
@@ -109,6 +112,12 @@ Read
 instead of
 .IR /etc/vmpire/vmpire.conf ,
 for the database's folder and the storage settings.
+.TP
+.BR \-\-help ", " \-h
+Show the commands, and exit. Works for any user.
+.TP
+.B \-\-version
+Show the version, and exit.
 .SH PASSWORDS
 Passwords have at least 8 characters. On a terminal the password is asked
 for twice and not shown. Otherwise it is read from standard input, one line:

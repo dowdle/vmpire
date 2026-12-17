@@ -9,6 +9,9 @@ set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")/.."
 V=$(sed -n 's/^Version: *//p' packaging/vmpire.spec)
 grep -q "^version = \"$V\"" Cargo.toml || { echo "Cargo.toml's version is not $V" >&2; exit 1; }
+for m in data/man/*.[58]; do
+    grep -q "^\.TH .* \"VMpire $V\" " "$m" || { echo "$m does not say VMpire $V" >&2; exit 1; }
+done
 OUT=$PWD/target/packages
 # (Under target: a build needs a few GB, more than /tmp may have.)
 TOP=$PWD/target/rpmbuild

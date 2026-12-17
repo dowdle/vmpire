@@ -64,7 +64,7 @@ _vmpire_admin()
 
     if ((n == 0)); then
         local commands="add passwd level can-create remove list groups group storage"
-        ((${#conf[@]})) || commands+=" --config"
+        ((${#conf[@]})) || commands+=" --config --help --version"
         COMPREPLY=($(compgen -W "$commands" -- "$cur"))
         return
     fi

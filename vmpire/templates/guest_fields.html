@@ -14,7 +14,7 @@
   {% else %}<label>New password <input name="password" type="password" autocomplete="new-password" maxlength="256">
     <small>Empty: left as it is. VMpire does not keep it.</small></label>{% endif %}
 </div>
-<label>SSH public keys <textarea name="ssh_keys" rows="2" spellcheck="false" placeholder="ssh-ed25519 AAAA… name">{{ ssh_keys }}</textarea>
+<label>SSH public keys <textarea name="ssh_keys" rows="3" wrap="off" spellcheck="false" placeholder="ssh-ed25519 AAAA… name">{{ ssh_keys }}</textarea>
   <small>One on a line; added to those the user has.</small></label>
 <label>Packages to install <input name="packages" value="{{ packages }}" placeholder="vim git">
   <small>Installed at the first start, over the VM's own network.</small></label>
