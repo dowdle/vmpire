@@ -1,0 +1,151 @@
+.TH VMPIRE-SIMULATE-USE 8 2026-12 "VMpire 0.6.0" "System Administration"
+.nr HY 0
+.nh
+.SH NAME
+vmpire-simulate-use \- simulated use of VMs, to try out a VMpire host before people use it
+.SH SYNOPSIS
+.B vmpire-simulate-use start
+.IR POOL-or-VM ...
+.RB [ \-\-user
+.IR USER ]
+.RB [ \-\-level
+.BR light | normal | heavy ]
+.RB [ \-\-minutes
+.IR N ]
+.RB [ \-\-web
+.IR URL ]...
+.RB [ \-\-connect
+.IR URI ]
+.br
+.B vmpire-simulate-use status
+.IR POOL-or-VM ...
+.RB [ \-\-user
+.IR USER ]
+.RB [ \-\-connect
+.IR URI ]
+.br
+.B vmpire-simulate-use stop
+.IR POOL-or-VM ...
+.RB [ \-\-user
+.IR USER ]
+.RB [ \-\-connect
+.IR URI ]
+.SH DESCRIPTION
+.B vmpire-simulate-use
+stands in for people, to see how a new host and its pools do before real
+ones arrive. Run on the host, it logs in to each VM over SSH and starts a
+stand-in for a person there. It opens web pages in Firefox and converts
+LibreOffice documents (where they are installed, without a window), works
+with files, computes, keeps some memory of its own, and pauses in between:
+the load of a person, not of a benchmark. Watch the host on VMpire's
+dashboard meanwhile, and each VM on its pool's page.
+.PP
+A
+.I POOL-or-VM
+is the name of a running VM, or of a pool: then every running VM named
+.IR POOL\-01 ,
+.IR POOL\-02 ,
+and so on.
+.TP
+.B start
+Start the stand-in in each VM. It stops by itself after an hour
+.RB ( \-\-minutes ),
+and deletes its files then, except a small log that the next
+.B start
+or
+.B stop
+removes.
+.TP
+.B status
+What each VM is doing; after the end, how it went: how many things it did
+and how many went wrong.
+.TP
+.B stop
+Stop it early, and delete its files.
+.PP
+It logs in with the account's SSH key if the VMs take it. Otherwise it asks
+for the account's password once, and uses it for every VM. A VM's address
+comes from libvirt: its DHCP lease, its guest agent or the host's ARP table.
+.SH OPTIONS
+.TP
+.BI \-\-user " USER"
+The account in the VMs; yours on the host unless given. Not root.
+.TP
+.BR \-\-level " light" | normal | heavy
+How busy:
+.B light
+pauses longer and uses less memory;
+.B normal
+is the usual;
+.B heavy
+hardly pauses and keeps all of the VM's CPUs busy at times.
+.TP
+.BI \-\-minutes " N"
+How long, from 1 minute to a week (10080); 60 unless given.
+.TP
+.BI \-\-web " URL"
+Open this page in Firefox instead of made-up ones. May be given more than
+once. Without it, nothing goes to the internet.
+.TP
+.BI \-\-connect " URI"
+The libvirt connection:
+.B qemu:///system
+unless given.
+.TP
+.BR \-h ", " \-\-help
+Show a summary, and exit.
+.SH REQUIREMENTS
+The VMs need Python 3, an SSH server that lets the account log in, and a
+network the host can reach: not a user-mode (passt) one. Firefox and
+LibreOffice are used where they are installed. On the host it needs
+.BR ssh (1),
+.BR virsh (1)
+and access to libvirt, so run it with
+.BR sudo ,
+or as a member of the
+.B libvirt
+group.
+.SH NOTES
+There are no windows: nothing shows on the VMs' desktops or consoles, and
+VMpire's
+.B Who is on it
+stays empty.
+.PP
+The VMs' SSH host keys are not checked, so use it only for VMs on the
+host's own networks.
+.SH EXIT STATUS
+0 when every VM did what was asked, 1 when one or more did not (each VM's
+line says why), 2 for a mistake on the command line.
+.SH FILES
+.TP
+.I ~/.cache/vmpire-simulate-use
+In each VM, in the account's home: the stand-in, its process ID and its
+log, while it runs.
+.SH EXAMPLES
+For the pool
+.IR Lab ,
+whose VMs have the account
+.IR student :
+.PP
+.RS
+.EX
+sudo vmpire-simulate-use start Lab \-\-user student
+sudo vmpire-simulate-use status Lab \-\-user student
+sudo vmpire-simulate-use stop Lab \-\-user student
+.EE
+.RE
+.PP
+Two VMs, busier, for two hours:
+.PP
+.RS
+.EX
+sudo vmpire-simulate-use start web\-1 web\-2 \-\-user student \e
+    \-\-level heavy \-\-minutes 120
+.EE
+.RE
+.SH SEE ALSO
+.BR vmpired (8),
+.BR vmpire-admin (8),
+.BR virsh (1)
+.PP
+The VMpire User's Guide, at https://github.com/dowdle/vmpire

@@ -143,8 +143,8 @@ remote desktops they use Entanglement's web page or its client (see
 
 | System | Package | Tested |
 |---|---|---|
-| **Fedora** | `vmpire-0.6.0-1.fc45.x86_64.rpm` | Fedora 45 |
-| **Enterprise Linux 10** (RHEL 10, AlmaLinux 10, Rocky Linux 10) | `vmpire-0.6.0-1.el10.x86_64.rpm` | AlmaLinux 10.3 |
+| **Fedora** | `vmpire-0.6.0-2.fc45.x86_64.rpm` | Fedora 45 |
+| **Enterprise Linux 10** (RHEL 10, AlmaLinux 10, Rocky Linux 10) | `vmpire-0.6.0-2.el10.x86_64.rpm` | AlmaLinux 10.3 |
 
 Enterprise Linux 10 needs **EPEL** for noVNC. Enterprise Linux 9,
 Debian and Ubuntu are not supported as hosts (0.3.0 was the last release
@@ -164,14 +164,14 @@ host, with `sudo`.
 **Fedora:**
 
 ```
-sudo dnf install ./vmpire-0.6.0-1.fc45.x86_64.rpm
+sudo dnf install ./vmpire-0.6.0-2.fc45.x86_64.rpm
 ```
 
 **Enterprise Linux 10** (turn on EPEL first, for noVNC):
 
 ```
 sudo dnf install epel-release
-sudo dnf install ./vmpire-0.6.0-1.el10.x86_64.rpm
+sudo dnf install ./vmpire-0.6.0-2.el10.x86_64.rpm
 ```
 
 The package manager installs libvirt, QEMU, OVMF, swtpm and noVNC with

@@ -1,0 +1,159 @@
+.TH VMPIRED 8 2026-12 "VMpire 0.6.0" "System Administration"
+.nr HY 0
+.nh
+.SH NAME
+vmpired \- VMpire's web service for managing KVM virtual machines
+.SH SYNOPSIS
+.B vmpired
+.RB [ \-\-config
+.IR FILE ]
+.br
+.B vmpired \-\-version
+.SH DESCRIPTION
+.B vmpired
+is VMpire: a web interface, over HTTPS, for the host's KVM virtual machines,
+their templates and pools, with a console in the browser. It manages the VMs
+through libvirt, which remains where they are defined: VMs made with other
+tools appear in VMpire too.
+.PP
+It is started by systemd:
+.PP
+.RS
+.EX
+sudo systemctl enable \-\-now vmpired
+.EE
+.RE
+.PP
+Then open https://HOST:9443/ and log in with an account made by
+.BR vmpire-admin (8).
+Started as root, it switches to the
+.B vmpire
+user, a member of the
+.B libvirt
+group, before doing anything else. It needs the
+.B vmpire
+service of
+.BR firewalld (1)
+to be reachable from other computers:
+.PP
+.RS
+.EX
+sudo firewall\-cmd \-\-permanent \-\-add\-service=vmpire
+sudo firewall\-cmd \-\-reload
+.EE
+.RE
+.PP
+At its start it creates the libvirt storage pools it uses
+.RB ( vmpire-images ,
+.B vmpire-iso
+and
+.BR vmpire-templates )
+if they are missing, and a self-signed certificate unless one is set. It
+keeps figures of the host's and the VMs' use, which the dashboard shows,
+and asks the VMs' guest agents who is logged in.
+.PP
+Work on the disks of shut-off VMs, such as generalizing a template or
+setting up a guest, is done for it by
+.BR vmpire-helper (8).
+.SH OPTIONS
+.TP
+.BI \-\-config " FILE"
+Read the settings from
+.I FILE
+instead of
+.IR /etc/vmpire/vmpire.conf .
+.TP
+.B \-\-version
+Show the version, and exit.
+.SH CONFIGURATION
+All settings in
+.I /etc/vmpire/vmpire.conf
+are optional; the file installed lists each one, with its default, as a
+comment. The main ones:
+.TP
+.BR listen ", " port
+The address and HTTPS port of the web interface: all addresses, port 9443.
+.TP
+.B desktop_ports
+Ports 9500\-9599 by default, for
+.B Open desktop
+(a VM's Entanglement web page reached through this host; the firewalld
+service
+.BR vmpire-desktops ),
+or
+.BR off .
+.TP
+.B libvirt_uri
+The libvirt connection:
+.BR qemu:///system .
+.TP
+.B state_dir
+Where the database and the self-signed certificate are:
+.IR /var/lib/vmpire .
+.TP
+.BR certificate ", " key
+PEM files of a certificate of your own, to use instead of the self-signed
+one. Give both or neither.
+.TP
+.B log_days
+How long the activity log keeps its entries: 90 days.
+.TP
+.BR report_to ", " report_from ", " report_log ", " mail_server
+Mail each month's report to a user on this host, such as root, or to one
+address (off by default). Needs a mail server that takes mail from this host
+without a password, such as Postfix on the host itself.
+.TP
+.BR images_dir ", " iso_dir ", " templates_dir
+The folders of VM disks, ISO images and templates' base images, under
+.IR /var/lib/libvirt/images .
+More folders for disks are added with
+.BR "vmpire-admin storage add" .
+.TP
+.B novnc_dir
+Where noVNC is, for the console:
+.IR /usr/share/novnc .
+.PP
+A mistake in the file stops
+.B vmpired
+from starting, and the journal says which line it is on. Restart it after
+changing the file:
+.B sudo systemctl restart vmpired.
+Running VMs are not affected by a restart.
+.SH FILES
+.TP
+.I /etc/vmpire/vmpire.conf
+The settings.
+.TP
+.I /var/lib/vmpire/vmpire.db
+VMpire's database (SQLite): accounts, groups, roles, templates, pools,
+storage locations, the activity log, use figures and monthly reports.
+To keep a copy, stop
+.B vmpired
+and copy the folder.
+.TP
+.IR /var/lib/vmpire/vmpire.crt ", " /var/lib/vmpire/vmpire.key
+The self-signed certificate, made at the first start.
+.TP
+.I /var/lib/libvirt/images/vmpire
+VM disks of the first storage location.
+.TP
+.I /var/lib/libvirt/images/vmpire-iso
+ISO images uploaded on the ISO images page.
+.TP
+.I /var/lib/libvirt/images/vmpire-templates
+Templates' base images.
+.SH DIAGNOSTICS
+.B vmpired
+writes to the systemd journal:
+.B journalctl \-u vmpired.
+Each change made in the web interface, and each login, is also in the
+activity log (the Log page).
+.SH SEE ALSO
+.BR vmpire-admin (8),
+.BR vmpire-helper (8),
+.BR vmpire-simulate-use (8),
+.BR libvirtd (8),
+.BR virsh (1)
+.PP
+.I /usr/share/doc/vmpire/INSTALL.md
+and the VMpire User's Guide, at https://github.com/dowdle/vmpire

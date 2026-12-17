@@ -1,0 +1,172 @@
+.TH VMPIRE-ADMIN 8 2026-12 "VMpire 0.6.0" "System Administration"
+.nr HY 0
+.nh
+.SH NAME
+vmpire-admin \- manage VMpire's accounts, groups and storage locations
+.SH SYNOPSIS
+.B vmpire-admin
+.RB [ \-\-config
+.IR FILE ]
+.I COMMAND
+.RI [ ARGUMENTS ]
+.SH DESCRIPTION
+.B vmpire-admin
+changes VMpire's accounts and groups, and adds storage locations, from the
+host's command line. Everything else is done in the web interface
+.RB ( vmpired (8)).
+It is the way to make the first administrator after installing VMpire.
+.PP
+Run it as root, with
+.BR sudo .
+It then works as the
+.B vmpire
+user, the one the web service runs as, so that VMpire's database keeps its
+owner. Changes take effect at once; the web service need not be restarted.
+.PP
+The accounts are VMpire's own, unrelated to the host's users. A name may
+have letters, digits and
+.B . _ \- @
+(up to 64 characters). An
+.B administrator
+can do everything; a
+.B user
+sees only the VMs and pools given to them, and may create VMs if allowed to.
+.SH COMMANDS
+.TP
+\fBadd\fR \fINAME\fR [\fB\-\-user\fR] [\fB\-\-can\-create\fR]
+Create an account, and ask for its password. Without
+.B \-\-user
+it is an administrator.
+.B \-\-can\-create
+lets a user create VMs (and upload ISO images); they then manage the VMs
+they make.
+.TP
+.BI passwd " NAME"
+Set a new password. The account's open logins end.
+.TP
+.BI level " NAME " admin | user
+Make the account an administrator or a user. The last administrator cannot
+be made a user.
+.TP
+.BI can\-create " NAME " yes | no
+Allow a user to create VMs, or stop them. Administrators always may.
+.TP
+.BI remove " NAME"
+Delete an account, with its logins and its roles on VMs and pools. The VMs stay. The last
+administrator cannot be removed.
+.TP
+.B list
+The accounts: name, level, whether they may create VMs, and when they were
+made.
+.TP
+.B groups
+The groups and their members. A role on a VM or a pool given to a group is
+each member's role.
+.TP
+.BI "group add " NAME
+Make a group.
+.TP
+.BI "group remove " NAME
+Delete a group. Its members keep their accounts.
+.TP
+.BI "group join " "GROUP USER"
+.TQ
+.BI "group leave " "GROUP USER"
+Put a user in a group, or take them out.
+.TP
+.B storage
+The storage locations for VM disks and templates: each one's folder and
+free space, and whether it is the default and open to users.
+.TP
+.BI "storage add " "NAME FOLDER"
+Keep VM disks and templates in
+.I FOLDER
+too, as the location
+.IR NAME .
+The folder must be empty or new, on a file system (ext4, XFS or Btrfs) that
+is mounted already; the disk may have other files on it. VMpire makes the
+folders
+.I images
+and
+.I templates
+in it, labels them for SELinux (with
+.BR semanage (8)),
+and tells libvirt about them. It does not format or mount anything, and
+refuses folders under
+.IR /home ,
+.IR /root ,
+.I /run
+and
+.IR /tmp ,
+and folders whose parent folders other users cannot enter. Needs root. The
+new location is for administrators only until it is opened to users on the
+Storage page.
+.SH OPTIONS
+.TP
+.BI \-\-config " FILE"
+Read
+.I FILE
+instead of
+.IR /etc/vmpire/vmpire.conf ,
+for the database's folder and the storage settings.
+.SH PASSWORDS
+Passwords have at least 8 characters. On a terminal the password is asked
+for twice and not shown. Otherwise it is read from standard input, one line:
+.PP
+.RS
+.EX
+printf '%s\en' "$PASSWORD" | sudo vmpire-admin passwd alice
+.EE
+.RE
+.PP
+Passwords are stored as Argon2 hashes, never as they are typed.
+.SH ACTIVITY LOG
+Each change is written to VMpire's activity log (the Log page) with the
+host user who ran the command, and to the systemd journal. Commands that
+only show something are not logged.
+.SH EXIT STATUS
+0 when it worked, 1 when it did not (the reason is on standard error), 2
+for a command it does not know.
+.SH FILES
+.TP
+.I /etc/vmpire/vmpire.conf
+VMpire's settings.
+.TP
+.I /var/lib/vmpire/vmpire.db
+The database of accounts, groups, roles, templates, pools and storage
+locations.
+.SH EXAMPLES
+The first administrator, after installing:
+.PP
+.RS
+.EX
+sudo vmpire-admin add alice
+.EE
+.RE
+.PP
+A teacher who may make VMs, and a class:
+.PP
+.RS
+.EX
+sudo vmpire-admin add bob \-\-user \-\-can\-create
+sudo vmpire-admin add carol \-\-user
+sudo vmpire-admin group add class
+sudo vmpire-admin group join class carol
+.EE
+.RE
+.PP
+VM disks on a second disk, mounted on
+.IR /srv/vms :
+.PP
+.RS
+.EX
+sudo vmpire-admin storage add big /srv/vms
+.EE
+.RE
+.SH SEE ALSO
+.BR vmpired (8),
+.BR vmpire-helper (8),
+.BR vmpire-simulate-use (8)
+.PP
+.I /usr/share/doc/vmpire/INSTALL.md
+and the VMpire User's Guide, at https://github.com/dowdle/vmpire

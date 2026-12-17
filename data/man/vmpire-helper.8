@@ -1,0 +1,86 @@
+.TH VMPIRE-HELPER 8 2026-12 "VMpire 0.6.0" "System Administration"
+.nr HY 0
+.nh
+.SH NAME
+vmpire-helper \- VMpire's helper service, which works on the disks of shut-off VMs
+.SH SYNOPSIS
+.B /usr/libexec/vmpire-helper
+.br
+.B /usr/libexec/vmpire-helper \-\-version
+.SH DESCRIPTION
+.B vmpire-helper
+does the work on VMs' disks that the web service,
+.BR vmpired (8),
+has no rights to do: it generalizes the copy of a Linux guest while a
+template is made, and writes the guest settings (host name, time zone,
+password, SSH keys, packages and a first-start script) into a new or
+shut-off VM. It is not run by hand.
+.PP
+systemd starts it when
+.B vmpired
+connects to its socket,
+.IR /run/vmpire-helper.sock
+.RB ( vmpire-helper.socket ,
+which only root and the
+.B vmpire
+group may use), and it stops after two minutes without requests.
+.SH HOW IT WORKS
+It takes only requests from a fixed list, which name a VM, or a template's
+images, by their libvirt storage pool and volume: never a path or a
+command line. It looks the images up itself, and works only on VMs that are
+shut off.
+.PP
+The tools that open a guest's disks,
+.BR virt-sysprep (1)
+and
+.BR virt-customize (1)
+from
+.BR guestfs-tools ,
+run in a small VM of their own, as
+.BR vmpire-tools ,
+an account without any rights that owns the images only while it works on
+them. The service itself has no network: packages and the script are
+installed and run by the guest at its first start
+.RB ( vmpire-first-start.service
+in the guest; follow it there with
+.BR "journalctl \-u vmpire-first-start" ).
+.PP
+Passwords for guests reach it in the request, never on a command line, and
+are neither stored nor logged.
+.PP
+On Enterprise Linux hosts, whose libguestfs leaves
+.B btrfs-progs
+out of its small VM, it adds that from the host when the host has it, so
+guests on Btrfs can be worked on.
+.SH REQUIREMENTS
+.B guestfs-tools
+on the host (recommended by the package). Without it the web pages say
+what to install, and templates are made without generalizing.
+.SH OPTIONS
+.TP
+.B \-\-version
+Show the version, and exit.
+.SH FILES
+.TP
+.I /run/vmpire-helper.sock
+The socket
+.B vmpired
+asks on.
+.TP
+.I /var/cache/vmpire-helper
+Its work folder, such as the small VM's files on Enterprise Linux.
+.TP
+.IR /usr/lib/systemd/system/vmpire-helper.socket ", " vmpire-helper.service
+Its systemd units, which also limit what it may do.
+.SH DIAGNOSTICS
+.B journalctl \-u vmpire-helper
+shows what it did and why something failed. The web page that asked for
+the work shows its progress and errors too.
+.SH SEE ALSO
+.BR vmpired (8),
+.BR vmpire-admin (8),
+.BR virt-sysprep (1),
+.BR virt-customize (1),
+.BR systemd.socket (5)
+.PP
+The VMpire User's Guide, at https://github.com/dowdle/vmpire

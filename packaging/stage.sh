@@ -24,3 +24,6 @@ install -D -m 644 data/vmpire-desktops.firewalld.xml "$D/usr/lib/firewalld/servi
 install -D -m 644 data/vmpire.conf "$D/etc/vmpire/vmpire.conf"
 install -D -m 644 data/vmpire-admin.bash-completion "$D/usr/share/bash-completion/completions/vmpire-admin"
 install -D -m 644 data/vmpire-simulate-use.bash-completion "$D/usr/share/bash-completion/completions/vmpire-simulate-use"
+for m in data/man/*.8; do
+    install -D -m 644 "$m" "$D/usr/share/man/man8/$(basename "$m")"
+done

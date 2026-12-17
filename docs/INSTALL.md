@@ -6,6 +6,8 @@ libvirt, and serves HTTPS on port 9443.
 
 This is the short version; the User's Guide (`USERS-GUIDE.md`, and the
 PDF on the releases page) covers everything, with screenshots.
+The commands have man pages: `man vmpire-admin`, `man vmpired`,
+`man vmpire-helper` and `man vmpire-simulate-use`.
 
 ## Requirements
 
@@ -20,12 +22,12 @@ PDF on the releases page) covers everything, with screenshots.
 
 Fedora:
 
-    sudo dnf install ./vmpire-0.6.0-1.fc45.x86_64.rpm
+    sudo dnf install ./vmpire-0.6.0-2.fc45.x86_64.rpm
 
 Enterprise Linux 10 (EPEL first, for noVNC):
 
     sudo dnf install epel-release
-    sudo dnf install ./vmpire-0.6.0-1.el10.x86_64.rpm
+    sudo dnf install ./vmpire-0.6.0-2.el10.x86_64.rpm
 
 The package creates the `vmpire` account and adds it to the `libvirt`
 group, which is what allows it to manage VMs.
