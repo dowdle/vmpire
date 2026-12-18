@@ -4,7 +4,7 @@
 
 Name:           vmpire
 Version:        0.7.0
-Release:        0.3.test%{?dist}
+Release:        0.4.test%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
 License:        GPL-3.0-or-later AND 0BSD
@@ -139,19 +139,21 @@ fi
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
+* Thu Dec 17 2026 VMpire developers - 0.7.0-0.4.test
+- ISO images can be downloaded by VMpire, from an address or from a list
+  of the distributions' newest installers, with their checksums compared.
+- Users have profiles (picture, full name, email, about) and notes shared
+  with the administrators.
+- VMs have notes, kept by those who manage them and read by their users.
+- Distribution icons for VMs, templates and ISOs; administrators can add
+  the distributions' own logos in /etc/vmpire/logos.
+
 * Thu Dec 17 2026 VMpire developers - 0.7.0-0.3.test
 - Templates from disk images (such as cloud images), uploaded or
   downloaded; their VMs are set up by cloud-init.
 - A VM made from a template can have a larger first disk.
 - The import page lists the newest cloud images of six distributions,
   fills the form in with one, and checks their servers for newer ones.
-- Distribution icons for VMs, templates and ISOs; administrators can add
-  the distributions' own logos in /etc/vmpire/logos.
-- VMs have notes, kept by those who manage them and read by their users.
-- Users have profiles (picture, full name, email, about) and notes shared
-  with the administrators.
-- ISO images can be downloaded by VMpire, from an address or from a list
-  of the distributions' newest installers, with their checksums compared.
 
 * Thu Dec 17 2026 VMpire developers - 0.6.1-1
 - A man page for vmpire.conf.
