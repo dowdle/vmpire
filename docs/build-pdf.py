@@ -58,7 +58,7 @@ body { margin: 0; }
 .toc { break-after: page; }
 .toc h2 { margin-top: 0; }
 .toc ol { padding-left: 1.4em; font-size: 11.5pt; line-height: 2; }
-.toc a { color: #1f2328; text-decoration: none; }
+.toc a { color: #1f63e0; text-decoration: none; }
 h1, h2, h3 { font-family: Cantarell, 'Noto Sans', sans-serif; color: #14171c; line-height: 1.25; break-after: avoid; }
 h2 { font-size: 19pt; margin: 0 0 .5em; padding-bottom: .25em; border-bottom: 3px solid;
      border-image: linear-gradient(90deg, #e0261b 0 8%, #1f63e0 8% 16%, #d0d4da 16% 100%) 1; }
