@@ -456,11 +456,9 @@ those who do not use it; pools shared by a group stay as they are.
      first login. Levels and roles are always VMpire's own. Root never
      logs in this way.
    - VMpire never stores these passwords.
-   - **A limit on failed logins,** by user name and by address, for
-     VMpire's own accounts too: now a wrong password is logged and
-     answered a second late, but may be tried again without end. It
-     stops guessing, and stops others from locking people out of their
-     directory accounts through VMpire.
+   - **The limit on failed logins** (0.7.1) holds for these too, and is
+     set below the directory's own, so that nobody can lock others out
+     of their directory accounts through VMpire.
    - **To settle first:** checking passwords without giving the web
      service more rights (a small separate service, like the helper, if
      it must); SELinux; names with a domain (`user@example.org`) and with

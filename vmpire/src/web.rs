@@ -41,6 +41,8 @@ pub struct AppState {
     pub live: Live,
     pub metrics: Arc<crate::metrics::Metrics>,
     pub people: Arc<crate::people::People>,
+    /// Failed logins, to refuse guessing.
+    pub guard: crate::guard::Guard,
     /// How long the activity log goes back.
     pub log_days: u32,
     /// Where monthly reports are mailed, if anywhere.
@@ -624,14 +626,24 @@ async fn login(State(st): State<S>, ConnectInfo(addr): ConnectInfo<SocketAddr>, 
         move || {
             let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
             let name = f.username.trim();
-            let r = accounts::login(&db, name, &f.password);
-            if let Ok(Some(token)) = &r {
-                let _ = accounts::touch(&db, token, &peer(Some(&ConnectInfo(addr))));
+            let from = peer(Some(&ConnectInfo(addr)));
+            // (refused: the password is not even looked at)
+            let tried = st.guard.begin(name, &from);
+            let r = match &tried {
+                Ok(_) => accounts::login(&db, name, &f.password),
+                Err(_) => Ok(None),
+            };
+            if let (Ok(Some(token)), Ok(a)) = (&r, &tried) {
+                st.guard.succeeded(a);
+                let _ = accounts::touch(&db, token, &from);
+            }
+            if tried.as_ref().is_err_and(|no| !no.first) {
+                return Ok((None, tried.err()));
             }
             let known = accounts::get_user(&db, name).ok();
             let mut e = log::Entry {
                 user: known.map(|u| u.username).unwrap_or_else(|| log::UNKNOWN.into()),
-                address: peer(Some(&ConnectInfo(addr))),
+                address: from,
                 kind: "login".into(),
                 what: "Log in".into(),
                 ok: matches!(r, Ok(Some(_))),
@@ -639,16 +651,17 @@ async fn login(State(st): State<S>, ConnectInfo(addr): ConnectInfo<SocketAddr>, 
             };
             match &r {
                 Ok(Some(_)) => {}
+                Ok(None) if tried.is_err() => e.detail = "refused: too many failed logins".into(),
                 Ok(None) => e.detail = "wrong user name or password".into(),
                 Err(x) => e.detail = format!("{x:#}"),
             }
             log::write(&db, &e, log::to_stderr);
-            r
+            r.map(|token| (token, tried.err()))
         }
     })
     .await;
     match r {
-        Ok(Some(token)) => {
+        Ok((Some(token), _)) => {
             let c = Cookie::build((COOKIE, token))
                 .path("/")
                 .secure(true)
@@ -657,7 +670,10 @@ async fn login(State(st): State<S>, ConnectInfo(addr): ConnectInfo<SocketAddr>, 
                 .build();
             (jar.add(c), Redirect::to("/")).into_response()
         }
-        Ok(None) => {
+        Ok((None, Some(no))) => {
+            (StatusCode::TOO_MANY_REQUESTS, render(LoginPage { error: Some(no.message()) })).into_response()
+        }
+        Ok((None, None)) => {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             render(LoginPage { error: Some("Wrong user name or password.".into()) })
         }
@@ -3999,6 +4015,7 @@ async fn users_op(
                 }
                 let password = f.get("password").cloned().unwrap_or_default();
                 accounts::set_password(&db, &name, &password)?;
+                st2.guard.forget(&name);
                 Ok(format!("Set a new password for {name}; their sessions have ended."))
             }
             "remove" => {
@@ -4401,7 +4418,13 @@ async fn account_password(State(st): State<S>, Auth(s): Auth, jar: CookieJar, Fo
     let st2 = st.clone();
     let r = blocking(move || {
         let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
-        accounts::change_own_password(&db, s.user.id, &f.current, &f.new, &token)
+        if f.new.len() < 8 {
+            anyhow::bail!("passwords need at least 8 characters");
+        }
+        let a = st2.guard.begin(&s.user.username, &s.address).map_err(|no| anyhow::anyhow!("{}", no.message().trim_end_matches('.')))?;
+        accounts::change_own_password(&db, s.user.id, &f.current, &f.new, &token)?;
+        st2.guard.succeeded(&a);
+        Ok(())
     })
     .await;
     act.end(&r.as_ref().map(|_| String::new()));
@@ -4565,6 +4588,7 @@ mod tests {
             live: Default::default(),
             metrics: Default::default(),
             people: Default::default(),
+            guard: Default::default(),
             log_days: 90,
             post: None,
             helper: crate::helper::Helper { socket: PathBuf::new() },

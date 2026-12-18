@@ -204,12 +204,12 @@ pub fn set_can_create(db: &Connection, username: &str, on: bool) -> Result<()> {
 /// A user changing their own password: the current one must be right.
 /// Their other sessions end; the one in use (`keep`, a cookie token) stays.
 pub fn change_own_password(db: &Connection, user_id: i64, current: &str, new: &str, keep: &str) -> Result<()> {
+    if new.len() < 8 {
+        bail!("passwords need at least 8 characters");
+    }
     let hash: String = db.query_row("SELECT password_hash FROM users WHERE id = ?1", params![user_id], |r| r.get(0))?;
     if !verify_password(current, &hash) {
         bail!("the current password is wrong");
-    }
-    if new.len() < 8 {
-        bail!("passwords need at least 8 characters");
     }
     db.execute("UPDATE users SET password_hash = ?1 WHERE id = ?2", params![hash_password(new)?, user_id])?;
     db.execute(

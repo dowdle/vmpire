@@ -2,7 +2,7 @@
 
 # VMpire User's Guide
 
-Version 0.7.0 · December 2026
+Version 0.7.1 · December 2026
 
 VMpire is free software under the GNU General Public License, version 3
 or later.
@@ -389,6 +389,11 @@ Enter your VMpire user name and password and click **Log in**. VMpire
 remembers the login in this browser until you log out. Administrators
 start with the **Dashboard** ([section 5.14](#514-the-dashboard)), others
 with their VMs.
+
+After five wrong passwords for a name from one computer, VMpire refuses
+that name from there, even with the right password, and says how many
+minutes to wait: at most 15. An administrator can end the wait by giving the user a
+new password ([section 5.6](#56-users)); restarting vmpired ends all of them.
 
 ### 4.2 Around the pages
 
@@ -2052,6 +2057,12 @@ and only while someone looks at the dashboard or a pool.
 
 - Accounts are VMpire's own; passwords are stored as Argon2 hashes, and
   a session cookie is stored only as a hash.
+- Passwords cannot be guessed at length. Over any 15 minutes, VMpire takes
+  5 failed logins for a name from one address, 20 for a name from anywhere
+  and 100 from one address (an IPv6 /64 counts as one), and refuses more
+  until that time has passed. Someone who has logged in from an address since vmpired
+  started is not kept out there by failures from elsewhere. Behind a
+  reverse proxy, everyone has the proxy's address.
 - Every change needs the login cookie and a per-session token, so other
   web sites cannot act for a logged-in user. Pages use a strict content
   security policy.
@@ -2097,6 +2108,17 @@ pre-release. The packages are on GitHub, at
 https://github.com/dowdle/vmpire/releases, with SHA-256 checksums in
 `SHA256SUMS`; they are not signed. Upgrading restarts VMpire, but VMs keep
 running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
+
+### 0.7.1 (December 18, 2026)
+
+- **SSH logins with a password:** **Allow SSH logins with a password**, in the
+  settings for a guest, turns them on in the VM. Most cloud images take
+  only SSH keys, so that Entanglement refused every password. It works for
+  new VMs, for shut-off ones under **Guest settings**, and for pools
+  ([§6.3](#63-vms-from-a-template-clones), [§6.8](#68-cloud-init-explained)).
+- **A limit on failed logins:** after five wrong passwords for a name from one
+  computer, VMpire refuses more for up to 15 minutes
+  ([§4.1](#41-logging-in)). Before, passwords could be tried without end.
 
 ### 0.7.0 (December 17, 2026)
 
@@ -2811,11 +2833,9 @@ those who do not use it; pools shared by a group stay as they are.
       first login. Levels and roles are always VMpire's own. Root never
       logs in this way.
     - VMpire never stores these passwords.
-    - **A limit on failed logins,** by user name and by address, for
-      VMpire's own accounts too: now a wrong password is logged and
-      answered a second late, but may be tried again without end. It
-      stops guessing, and stops others from locking people out of their
-      directory accounts through VMpire.
+    - **The limit on failed logins** (0.7.1) holds for these too, and is
+      set below the directory's own, so that nobody can lock others out
+      of their directory accounts through VMpire.
     - **To settle first:** checking passwords without giving the web
       service more rights (a small separate service, like the helper, if
       it must); SELinux; names with a domain (`user@example.org`) and with

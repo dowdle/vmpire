@@ -3,8 +3,8 @@
 # packaging/build-rpm.sh makes both and runs rpmbuild.
 
 Name:           vmpire
-Version:        0.7.0
-Release:        1%{?dist}
+Version:        0.7.1
+Release:        0.1.test%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
 License:        GPL-3.0-or-later AND 0BSD
@@ -139,6 +139,11 @@ fi
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
+* Fri Dec 18 2026 VMpire developers - 0.7.1-0.1.test
+- Guest settings can allow SSH logins with a password, which most cloud
+  images turn off and Entanglement needs.
+- Repeated failed logins are refused for a while.
+
 * Thu Dec 17 2026 VMpire developers - 0.7.0-1
 - Templates from disk images (such as cloud images), uploaded or
   downloaded; their VMs are set up by cloud-init.

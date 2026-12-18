@@ -9,6 +9,7 @@ pub mod desktop;
 pub mod distro;
 pub mod edit;
 pub mod groups;
+pub mod guard;
 pub mod helper;
 pub mod hv;
 pub mod images;
