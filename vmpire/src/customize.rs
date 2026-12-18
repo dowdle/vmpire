@@ -24,6 +24,9 @@ pub struct Settings {
     /// A password is set, which is asked for each time.
     pub set_password: bool,
     pub ssh_keys: Vec<String>,
+    /// The guest's SSH server takes passwords. Not set: left as it is
+    /// (cloud images take only keys).
+    pub ssh_passwords: bool,
     /// Installed, and run, when the guest starts first, on its own network.
     pub packages: Vec<String>,
     pub script: Option<String>,
@@ -60,7 +63,7 @@ fn valid_key(k: &str) -> bool {
 impl Settings {
     /// Nothing would be changed.
     pub fn is_empty(&self) -> bool {
-        self.hostname.is_none() && self.timezone.is_none() && !self.set_password && self.ssh_keys.is_empty() && self.packages.is_empty() && self.script.is_none()
+        self.hostname.is_none() && self.timezone.is_none() && !self.set_password && self.ssh_keys.is_empty() && !self.ssh_passwords && self.packages.is_empty() && self.script.is_none()
     }
 
     pub fn needs_user(&self) -> bool {
@@ -129,6 +132,7 @@ impl Settings {
             (self.timezone.is_some(), "time zone"),
             (self.set_password, "password"),
             (!self.ssh_keys.is_empty(), "SSH keys"),
+            (self.ssh_passwords, "SSH password logins"),
             (!self.packages.is_empty(), "packages"),
             (self.script.is_some(), "script"),
         ] {
@@ -248,6 +252,8 @@ pub fn checks(s: &Settings) -> String {
     t
 }
 
+const SSH_PASSWORDS: &str = "PasswordAuthentication yes";
+
 /// Run in the guest's system last.
 pub fn finish(s: &Settings) -> String {
     // virt-customize writes a machine ID where there is none. Emptied again:
@@ -270,6 +276,19 @@ pub fn finish(s: &Settings) -> String {
             "f=$(awk -F: '$1 == \"{}\" {{ print $6 }}' /etc/passwd)/.ssh/authorized_keys\n\
              if [ -f \"$f\" ]; then k=$(awk '/^(#|$)/ || !seen[$0]++' \"$f\") && printf '%s\\n' \"$k\" > \"$f\"; fi\n",
             s.user
+        );
+    }
+    if s.ssh_passwords {
+        // sshd takes the first value it reads, and files in order of their
+        // names: before cloud-init's 50-cloud-init.conf. Without such a
+        // folder in use, the line goes first in sshd_config itself.
+        t += &format!(
+            "d=/etc/ssh/sshd_config.d; m=/etc/ssh/sshd_config\n\
+             if [ -f $m ] && ! grep -qi '^[[:space:]]*Include[[:space:]].*sshd_config\\.d/' $m; then\n\
+             \x20 [ \"$(head -n 1 $m)\" = '{SSH_PASSWORDS}' ] || sed -i '1i {SSH_PASSWORDS}' $m || exit 1\n\
+             else\n\
+             \x20 mkdir -p $d && printf '%s\\n' '# Written by VMpire (guest settings).' '{SSH_PASSWORDS}' > $d/00-vmpire.conf && chmod 600 $d/00-vmpire.conf || exit 1\n\
+             fi\n"
         );
     }
     if s.at_first_start() {
@@ -350,6 +369,7 @@ mod tests {
             user: "ann".into(),
             set_password: true,
             ssh_keys: vec![KEY.into()],
+            ssh_passwords: true,
             packages: vec!["g++".into(), "python3.13".into(), "libc6:i386".into()],
             script: Some("echo hi\r\n".into()),
         }
@@ -386,6 +406,17 @@ mod tests {
         }
         assert!(check_password("two words'\"$").is_ok() && check_password("a\nb").is_err() && check_password("").is_err());
         assert!(timezones().iter().any(|z| z == "UTC"));
+    }
+
+    #[test]
+    fn ssh_passwords() {
+        let s = Settings { ssh_passwords: true, ..Default::default() };
+        assert!(!s.is_empty() && !s.needs_user());
+        assert_eq!(s.label(), "SSH password logins");
+        assert!(finish(&s).contains("sshd_config.d") && !finish(&Settings::default()).contains("sshd"));
+        // settings kept by earlier versions do not have it
+        let old: Settings = serde_json::from_str(r#"{"user":"ann","set_password":true}"#).unwrap();
+        assert!(!old.ssh_passwords);
     }
 
     #[test]

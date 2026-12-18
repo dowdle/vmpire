@@ -1261,6 +1261,7 @@ to give a Linux VM what makes it its own, without logging in to it:
 | User in the guest | Whose password and SSH keys are set: `root`, or a user the template has. |
 | New password | For that user. VMpire does not keep it. |
 | SSH public keys | Added to those the user has, one on a line. |
+| Allow SSH logins with a password | Makes the guest's SSH server take passwords (`PasswordAuthentication yes`). Needed for Entanglement with a password in VMs from most cloud images. Not ticked, the SSH server stays as it is. |
 | Packages to install | Their names in the guest's distribution. Installed when the VM first starts, over its own network. |
 | Script to run | Administrators only. Runs once as root inside the VM at its first start, after the packages; without a `#!` line, with `sh`. It can also write files. |
 
@@ -1280,7 +1281,9 @@ VMpire stores the script as you typed it, so do not put passwords in it.
 **Guest settings** on a shut-off VM's page shows them and changes them
 later. It works for any Linux VM whose disks are in VMpire's storage, also
 one not made from a template. Packages already given are not installed
-again, and a script runs again only when its text is changed. **Forget the
+again, and a script runs again only when its text is changed. Taking the
+tick from **Allow SSH logins with a password** does not turn them off again
+in the guest; delete `/etc/ssh/sshd_config.d/00-vmpire.conf` there. **Forget the
 settings** leaves the guest as it is, and a reset then gives the template's
 state alone.
 
@@ -1621,13 +1624,28 @@ packages:
 | User in the guest | Made by cloud-init, with a home folder, `bash` and `sudo`. It cannot be `root`: cloud images do not let root log in. The image's usual user (`fedora`, `debian`, `ubuntu`, `almalinux`, …) is not made. |
 | New password | Only its SHA-512 hash goes into user-data (`hashed_passwd`), as `/etc/shadow` keeps it: the VM never gets the password itself, and VMpire does not keep it. `sudo` asks for it. Without a password, the user's password is locked: they log in with an SSH key only, and `sudo` asks for no password. |
 | SSH public keys | Put in the user's `~/.ssh/authorized_keys`. |
+| Allow SSH logins with a password | `ssh_pwauth: true` in user-data: cloud-init makes the SSH server take passwords. |
 | Packages to install | Installed by cloud-init at the first start, over the VM's own network. |
 | Script to run | Written to `/var/lib/vmpire/script` and run once as root (`runcmd`), at the end of the first start, after the packages. |
 
 **SSH and passwords.** Whether the SSH server takes passwords is the
 image's choice, and most cloud images take only keys (Debian's has
 `PasswordAuthentication no`). The password works on the console, in a
-desktop session and for `sudo`. To log in over SSH, give an SSH key.
+desktop session and for `sudo`. To log in over SSH, give an SSH key, or
+tick **Allow SSH logins with a password**.
+
+**Entanglement logs in over SSH**, so with a password it works only when
+that is ticked. For a VM that was made without it: shut it off, tick it
+under **Guest settings** on the VM's page, save, and start the VM. Or, inside
+the VM:
+
+```
+echo 'PasswordAuthentication yes' | sudo tee /etc/ssh/sshd_config.d/00-passwords.conf
+sudo systemctl restart sshd        # Debian and Ubuntu: ssh
+```
+
+Where an SSH server takes passwords, anyone who can reach it can try to
+guess them: use good ones, above all on a bridged network.
 
 **Following it in the VM.** The first start takes a little longer than
 later ones, and installing packages takes minutes more. Log in on the
@@ -1764,6 +1782,11 @@ Open its ports in the VM's firewall ([section 3.4](#34-firewalls-inside-the-vms)
 and install the guest agent ([section 5.5](#55-guest-information-and-ways-in)).
 Entanglement's User's Guide has the details for each system.
 
+In a VM from a **cloud image**, the SSH server usually takes only keys, and
+Entanglement then refuses every password. Tick **Allow SSH logins with a
+password** when making the VM, or later under its **Guest settings**
+([section 6.8](#68-cloud-init-explained)).
+
 Do this in a template's VM before making the template, and every VM made
 from it has Entanglement.
 
@@ -1869,6 +1892,9 @@ Desktop*; Windows Pro, Enterprise or Server), and **Ways in** offers an
 - **Ways in shows only SSH, but Entanglement is installed:** without its
   web access VMpire has to ask the guest agent, which must be running in
   the VM ([section 5.5](#55-guest-information-and-ways-in)).
+- **Entanglement refuses the right password:** the VM's SSH server may take
+  only keys, as in most cloud images. Turn on **Allow SSH logins with a
+  password** ([section 6.8](#68-cloud-init-explained)).
 - **A bridge is not among the network choices:** it must have a network
   card, bond or VLAN of the host in it. A bridge that a running
   libvirt network uses is offered under that network's name

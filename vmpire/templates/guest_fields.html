@@ -16,6 +16,8 @@
 </div>
 <label>SSH public keys <textarea name="ssh_keys" rows="3" wrap="off" spellcheck="false" placeholder="ssh-ed25519 AAAA… name">{{ ssh_keys }}</textarea>
   <small>One on a line; added to those the user has.</small></label>
+<label class="check"><input type="checkbox" name="ssh_passwords" value="yes"{% if ssh_passwords %} checked{% endif %}> Allow SSH logins with a password</label>
+<small class="muted">Entanglement logs in over SSH, and most cloud images take only SSH keys: tick this to use it with a password. Not ticked: left as it is.</small>
 <label>Packages to install <input name="packages" value="{{ packages }}" placeholder="vim git">
   <small>Installed at the first start, over the VM's own network.</small></label>
 {% if admin %}<label>Script to run <textarea name="script" rows="4" spellcheck="false">{{ script }}</textarea>

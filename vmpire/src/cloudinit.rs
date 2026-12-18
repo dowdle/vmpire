@@ -102,6 +102,9 @@ pub fn user_data(s: &Settings, hash: Option<&str>) -> String {
             t += &format!("      - {}\n", q(k));
         }
     }
+    if s.ssh_passwords {
+        t += "\n# The SSH server takes passwords too (most images: keys only).\nssh_pwauth: true\n";
+    }
     if !s.packages.is_empty() {
         t += "\n# Installed at the first start, from the network.\npackages:\n";
         for p in &s.packages {
@@ -149,6 +152,7 @@ mod tests {
             user: "ann".into(),
             set_password: true,
             ssh_keys: vec![KEY.into()],
+            ssh_passwords: true,
             packages: vec!["tree".into(), "httpd".into()],
             script: Some("echo \"hi: there\"\r\nexit 0".into()),
             ..Default::default()
@@ -160,9 +164,10 @@ mod tests {
         assert!(u.contains("  - \"tree\"\n  - \"httpd\"\n"));
         assert!(u.contains("content: \"#!/bin/sh\\necho \\\"hi: there\\\"\\nexit 0\\n\""), "{u}");
         assert!(u.contains("runcmd:\n  - [/var/lib/vmpire/script]\n"));
-        let keys_only = user_data(&Settings { set_password: false, script: None, packages: vec![], ..s }, None);
+        assert!(u.contains("\nssh_pwauth: true\n"));
+        let keys_only = user_data(&Settings { set_password: false, ssh_passwords: false, script: None, packages: vec![], ..s }, None);
         assert!(keys_only.contains("lock_passwd: true") && keys_only.contains("NOPASSWD") && !keys_only.contains("hashed_passwd"));
-        assert!(!keys_only.contains("runcmd") && !keys_only.contains("packages:"));
+        assert!(!keys_only.contains("runcmd") && !keys_only.contains("packages:") && !keys_only.contains("ssh_pwauth"));
         assert_eq!(meta_data("4a0f", Some("web-01")), "instance-id: \"4a0f\"\nlocal-hostname: \"web-01\"\n");
         assert_eq!(meta_data("4a0f", None), "instance-id: \"4a0f\"\n");
     }

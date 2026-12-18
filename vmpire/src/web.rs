@@ -1541,6 +1541,7 @@ struct GuestFields {
     user: String,
     set_password: bool,
     ssh_keys: String,
+    ssh_passwords: bool,
     packages: String,
     script: String,
     /// Only administrators give scripts.
@@ -1561,6 +1562,7 @@ impl GuestFields {
             user: if s.user.is_empty() { "root".into() } else { s.user.clone() },
             set_password: s.set_password,
             ssh_keys: s.ssh_keys.join("\n"),
+            ssh_passwords: s.ssh_passwords,
             packages: s.packages.join(" "),
             script: s.script.clone().unwrap_or_default(),
             admin: user.is_admin(),
@@ -1580,6 +1582,7 @@ struct GuestInput {
     password: String,
     set_password: Option<String>,
     ssh_keys: String,
+    ssh_passwords: Option<String>,
     packages: String,
     script: String,
 }
@@ -1595,6 +1598,7 @@ impl GuestInput {
             password: get("password"),
             set_password: f.get("set_password").cloned(),
             ssh_keys: get("ssh_keys"),
+            ssh_passwords: f.get("ssh_passwords").cloned(),
             packages: get("packages"),
             script: get("script"),
         }
@@ -1609,6 +1613,7 @@ impl GuestInput {
             user: some(&self.guest_user).unwrap_or_else(|| "root".into()),
             set_password: self.set_password.is_some() || !self.password.is_empty(),
             ssh_keys: self.ssh_keys.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(String::from).collect(),
+            ssh_passwords: self.ssh_passwords.is_some(),
             packages: self.packages.split(|c: char| c == ',' || c.is_whitespace()).filter(|p| !p.is_empty()).map(String::from).collect(),
             script: some(&self.script),
         }
