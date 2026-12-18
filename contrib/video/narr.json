@@ -1,0 +1,70 @@
+[
+ {
+  "id": "title",
+  "text": "Welcome to VMpire, a web-based manager for KVM virtual machines on a Linux host. Let's take a tour of what it does, from making virtual machines to sharing them with a class or a team.",
+  "say": "Welcome to VMpire, a web based manager for KVM virtual machines on a Linux host. Let's take a tour of what it does, from making virtual machines to sharing them with a class or a team."
+ },
+ {
+  "id": "login",
+  "text": "VMpire runs as a service on the host and serves its pages over HTTPS. It has its own accounts: administrators, users who may create virtual machines, and users who only use the machines given to them. Alice is an administrator, so she starts on the dashboard."
+ },
+ {
+  "id": "dashboard",
+  "text": "The dashboard shows the host at a glance: how busy its processors, memory and network are, how many virtual machines are running, the busiest ones, the pools and the storage. Further down are graphs of the host's use over time, who is working right now, and the latest activity."
+ },
+ {
+  "id": "vms",
+  "text": "The Virtual machines page lists every machine Alice may see, with its state and buttons to start, shut down, reboot, pause or force it off. The small icon beside each name shows which Linux distribution, or Windows, it runs. VMpire learns that from the guest itself, or from the template or installer it came from."
+ },
+ {
+  "id": "vmpage",
+  "text": "Each virtual machine has its own page. At the top are its notes, where the people who manage it write what it is for, and what has changed as it ages. Below them are live graphs of its processor, memory, disk and network use. Ways in shows how to reach it, and Guest shows what the QEMU guest agent reports from inside: the operating system, host name, addresses, and who is logged in. Then come its hardware, guest settings, who may use it, and its own activity log."
+ },
+ {
+  "id": "console",
+  "text": "The console shows the machine's screen right in the browser, from the moment it is switched on. Watch it boot, run an installer, or fix one whose network is down, without opening anything else on the network."
+ },
+ {
+  "id": "newvm",
+  "text": "Making a virtual machine takes one form. Start from a template, which makes a new machine in moments, or install one from an ISO image, choosing its processors, memory, disk, network and firmware. Windows 11 gets UEFI with Secure Boot and a software TPM."
+ },
+ {
+  "id": "isos",
+  "text": "Installer ISO images can be uploaded from the browser, or downloaded by VMpire right on the host. The list below points to the newest installers of Fedora, Debian, Ubuntu, AlmaLinux, Rocky Linux and CentOS Stream. One click downloads one and compares its checksum."
+ },
+ {
+  "id": "templates",
+  "text": "A template turns a virtual machine's disks into a read-only base. Every machine made from it keeps only its own changes, so twenty desktops need little more space than one. Templates can also be imported from the cloud images that distributions publish. Their machines are set up at the first start by cloud-init: the user to log in as, SSH keys, packages, and a disk that grows to the size you choose.",
+  "say": "A template turns a virtual machine's disks into a read only base. Every machine made from it keeps only its own changes, so twenty desktops need little more space than one. Templates can also be imported from the cloud images that distributions publish. Their machines are set up at the first start by cloud init: the user to log in as, SSH keys, packages, and a disk that grows to the size you choose."
+ },
+ {
+  "id": "pools",
+  "text": "A pool is a numbered set of virtual machines from one template, such as lab-01, lab-02 and lab-03, handed out together to a class or a team. Grow it, and VMpire makes more. Its settings for memory, the CD drive and the guests apply to every machine in it.",
+  "say": "A pool is a numbered set of virtual machines from one template, such as lab oh one, lab oh two and lab oh three, handed out together to a class or a team. Grow it, and VMpire makes more. Its settings for memory, the CD drive and the guests apply to every machine in it."
+ },
+ {
+  "id": "users",
+  "text": "On the Users page, administrators add accounts and decide what each person may do. Groups give a whole class the same machines at once. Each person has a profile, with a picture and a few words about themselves, and notes they share with the administrators, for questions and answers."
+ },
+ {
+  "id": "entanglement",
+  "text": "For desktop virtual machines, VMpire has a companion: Entanglement, a free remote desktop for Linux, for GNOME and KDE Plasma, with sound, clipboard and shared folders. It is a separate project, installed inside the virtual machines, often in a template, so that every machine made from it has it."
+ },
+ {
+  "id": "ways",
+  "text": "When a machine runs Entanglement, its Ways in section finds it and shows its version, alongside SSH, and Remote Desktop for Windows machines. Open desktop brings it up in a new browser tab, through the host, so it works wherever VMpire itself does."
+ },
+ {
+  "id": "desktop",
+  "text": "The user logs in with their account on the virtual machine, and their desktop fills the tab, following the size of the window. The session keeps running when the tab is closed, and Entanglement's own client can connect to it as well."
+ },
+ {
+  "id": "admin",
+  "text": "Administrators can keep disks in more than one storage location, and see how full each one is. Everything people do goes in the activity log: who did what, to which machine, and whether it worked. And every month, VMpire writes a report of how the host and its machines were used."
+ },
+ {
+  "id": "end",
+  "text": "VMpire is free software under the GPL, version 3, with packages for Fedora and Enterprise Linux 10. Its User's Guide covers every feature in detail. Thanks for watching.",
+  "say": "VMpire is free software under the GPL, version three, with packages for Fedora and Enterprise Linux ten. Its User's Guide covers every feature in detail. Thanks for watching."
+ }
+]

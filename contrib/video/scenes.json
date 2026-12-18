@@ -1,0 +1,665 @@
+[
+ {
+  "id": "title",
+  "min": 15.4,
+  "do": [
+   [
+    "nav",
+    "file:///tmp/claude-1000/s/567713105258/scratchpad/video/cards/title.html"
+   ],
+   [
+    "js",
+    "document.getElementById('__ptr').style.display='none'"
+   ]
+  ]
+ },
+ {
+  "id": "login",
+  "min": 19.1,
+  "do": [
+   [
+    "nav",
+    "https://localhost:9449/login"
+   ],
+   [
+    "wait",
+    1.5
+   ],
+   [
+    "type",
+    "[name=username]",
+    "alice"
+   ],
+   [
+    "type",
+    "[name=password]",
+    "$VMPIRE_PASSWORD"
+   ],
+   [
+    "click",
+    "form button"
+   ],
+   [
+    "waitfor",
+    "text=Busiest VMs",
+    10
+   ],
+   [
+    "wait",
+    2
+   ]
+  ]
+ },
+ {
+  "id": "dashboard",
+  "min": 18.4,
+  "do": [
+   [
+    "move",
+    "text=CPU"
+   ],
+   [
+    "wait",
+    1
+   ],
+   [
+    "move",
+    "text=Virtual machines"
+   ],
+   [
+    "wait",
+    1
+   ],
+   [
+    "move",
+    "text=Busiest VMs"
+   ],
+   [
+    "wait",
+    1.5
+   ],
+   [
+    "scroll",
+    "text=Use of the host"
+   ],
+   [
+    "wait",
+    2.5
+   ],
+   [
+    "scroll",
+    "text=Current activity"
+   ],
+   [
+    "wait",
+    2
+   ],
+   [
+    "scroll",
+    "text=Latest activity"
+   ]
+  ]
+ },
+ {
+  "id": "vms",
+  "min": 21.5,
+  "do": [
+   [
+    "click",
+    "header a[href='/vms']"
+   ],
+   [
+    "waitfor",
+    "td.name",
+    10
+   ],
+   [
+    "wait",
+    1.5
+   ],
+   [
+    "move",
+    "td.name img"
+   ],
+   [
+    "wait",
+    2
+   ],
+   [
+    "move",
+    "a[href='/vms/fb1060bb-8992-40ba-b4bc-6823d51cf296']"
+   ],
+   [
+    "wait",
+    1.5
+   ],
+   [
+    "move",
+    "a[href='/vms/d40ff23b-ac7e-4770-8cbe-2b4232256252']"
+   ],
+   [
+    "wait",
+    1.5
+   ],
+   [
+    "move",
+    "td.actions .btn"
+   ]
+  ]
+ },
+ {
+  "id": "vmpage",
+  "min": 30.4,
+  "do": [
+   [
+    "click",
+    "a[href='/vms/5ce594e9-5b32-44b2-94af-d23efadae6c6']"
+   ],
+   [
+    "waitfor",
+    "text=Notes",
+    10
+   ],
+   [
+    "wait",
+    1
+   ],
+   [
+    "move",
+    "text=Notes"
+   ],
+   [
+    "wait",
+    3
+   ],
+   [
+    "scroll",
+    "#vm-usage"
+   ],
+   [
+    "wait",
+    4
+   ],
+   [
+    "scroll",
+    "text=Ways in"
+   ],
+   [
+    "wait",
+    2.5
+   ],
+   [
+    "scroll",
+    "text=Guest"
+   ],
+   [
+    "wait",
+    3
+   ],
+   [
+    "scroll",
+    "text=Overview"
+   ],
+   [
+    "wait",
+    2
+   ],
+   [
+    "scroll",
+    "text=Guest settings"
+   ],
+   [
+    "wait",
+    1.5
+   ],
+   [
+    "scroll",
+    "text=Access"
+   ],
+   [
+    "wait",
+    1.5
+   ],
+   [
+    "scroll",
+    "text=Activity"
+   ]
+  ]
+ },
+ {
+  "id": "console",
+  "min": 16,
+  "do": [
+   [
+    "nav",
+    "https://localhost:9449/vms/b90aa02e-1943-4284-aab3-811e6dbcf68e"
+   ],
+   [
+    "wait",
+    1
+   ],
+   [
+    "click",
+    "button[hx-post*='/start?']"
+   ],
+   [
+    "wait",
+    1.5
+   ],
+   [
+    "nav",
+    "https://localhost:9449/vms/b90aa02e-1943-4284-aab3-811e6dbcf68e/console"
+   ],
+   [
+    "wait",
+    6
+   ]
+  ]
+ },
+ {
+  "id": "newvm",
+  "min": 19.4,
+  "do": [
+   [
+    "nav",
+    "https://localhost:9449/vms/new"
+   ],
+   [
+    "wait",
+    1
+   ],
+   [
+    "move",
+    "#from-template [name=template]"
+   ],
+   [
+    "wait",
+    2.5
+   ],
+   [
+    "scroll",
+    "text=Or install a new one"
+   ],
+   [
+    "wait",
+    1
+   ],
+   [
+    "type",
+    "form[hx-post=\"/vms/new\"] [name=name]",
+    "test-server"
+   ],
+   [
+    "move",
+    "form[hx-post=\"/vms/new\"] [name=iso]"
+   ],
+   [
+    "wait",
+    1.2
+   ],
+   [
+    "move",
+    "form[hx-post=\"/vms/new\"] [name=vcpus]"
+   ],
+   [
+    "move",
+    "form[hx-post=\"/vms/new\"] [name=memory_gib]"
+   ],
+   [
+    "move",
+    "form[hx-post=\"/vms/new\"] [name=disk_gib]"
+   ],
+   [
+    "move",
+    "form[hx-post=\"/vms/new\"] [name=os]"
+   ],
+   [
+    "wait",
+    1.2
+   ],
+   [
+    "move",
+    "form[hx-post=\"/vms/new\"] [name=firmware]"
+   ]
+  ]
+ },
+ {
+  "id": "isos",
+  "min": 19.5,
+  "do": [
+   [
+    "nav",
+    "https://localhost:9449/isos"
+   ],
+   [
+    "wait",
+    1
+   ],
+   [
+    "move",
+    "#iso-list td"
+   ],
+   [
+    "wait",
+    2
+   ],
+   [
+    "move",
+    "text=Download an ISO"
+   ],
+   [
+    "wait",
+    2
+   ],
+   [
+    "scroll",
+    "#iso-images"
+   ],
+   [
+    "wait",
+    2
+   ],
+   [
+    "move",
+    "text=Ubuntu 26.04"
+   ],
+   [
+    "wait",
+    1.5
+   ],
+   [
+    "scroll",
+    420
+   ],
+   [
+    "move",
+    "text=Rocky Linux 10"
+   ],
+   [
+    "wait",
+    1.5
+   ],
+   [
+    "move",
+    "#iso-images .btn"
+   ]
+  ]
+ },
+ {
+  "id": "templates",
+  "min": 26.2,
+  "do": [
+   [
+    "nav",
+    "https://localhost:9449/templates"
+   ],
+   [
+    "wait",
+    1
+   ],
+   [
+    "move",
+    "text=class-base"
+   ],
+   [
+    "wait",
+    2.5
+   ],
+   [
+    "move",
+    "text=fedora-45-server"
+   ],
+   [
+    "wait",
+    2.5
+   ],
+   [
+    "move",
+    "text=Import a disk image"
+   ],
+   [
+    "wait",
+    1
+   ],
+   [
+    "click",
+    "text=Import a disk image"
+   ],
+   [
+    "wait",
+    1.5
+   ],
+   [
+    "scroll",
+    "#cloud-images"
+   ],
+   [
+    "wait",
+    2
+   ],
+   [
+    "click",
+    "a[href='/templates/import?image=almalinux']"
+   ],
+   [
+    "wait",
+    2.5
+   ],
+   [
+    "move",
+    "[name=checksum]"
+   ],
+   [
+    "wait",
+    2
+   ],
+   [
+    "scroll",
+    350
+   ]
+  ]
+ },
+ {
+  "id": "pools",
+  "min": 18.4,
+  "do": [
+   [
+    "nav",
+    "https://localhost:9449/pools/lab"
+   ],
+   [
+    "wait",
+    1.5
+   ],
+   [
+    "move",
+    "text=lab-01"
+   ],
+   [
+    "wait",
+    2
+   ],
+   [
+    "scroll",
+    "text=Size"
+   ],
+   [
+    "wait",
+    2.5
+   ],
+   [
+    "scroll",
+    "text=Memory"
+   ],
+   [
+    "wait",
+    2
+   ],
+   [
+    "scroll",
+    "text=Guest settings"
+   ]
+  ]
+ },
+ {
+  "id": "users",
+  "min": 18.5,
+  "do": [
+   [
+    "nav",
+    "https://localhost:9449/users"
+   ],
+   [
+    "wait",
+    1.5
+   ],
+   [
+    "move",
+    "text=Add a user"
+   ],
+   [
+    "wait",
+    2.5
+   ],
+   [
+    "nav",
+    "https://localhost:9449/groups"
+   ],
+   [
+    "wait",
+    2.5
+   ],
+   [
+    "nav",
+    "https://localhost:9449/users/3/profile"
+   ],
+   [
+    "wait",
+    2
+   ],
+   [
+    "move",
+    "text=Profile"
+   ],
+   [
+    "wait",
+    2
+   ],
+   [
+    "move",
+    "textarea"
+   ]
+  ]
+ },
+ {
+  "id": "entanglement",
+  "min": 20.5,
+  "do": [
+   [
+    "nav",
+    "file:///tmp/claude-1000/s/567713105258/scratchpad/video/cards/entanglement.html"
+   ],
+   [
+    "js",
+    "document.getElementById('__ptr').style.display='none'"
+   ]
+  ]
+ },
+ {
+  "id": "ways",
+  "min": 17.9,
+  "do": [
+   [
+    "nav",
+    "https://localhost:9449/vms/d621736f-d45c-4cea-854e-e825c939e058"
+   ],
+   [
+    "waitfor",
+    "text=Open desktop",
+    15
+   ],
+   [
+    "scroll",
+    "text=Ways in"
+   ],
+   [
+    "wait",
+    2
+   ],
+   [
+    "move",
+    "#vm-reach .tag"
+   ],
+   [
+    "wait",
+    3
+   ],
+   [
+    "move",
+    "text=Open desktop"
+   ]
+  ]
+ },
+ {
+  "id": "desktop",
+  "min": 22,
+  "do": [
+   [
+    "nav",
+    "file:///tmp/claude-1000/s/567713105258/scratchpad/video/cards/ent-shots.html"
+   ],
+   [
+    "js",
+    "document.getElementById('__ptr').style.display='none'"
+   ]
+  ]
+ },
+ {
+  "id": "admin",
+  "min": 18.7,
+  "do": [
+   [
+    "nav",
+    "https://localhost:9449/storage"
+   ],
+   [
+    "wait",
+    4
+   ],
+   [
+    "nav",
+    "https://localhost:9449/log"
+   ],
+   [
+    "wait",
+    4.5
+   ],
+   [
+    "nav",
+    "https://localhost:9449/reports"
+   ],
+   [
+    "wait",
+    1
+   ],
+   [
+    "move",
+    "table a, main a"
+   ]
+  ]
+ },
+ {
+  "id": "end",
+  "min": 16.4,
+  "do": [
+   [
+    "nav",
+    "file:///tmp/claude-1000/s/567713105258/scratchpad/video/cards/end.html"
+   ],
+   [
+    "js",
+    "document.getElementById('__ptr').style.display='none'"
+   ]
+  ]
+ }
+]
