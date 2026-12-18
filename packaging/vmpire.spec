@@ -145,6 +145,8 @@ fi
 - A VM made from a template can have a larger first disk.
 - The import page lists the newest cloud images of six distributions,
   fills the form in with one, and checks their servers for newer ones.
+- ISO images can be downloaded by VMpire, from an address or from a list
+  of the distributions' newest installers, with their checksums compared.
 
 * Thu Dec 17 2026 VMpire developers - 0.6.1-1
 - A man page for vmpire.conf.

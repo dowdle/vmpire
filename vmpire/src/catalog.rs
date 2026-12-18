@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Where to get the cloud images of the common distributions: the list on
-//! the Import a disk image page. It is built in, and an administrator can
+//! the Import a disk image page (the list of installer ISOs, on the ISO
+//! images page, is made the same way, in `isocatalog`). It is built in, and an administrator can
 //! have VMpire look on the distributions' download servers for the newest
 //! release of each (Check for newer images). What it finds is kept in
 //! `cloud-images.json` in the state folder.
@@ -44,12 +45,24 @@ impl Image {
     }
 }
 
+/// An entry of a list, which belongs to a distribution.
+pub trait Entry: Clone + Serialize + serde::de::DeserializeOwned {
+    fn distro(&self) -> &str;
+}
+
+impl Entry for Image {
+    fn distro(&self) -> &str {
+        &self.key
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct Catalog {
+#[serde(bound = "T: Entry")]
+pub struct Catalog<T = Image> {
     /// When the servers were last looked at (Unix time); None: the list
     /// built into this version.
     pub checked: Option<i64>,
-    pub images: Vec<Image>,
+    pub images: Vec<T>,
     /// What could not be checked the last time, one line each.
     #[serde(default)]
     pub problems: Vec<String>,
@@ -142,48 +155,72 @@ fn path(state_dir: &Path) -> PathBuf {
     state_dir.join(FILE)
 }
 
-/// The list: the last one found, or the built-in one. A distribution the
+/// A list: the last one found, or the built-in one. A distribution the
 /// file does not have (one added in a later version) comes from the
-/// built-in list.
-pub fn load(state_dir: &Path) -> Catalog {
-    let mut c = std::fs::read(path(state_dir))
+/// built-in list; one this version does not list is left out. `order`
+/// is the distributions' keys, in the order shown.
+pub(crate) fn load_list<T: Entry>(file: &Path, built: Catalog<T>, order: &[&str]) -> Catalog<T> {
+    let mut c = std::fs::read(file)
         .ok()
-        .and_then(|b| serde_json::from_slice::<Catalog>(&b).ok())
-        .unwrap_or_else(built_in);
-    let built = built_in();
-    c.images.retain(|i| DISTROS.iter().any(|d| d.0 == i.key));
-    for b in built.images {
-        if !c.images.iter().any(|i| i.key == b.key) {
-            c.images.push(b);
+        .and_then(|b| serde_json::from_slice::<Catalog<T>>(&b).ok())
+        .unwrap_or_else(|| built.clone());
+    c.images.retain(|i| order.contains(&i.distro()));
+    for d in order {
+        if !c.images.iter().any(|i| i.distro() == *d) {
+            c.images.extend(built.images.iter().filter(|b| b.distro() == *d).cloned());
         }
     }
-    c.images.sort_by_key(|i| DISTROS.iter().position(|d| d.0 == i.key));
+    c.images.sort_by_key(|i| order.iter().position(|d| *d == i.distro()));
     c
 }
 
-/// Looks on the servers for the newest image of each distribution, and
-/// keeps what it found. Ones that cannot be read keep what was known.
-pub fn refresh(state_dir: &Path, now: i64) -> Result<Catalog> {
-    let mut c = load(state_dir);
+/// Looks on the servers for each distribution's newest entries, with
+/// `find`, and keeps what it found. One that cannot be read keeps what was
+/// known, and is named in the list's problems. `distros`: keys and names.
+pub(crate) fn refresh_list<T: Entry>(
+    file: &Path,
+    built: Catalog<T>,
+    distros: &[(&str, &str)],
+    find: impl Fn(&str) -> Result<Vec<T>>,
+    now: i64,
+) -> Result<Catalog<T>> {
+    let order: Vec<&str> = distros.iter().map(|d| d.0).collect();
+    let mut c = load_list(file, built, &order);
     let mut problems = vec![];
-    for (key, name, _) in DISTROS {
+    for (key, name) in distros {
         match find(key) {
-            Ok(mut new) => {
-                new.page = page(key);
-                if let Some(old) = c.images.iter_mut().find(|i| i.key == key) {
-                    *old = new;
-                }
+            Ok(new) if !new.is_empty() => {
+                let at = c.images.iter().position(|i| i.distro() == *key).unwrap_or(c.images.len());
+                c.images.retain(|i| i.distro() != *key);
+                let at = at.min(c.images.len());
+                c.images.splice(at..at, new);
             }
+            Ok(_) => problems.push(format!("{name}: found nothing")),
             Err(e) => problems.push(format!("{name}: {e:#}")),
         }
     }
     c.checked = Some(now);
     c.problems = problems;
-    let p = path(state_dir);
-    let tmp = p.with_extension("json.new");
+    let tmp = file.with_extension("json.new");
     std::fs::write(&tmp, serde_json::to_vec_pretty(&c)?).with_context(|| format!("cannot write {}", tmp.display()))?;
-    std::fs::rename(&tmp, &p).with_context(|| format!("cannot write {}", p.display()))?;
+    std::fs::rename(&tmp, file).with_context(|| format!("cannot write {}", file.display()))?;
     Ok(c)
+}
+
+fn keys() -> Vec<&'static str> {
+    DISTROS.iter().map(|d| d.0).collect()
+}
+
+/// The list of cloud images: the last one found, or the built-in one.
+pub fn load(state_dir: &Path) -> Catalog {
+    load_list(&path(state_dir), built_in(), &keys())
+}
+
+/// Looks on the servers for the newest image of each distribution, and
+/// keeps what it found. Ones that cannot be read keep what was known.
+pub fn refresh(state_dir: &Path, now: i64) -> Result<Catalog> {
+    let distros: Vec<(&str, &str)> = DISTROS.iter().map(|d| (d.0, d.1)).collect();
+    refresh_list(&path(state_dir), built_in(), &distros, |k| find(k).map(|i| vec![i]), now)
 }
 
 fn find(key: &str) -> Result<Image> {
@@ -222,7 +259,7 @@ pub fn fetch(url: &str) -> Result<String> {
 }
 
 /// A plain file or folder name, safe to put in an address.
-fn plain(s: &str) -> bool {
+pub(crate) fn plain(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 200
         && !s.starts_with('.')
@@ -245,7 +282,7 @@ pub fn listing(html: &str) -> Vec<String> {
 }
 
 /// Folders of a listing whose names are whole numbers, highest first.
-fn numbered(html: &str, suffix: &str) -> Vec<u32> {
+pub(crate) fn numbered(html: &str, suffix: &str) -> Vec<u32> {
     let mut v: Vec<u32> = listing(html)
         .iter()
         .filter_map(|l| l.strip_suffix('/')?.strip_suffix(suffix)?.parse().ok())
@@ -256,7 +293,7 @@ fn numbered(html: &str, suffix: &str) -> Vec<u32> {
 }
 
 /// Whether a checksum file has a line for `file`.
-fn names(sums: &str, file: &str) -> bool {
+pub(crate) fn names(sums: &str, file: &str) -> bool {
     checksum_line(sums, file).is_some()
 }
 

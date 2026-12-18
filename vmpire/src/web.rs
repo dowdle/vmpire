@@ -109,6 +109,9 @@ pub fn router(state: S) -> Router {
         .route("/isos", get(isos_page))
         .route("/isos/upload", post(iso_upload).layer(DefaultBodyLimit::disable()))
         .route("/isos/delete", post(iso_delete))
+        .route("/isos/list", get(iso_list_part))
+        .route("/isos/download", post(iso_download))
+        .route("/isos/images", post(iso_images_check))
         .route("/assets/htmx.min.js", get(|| asset("text/javascript", include_str!("../assets/htmx.min.js"))))
         .route("/favicon.ico", get(|| asset("image/svg+xml", include_str!("../../data/logo/vmpire-mark.svg"))))
         .route("/assets/touch-icon.png", get(|| asset("image/png", &include_bytes!("../assets/touch-icon.png")[..])))
@@ -3409,6 +3412,8 @@ struct IsoList {
     /// Only administrators delete ISO images.
     admin: bool,
     isos: Vec<IsoFile>,
+    /// Downloads under way: what, and percent done.
+    downloads: Vec<(String, u64)>,
     error: Option<String>,
     notice: Option<String>,
 }
@@ -3418,14 +3423,61 @@ struct IsoList {
 struct IsosPage {
     c: Chrome,
     dir: String,
+    admin: bool,
     list: IsoList,
+    images: IsoImages,
 }
 
-async fn iso_list(st: &S, admin: bool, error: Option<String>, notice: Option<String>) -> IsoList {
+/// Where to get installer ISOs, on the ISO images page.
+#[derive(Template)]
+#[template(path = "iso_images.html")]
+struct IsoImages {
+    c: crate::catalog::Catalog<crate::isocatalog::Iso>,
+    admin: bool,
+    /// The ISO images there are already.
+    have: std::collections::HashSet<String>,
+    checked: String,
+    notice: Option<String>,
+    error: Option<String>,
+}
+
+fn checked_label(t: Option<i64>) -> String {
+    match t {
+        Some(t) => format!("Last checked {}.", log::local(t, c"%B %e, %Y, %H:%M")),
+        None => "As known when this version of VMpire was made; not checked since.".into(),
+    }
+}
+
+async fn iso_images(st: &S, admin: bool, notice: Option<String>, error: Option<String>) -> IsoImages {
+    let c = crate::isocatalog::load(&st.state_dir);
+    let hv = st.hv.clone();
+    let have = blocking(move || hv.isos()).await.unwrap_or_default().into_iter().map(|i| i.name).collect();
+    IsoImages { checked: checked_label(c.checked), c, admin, have, notice, error }
+}
+
+const ISO_DOWNLOAD: &str = "isodl:";
+
+async fn iso_list(st: &S, admin: bool, mut error: Option<String>, mut notice: Option<String>) -> IsoList {
+    // (how downloads ended is told once, on whichever page asks first)
+    let mut downloads = Vec::new();
+    for key in st.hv.job_keys(ISO_DOWNLOAD) {
+        if let Some((what, n)) = st.hv.job(&key) {
+            downloads.push((what, n));
+        } else if let Some(r) = st.hv.job_result(&key) {
+            let (to, m) = match r {
+                Ok(m) => (&mut notice, m),
+                Err(e) => (&mut error, e),
+            };
+            *to = Some(match to.take() {
+                Some(t) => format!("{t} {m}"),
+                None => m,
+            });
+        }
+    }
     let hv = st.hv.clone();
     match blocking(move || hv.isos()).await {
-        Ok(isos) => IsoList { admin, isos, error, notice },
-        Err(e) => IsoList { admin, isos: vec![], error: Some(error.unwrap_or_else(|| format!("{e:#}"))), notice },
+        Ok(isos) => IsoList { admin, isos, downloads, error, notice },
+        Err(e) => IsoList { admin, isos: vec![], downloads, error: Some(error.unwrap_or_else(|| format!("{e:#}"))), notice },
     }
 }
 
@@ -3433,8 +3485,148 @@ async fn isos_page(State(st): State<S>, Auth(s): Auth) -> Response {
     if !s.user.may_upload() {
         return denied();
     }
-    let list = iso_list(&st, s.user.is_admin(), None, None).await;
-    render(IsosPage { c: chrome(&st, s, "isos").await, dir: st.isos_dir.display().to_string(), list })
+    let admin = s.user.is_admin();
+    let list = iso_list(&st, admin, None, None).await;
+    let images = iso_images(&st, admin, None, None).await;
+    render(IsosPage { c: chrome(&st, s, "isos").await, dir: st.isos_dir.display().to_string(), admin, list, images })
+}
+
+async fn iso_list_part(State(st): State<S>, Auth(s): Auth) -> Response {
+    if !s.user.may_upload() {
+        return denied();
+    }
+    render(iso_list(&st, s.user.is_admin(), None, None).await)
+}
+
+/// Check for newer ISOs: administrators, since VMpire asks the servers.
+async fn iso_images_check(State(st): State<S>, Auth(s): Auth) -> Response {
+    if !s.user.is_admin() {
+        return denied();
+    }
+    let act = Act::new(&st, &s, "iso", "Check installer ISOs", "");
+    let dir = st.state_dir.clone();
+    let before = crate::isocatalog::load(&dir);
+    let r = blocking(move || crate::isocatalog::refresh(&dir, crate::db::now())).await;
+    let (notice, error) = match &r {
+        Ok(c) => {
+            let mut changed: Vec<String> = c
+                .images
+                .iter()
+                .filter(|i| !before.images.iter().any(|b| b.url == i.url && b.build == i.build))
+                .map(|i| if i.build.is_empty() { i.release.clone() } else { format!("{} {} ({})", i.release, i.edition, i.build) })
+                .collect();
+            changed.dedup();
+            let msg = if changed.is_empty() { "No newer ISOs.".to_string() } else { format!("Newer: {}.", changed.join(", ")) };
+            act.end(&Ok::<_, String>(msg.clone()));
+            (Some(msg), None)
+        }
+        Err(e) => {
+            act.end(&Err::<String, _>(format!("{e:#}")));
+            (None, Some(format!("{e:#}")))
+        }
+    };
+    render(iso_images(&st, true, notice, error).await)
+}
+
+#[derive(Deserialize)]
+struct IsoDownloadForm {
+    /// An ISO of the list.
+    id: Option<String>,
+    /// Or an address, with a checksum or checksum file's address.
+    url: Option<String>,
+    checksum: Option<String>,
+}
+
+/// Has VMpire download an ISO image (administrators).
+async fn iso_download(State(st): State<S>, Auth(s): Auth, Form(f): Form<IsoDownloadForm>) -> Response {
+    if !s.user.is_admin() {
+        return denied();
+    }
+    let mut act = Act::new(&st, &s, "iso", "Download ISO", "");
+    let r: anyhow::Result<(String, String, Option<SumSource>)> = (|| {
+        let (url, name, sums) = match f.id.as_deref().filter(|i| !i.is_empty()) {
+            Some(id) => {
+                let i = crate::isocatalog::by_id(&st.state_dir, id)?;
+                let sums = (!i.sums.is_empty()).then(|| SumSource::File(i.sums.clone()));
+                (i.url.clone(), i.name().to_string(), sums)
+            }
+            None => {
+                let url = f.url.as_deref().unwrap_or_default().trim().to_string();
+                crate::images::check_url(&url)?;
+                let sums = sum_source(f.checksum.as_deref().unwrap_or_default())?;
+                let name = image_source(&url);
+                (url, name, sums)
+            }
+        };
+        act.e.object = name.clone();
+        if !valid_iso_name(&name) {
+            anyhow::bail!("{name}: ISO file names must end in .iso and use only letters, digits and . _ - +");
+        }
+        if st.isos_dir.join(&name).exists() {
+            anyhow::bail!("there is already an ISO named {name}");
+        }
+        Ok((url, name, sums))
+    })();
+    let (url, name, sums) = match r {
+        Ok(x) => x,
+        Err(e) => {
+            act.end(&Err::<String, _>(format!("{e:#}")));
+            return render(iso_list(&st, true, Some(format!("{e:#}")), None).await);
+        }
+    };
+    let staged = crate::images::staged_name();
+    let (st2, staged2, name2) = (st.clone(), staged.clone(), name.clone());
+    let started = st.hv.in_background(
+        &format!("{ISO_DOWNLOAD}{}", name.to_lowercase()),
+        &format!("{name}: starting"),
+        move |tell| {
+            let r = (|| {
+                let path = st2.isos_dir.join(&staged2);
+                let sum = match &sums {
+                    Some(SumSource::File(list)) => {
+                        tell(&format!("{name2}: reading the checksum file"), 0);
+                        let text = crate::catalog::fetch(list)?;
+                        Some(crate::catalog::checksum_for(&text, &image_source(&url)).context("cannot use the checksum file")?)
+                    }
+                    Some(SumSource::Given(c)) => Some(c.clone()),
+                    None => None,
+                };
+                let max = crate::images::free_space(&st2.isos_dir)?.saturating_sub(crate::images::SPARE);
+                crate::images::download(&url, &path, max, &|got, total| {
+                    let of = total.map(|t| format!(" of {}", crate::hv::size_label(t))).unwrap_or_default();
+                    tell(&format!("{name2}: downloading {}{of}", crate::hv::size_label(got)), total.map(|t| got * 100 / t.max(1)).unwrap_or(0));
+                })?;
+                if let Some(sum) = &sum {
+                    tell(&format!("{name2}: comparing the checksum"), 100);
+                    sum.check(&path)?;
+                }
+                let mut head = vec![0u8; 0x8006];
+                let n = std::io::Read::read(&mut std::fs::File::open(&path)?, &mut head)?;
+                if n < head.len() || &head[0x8001..0x8006] != b"CD001" {
+                    anyhow::bail!("the download is not an ISO image");
+                }
+                let dest = st2.isos_dir.join(&name2);
+                if dest.exists() {
+                    anyhow::bail!("there is already an ISO named {name2}");
+                }
+                std::fs::rename(&path, &dest)?;
+                let _ = st2.hv.refresh_isos();
+                let size = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
+                let checked = if sum.is_some() { ", its checksum compared" } else { "" };
+                Ok(format!("Downloaded {name2} ({}{checked}).", crate::hv::size_label(size)))
+            })();
+            st2.hv.remove_staged(&st2.isos_dir, &staged2);
+            r.map_err(|e| e.context(format!("downloading {name2} failed")))
+        },
+        move |r| act.end(r),
+    );
+    match started {
+        Ok(()) => render(iso_list(&st, true, None, None).await),
+        Err(e) => {
+            st.hv.remove_staged(&st.isos_dir, &staged);
+            render(iso_list(&st, true, Some(format!("{e:#}")), None).await)
+        }
+    }
 }
 
 pub fn valid_iso_name(n: &str) -> bool {

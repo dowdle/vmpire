@@ -432,6 +432,43 @@ administrator can also copy ISO files straight into
 
 ![ISO images](images/isos.png)
 
+**Downloading an ISO.** Administrators can have VMpire download an ISO
+on the host itself, which is usually much faster than downloading it
+through the browser and uploading it again:
+
+- **Download an ISO** takes the ISO's address and, optionally, its
+  checksum: the SHA-256 or SHA-512 value, its line from the distribution's
+  `SHA256SUMS`, `SHA512SUMS` or `CHECKSUM` file, or that file's own
+  `https://` address, which VMpire then reads for the ISO's line. A
+  download that does not match is refused. The ISO keeps the address's
+  file name.
+- The ISO page shows the download's progress while it runs; you can leave
+  the page meanwhile. Only a complete ISO image is added to the list.
+
+**Where to get installer ISOs.** Below the forms, the ISO page lists the
+newest x86_64 installers of Fedora (Workstation, KDE Plasma Desktop and
+Server), Debian (netinstall), Ubuntu LTS (Desktop and Server), AlmaLinux
+and Rocky Linux (DVD and Minimal) and CentOS Stream (DVD and Boot), with
+links to each ISO, its checksum file and the distribution's page:
+
+![Where to get installer ISOs](images/iso-images.png)
+
+- **Download** (administrators) downloads one with its checksum file, as
+  above. An ISO that is already there says so instead.
+- **Check for newer ISOs** (administrators) asks the distributions'
+  servers for their newest releases, as **Check for newer images** does
+  for cloud images ([section 6.7](#67-templates-from-disk-images)). The
+  list is kept in `/var/lib/vmpire/iso-images.json`.
+- **Windows 11** is only a link to Microsoft's download page, which makes
+  a download link for each visitor: download it there and upload it.
+- **VirtIO drivers for Windows** is the ISO of drivers and guest tools a
+  Windows VM needs for VirtIO disks and network cards and for guest
+  information ([section 5.5](#55-guest-information-and-ways-in)): give it
+  to the VM as a second CD, or after installing. Its makers publish no
+  checksum for it.
+- Users who can create VMs but are not administrators see the list with
+  its links, and upload what they download.
+
 ### 5.2 Creating a VM
 
 **New VM** on the Virtual machines page opens the form:
@@ -1924,8 +1961,8 @@ and only while someone looks at the dashboard or a pool.
   would read; the format found is then given to the conversion explicitly.
   A cloud image's VM gets its password only as a SHA-512 hash, in a file
   only root can read in the guest.
-- **Check for newer images** reads directory listings and checksum files
-  from six fixed download servers, over HTTPS only. Names taken from them
+- **Check for newer images** and **Check for newer ISOs** read directory
+  listings and checksum files from fixed download servers, over HTTPS only. Names taken from them
   must be plain file and folder names before they become part of an
   address, and nothing from them is downloaded until an administrator
   imports it.
@@ -1962,6 +1999,11 @@ running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
   distribution's page. **Fill in** puts one into the form, and **Check for
   newer images** asks the distributions' servers for newer releases and
   builds. The Checksum field also takes a checksum file's address.
+- **Installer ISOs:** administrators can have VMpire download an ISO on
+  the host, from an address, with its checksum compared
+  ([§5.1](#51-iso-images)). The ISO page lists the newest installers of
+  the same distributions, plus the VirtIO drivers for Windows and a link
+  to Windows 11, with **Download** and **Check for newer ISOs**.
 - **Disk size for VMs from templates:** a VM made from any template can
   have a larger first disk than the template's.
 - **Windows images** get SATA disks and an e1000e network card, which need
@@ -2512,6 +2554,10 @@ What until now is done by hand on the host with `virt-sysprep`,
       checksum file's address as the checksum; **Check for newer images**
       (administrators) reads the distributions' listings for newer
       releases and builds, kept in `cloud-images.json`.
+    - **Installer ISOs** the same way, on the ISO images page: downloaded
+      by VMpire from an address (administrators), with their checksum
+      compared, and a list of the distributions' newest installers, the
+      VirtIO drivers and a link to Windows 11, kept in `iso-images.json`.
     - **Windows images** (from VMware or Hyper-V) get SATA disks and an
       e1000e network card, which need no extra drivers.
     - **cloud-init** sets up the VMs of cloud images. The template's image

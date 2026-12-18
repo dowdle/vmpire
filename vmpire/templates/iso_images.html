@@ -1,0 +1,22 @@
+<section class="panel" id="iso-images">
+  <h2>Where to get installer ISOs</h2>
+  {% if admin %}<p class="muted">The newest x86_64 installer ISOs of each distribution. <strong>Download</strong> has VMpire download one on the host, compare it with its checksum file, and add it to the list above.</p>
+  {% else %}<p class="muted">The newest x86_64 installer ISOs of each distribution. Download one (and, to check it, its checksum file), then upload it above. Only administrators can have VMpire download an ISO itself.</p>{% endif %}
+  {% if let Some(n) = notice %}<div class="notice ok">{{ n }}</div>{% endif %}
+  {% if let Some(e) = error %}<div class="notice error">{{ e }}</div>{% endif %}
+  <table class="list">
+    <thead><tr><th>Distribution</th><th>ISO</th><th>Checksums</th>{% if admin %}<th></th>{% endif %}</tr></thead>
+    <tbody>
+    {% for i in c.images %}
+      <tr>
+        <td><a href="{{ i.page }}" target="_blank" rel="noopener noreferrer">{{ i.release }}</a><br><small class="muted">{{ i.edition }}{% if !i.build.is_empty() %}, {{ i.build }}{% endif %}</small></td>
+        <td>{% if i.url.is_empty() %}<a href="{{ i.page }}" target="_blank" rel="noopener noreferrer">on Microsoft's download page</a><br><small class="muted">VMpire cannot download it: the page makes a link for each visitor.</small>{% else %}<a href="{{ i.url }}" rel="noopener noreferrer">{{ i.name() }}</a>{% endif %}</td>
+        <td>{% if !i.sums.is_empty() %}<a href="{{ i.sums }}" target="_blank" rel="noopener noreferrer">{{ i.sums_file() }}</a>{% else if !i.url.is_empty() %}<small class="muted">none published</small>{% endif %}</td>
+        {% if admin %}<td>{% if !i.url.is_empty() %}{% if have.contains(i.name()) %}<small class="muted">already here</small>{% else %}<button class="btn small" hx-post="/isos/download" hx-vals='{"id": "{{ i.id() }}"}' hx-target="#iso-list" hx-disabled-elt="this">Download</button>{% endif %}{% endif %}</td>{% endif %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if !c.problems.is_empty() %}<div class="notice error">Could not check, so these are as before:<ul>{% for p in c.problems %}<li>{{ p }}</li>{% endfor %}</ul></div>{% endif %}
+  <p class="muted">{{ checked }}{% if admin %} <button class="btn small" hx-post="/isos/images" hx-target="#iso-images" hx-swap="outerHTML" hx-disabled-elt="this">Check for newer ISOs</button> <small class="muted">asks each distribution's download server; it takes a few seconds</small>{% endif %}</p>
+</section>

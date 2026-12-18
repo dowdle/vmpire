@@ -10,4 +10,13 @@
     <progress id="upload-progress" max="100" value="0" hidden></progress>
     <div><button class="btn primary" type="submit">Upload</button></div>
   </form>
+  {% if admin %}<form class="panel form" hx-post="/isos/download" hx-target="#iso-list" hx-disabled-elt="find button">
+    <h2>Download an ISO</h2>
+    <label>From <input name="url" type="url" required placeholder="https://…/installer.iso">
+      <small>VMpire downloads it on the host, which is usually much faster than through the browser. It keeps the address's file name.</small></label>
+    <label>Checksum (optional) <input name="checksum" placeholder="SHA-256 or SHA-512, its line from the SUMS / CHECKSUM file, or that file's https:// address">
+      <small>The download is compared with it, so a damaged or changed file is refused.</small></label>
+    <div><button class="btn primary" type="submit">Download</button></div>
+  </form>{% endif %}
+  {{ images|safe }}
 {% endblock %}

@@ -332,6 +332,10 @@ What until now is done by hand on the host with `virt-sysprep`,
      checksum file's address as the checksum; **Check for newer images**
      (administrators) reads the distributions' listings for newer
      releases and builds, kept in `cloud-images.json`.
+   - **Installer ISOs** the same way, on the ISO images page: downloaded
+     by VMpire from an address (administrators), with their checksum
+     compared, and a list of the distributions' newest installers, the
+     VirtIO drivers and a link to Windows 11, kept in `iso-images.json`.
    - **Windows images** (from VMware or Hyper-V) get SATA disks and an
      e1000e network card, which need no extra drivers.
    - **cloud-init** sets up the VMs of cloud images. The template's image
