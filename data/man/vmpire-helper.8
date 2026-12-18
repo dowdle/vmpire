@@ -1,4 +1,4 @@
-.TH VMPIRE-HELPER 8 2026-12 "VMpire 0.6.1" "System Administration"
+.TH VMPIRE-HELPER 8 2026-12 "VMpire 0.7.0" "System Administration"
 .nr HY 0
 .nh
 .SH NAME
@@ -14,7 +14,9 @@ does the work on VMs' disks that the web service,
 has no rights to do: it generalizes the copy of a Linux guest while a
 template is made, and writes the guest settings (host name, time zone,
 password, SSH keys, packages and a first-start script) into a new or
-shut-off VM. It is not run by hand.
+shut-off VM. It also checks and converts disk images imported as templates
+(such as cloud images), and writes the cloud-init settings of VMs made from
+them. It is not run by hand.
 .PP
 systemd starts it when
 .B vmpired
@@ -28,7 +30,9 @@ group may use), and it stops after two minutes without requests.
 It takes only requests from a fixed list, which name a VM, or a template's
 images, by their libvirt storage pool and volume: never a path or a
 command line. It looks the images up itself, and works only on VMs that are
-shut off.
+shut off. An image to import is named by the hidden file name
+.B vmpired
+gave it in the ISO folder.
 .PP
 The tools that open a guest's disks,
 .BR virt-sysprep (1)
@@ -46,7 +50,25 @@ in the guest; follow it there with
 .BR "journalctl \-u vmpire-first-start" ).
 .PP
 Passwords for guests reach it in the request, never on a command line, and
-are neither stored nor logged.
+are neither stored nor logged. For a VM made from a cloud image, the
+guest gets only the password's SHA-512 hash, in cloud-init's user-data.
+.SH IMPORTED IMAGES
+An uploaded or downloaded image is not trusted.
+.BR qemu-img (1),
+run as
+.BR vmpire-tools ,
+says what it is; the helper refuses anything but qcow2, raw, VMDK, VHD and
+VHDX, encrypted images, disks over 64 TiB, and images that refer to other
+files (a backing image, a separate data file, VMDK extents), which
+converting would read. It then converts the image into a new qcow2 image
+in a template store, with the format it found given explicitly. For a
+cloud image it writes
+.I /etc/cloud/cloud.cfg.d/90-vmpire.cfg
+into the template's image, which tells cloud-init to read its settings from
+.I /var/lib/cloud/seed/nocloud
+on the VM's own disk; it writes those settings
+.RI ( meta-data " and " user-data )
+into each new or reset VM made from it.
 .PP
 On Enterprise Linux hosts, whose libguestfs leaves
 .B btrfs-progs
@@ -54,7 +76,9 @@ out of its small VM, it adds that from the host when the host has it, so
 guests on Btrfs can be worked on.
 .SH REQUIREMENTS
 .B guestfs-tools
-on the host (recommended by the package). Without it the web pages say
+on the host (recommended by the package), and
+.B qemu-img
+(required). Without it the web pages say
 what to install, and templates are made without generalizing.
 .SH OPTIONS
 .TP

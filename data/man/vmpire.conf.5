@@ -1,4 +1,4 @@
-.TH VMPIRE.CONF 5 2026-12 "VMpire 0.6.1" "File Formats"
+.TH VMPIRE.CONF 5 2026-12 "VMpire 0.7.0" "File Formats"
 .nr HY 0
 .nh
 .SH NAME
@@ -101,7 +101,10 @@ The folder of installation ISO images (the pool
 .IR /var/lib/libvirt/images/vmpire-iso .
 It belongs to the
 .B vmpire
-user, which writes uploads there.
+user, which writes uploads there. Disk images being imported as templates
+wait there too, as hidden files
+.RI ( .image- ...),
+until they are converted: it needs room for the largest image.
 .TP
 .B templates_dir
 The folder of templates' read-only base images (the pool

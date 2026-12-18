@@ -45,6 +45,11 @@ pub fn template_key(name: &str) -> String {
     format!("template:{}", name.to_lowercase())
 }
 
+/// A template being imported from a disk image.
+pub fn import_key(name: &str) -> String {
+    format!("import:{}", name.to_lowercase())
+}
+
 pub fn pool_key(name: &str) -> String {
     format!("pool:{}", name.to_lowercase())
 }
@@ -306,6 +311,13 @@ impl Hypervisor {
             }
         };
         Some((j.what, n.min(99)))
+    }
+
+    /// The keys of the jobs, busy or ended, whose keys start with `prefix`.
+    pub fn job_keys(&self, prefix: &str) -> Vec<String> {
+        let mut k: Vec<String> = self.jobs().0.keys().filter(|k| k.starts_with(prefix)).cloned().collect();
+        k.sort();
+        k
     }
 
     /// How a VM's last job ended, told once.

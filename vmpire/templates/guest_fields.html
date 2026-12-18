@@ -9,10 +9,10 @@
 <datalist id="timezones">{% for z in crate::customize::timezones() %}<option>{{ z }}</option>{% endfor %}</datalist>
 <div class="row2">
   <label>User in the guest <input name="guest_user" value="{{ user }}" maxlength="32" pattern="[A-Za-z_][A-Za-z0-9._\-]*">
-    <small>Must be there already; gets the password and keys below.</small></label>
+    <small>Must be there already, and gets the password and keys below; a cloud image's is made new (not root).</small></label>
   {% if ask %}<label class="check"><input type="checkbox" name="set_password" value="yes"{% if set_password %} checked{% endif %}> Ask for this user's password each time</label>
   {% else %}<label>New password <input name="password" type="password" autocomplete="new-password" maxlength="256">
-    <small>Empty: left as it is. VMpire does not keep it.</small></label>{% endif %}
+    <small>Empty: left as it is (a cloud image's user then has none). VMpire does not keep it.</small></label>{% endif %}
 </div>
 <label>SSH public keys <textarea name="ssh_keys" rows="3" wrap="off" spellcheck="false" placeholder="ssh-ed25519 AAAA… name">{{ ssh_keys }}</textarea>
   <small>One on a line; added to those the user has.</small></label>

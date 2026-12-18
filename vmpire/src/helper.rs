@@ -9,7 +9,9 @@
 //! run as an account of their own without rights, vmpire-tools, which owns
 //! just the images being worked on for as long as that takes.
 
+use crate::cloudinit;
 use crate::customize::{self, Settings};
+use crate::images::{self, Info};
 use crate::hv::{Hypervisor, err, summary};
 use crate::storage::{is_images_pool, is_templates_pool};
 use anyhow::{Context, Result, anyhow, bail};
@@ -30,6 +32,7 @@ pub const SOCKET: &str = "/run/vmpire-helper.sock";
 const TOOLS_USER: &str = "vmpire-tools";
 const SYSPREP: &str = "/usr/bin/virt-sysprep";
 const CUSTOMIZE: &str = "/usr/bin/virt-customize";
+const QEMU_IMG: &str = "/usr/bin/qemu-img";
 /// What the tools' small VM is made from: lists of packages of the host's.
 const APPLIANCE: &str = "/usr/lib64/guestfs/supermin.d";
 /// A tool that takes longer than this is stopped.
@@ -93,8 +96,21 @@ pub enum Request {
     /// Clears a new template's identity. Its images, in the order of the
     /// VM's disks: complete ones, which nothing uses yet.
     Generalize { images: Vec<Image>, keep: Vec<Keep> },
-    /// Puts settings on the disks of a shut-off VM.
-    Customize { vm: String, settings: Box<Settings>, password: Option<Secret> },
+    /// Puts settings on the disks of a shut-off VM. `first`: it has never
+    /// started (it is new, or was reset): a VM made from a cloud image then
+    /// gets its cloud-init seed.
+    Customize {
+        vm: String,
+        settings: Box<Settings>,
+        password: Option<Secret>,
+        #[serde(default)]
+        first: bool,
+    },
+    /// Says what a staged image (in the ISO folder) is: images::Info.
+    Inspect { staged: String },
+    /// Converts a staged image into a new template's image, which is empty;
+    /// with `cloud_init`, tells cloud-init in it where its settings are.
+    Import { staged: String, into: Image, cloud_init: bool },
 }
 
 impl Request {
@@ -102,7 +118,9 @@ impl Request {
     fn label(&self) -> String {
         match self {
             Request::Generalize { images, keep } => format!("generalize {images:?}, keep {keep:?}"),
-            Request::Customize { vm, settings, .. } => format!("customize the VM {vm}: {}", settings.label()),
+            Request::Customize { vm, settings, first, .. } => format!("customize the VM {vm}{}: {}", if *first { " (first start)" } else { "" }, settings.label()),
+            Request::Inspect { staged } => format!("look at the image {staged}"),
+            Request::Import { staged, into, cloud_init } => format!("import the image {staged} as {into:?}{}", if *cloud_init { ", with cloud-init" } else { "" }),
         }
     }
 }
@@ -280,7 +298,9 @@ impl Service {
         }).unwrap_or_else(|p| p.into_inner());
         match r {
             Request::Generalize { images, keep } => self.generalize(images, keep, step),
-            Request::Customize { vm, settings, password } => self.customize(vm, settings, password.as_ref(), step),
+            Request::Customize { vm, settings, password, first } => self.customize(vm, settings, password.as_ref(), *first, step),
+            Request::Inspect { staged } => self.inspect(staged).and_then(|i| Ok(serde_json::to_string(&i)?)),
+            Request::Import { staged, into, cloud_init } => self.import(staged, into, *cloud_init, step),
         }
     }
 
@@ -309,7 +329,7 @@ impl Service {
         Ok("generalized".into())
     }
 
-    fn customize(&self, vm: &str, s: &Settings, password: Option<&Secret>, step: &dyn Fn(&str)) -> Result<String> {
+    fn customize(&self, vm: &str, s: &Settings, password: Option<&Secret>, first: bool, step: &dyn Fn(&str)) -> Result<String> {
         s.check()?;
         if let Some(p) = password {
             customize::check_password(&p.0)?;
@@ -317,7 +337,11 @@ impl Service {
         if s.set_password != password.is_some() || s.is_empty() {
             bail!("the settings are not complete");
         }
-        let paths = self.vm_images(vm)?;
+        let (paths, cloud_init) = self.vm_images(vm)?;
+        let seed = cloud_init && first;
+        if seed {
+            cloudinit::check(s, password.is_some())?;
+        }
         let work = Work::new(self.tools)?;
         let _lent = paths.iter().map(|p| Lent::new(p, self.tools)).collect::<Result<Vec<_>>>()?;
         step("setting up the guest");
@@ -326,7 +350,10 @@ impl Service {
         for p in &paths {
             c.arg("-a").arg(p);
         }
-        c.arg("--run").arg(work.file("check", &customize::checks(s))?);
+        // (a cloud image's user is made by cloud-init, later)
+        if !seed {
+            c.arg("--run").arg(work.file("check", &customize::checks(s))?);
+        }
         if let Some(h) = &s.hostname {
             c.args(["--hostname", h]);
         }
@@ -334,6 +361,24 @@ impl Service {
             c.args(["--timezone", z]);
         }
         let file = |name: &str, text: &str| -> Result<String> { Ok(work.file(name, text)?.display().to_string()) };
+        let put = |c: &mut Command, name: &str, text: &str, to: &str, mode: &str| -> Result<()> {
+            c.arg("--upload").arg(format!("{}:{to}", file(name, text)?));
+            c.arg("--chown").arg(format!("0:0:{to}"));
+            c.arg("--chmod").arg(format!("{mode}:{to}"));
+            Ok(())
+        };
+        if cloud_init && (seed || s.hostname.is_some()) {
+            // (cloud-init keeps /etc/hosts with meta-data's host name)
+            c.args(["--mkdir", cloudinit::SEED]);
+            put(&mut c, "meta-data", &cloudinit::meta_data(vm, s.hostname.as_deref()), &format!("{}/meta-data", cloudinit::SEED), "0644")?;
+        }
+        if seed {
+            let hash = password.map(|p| cloudinit::hash(&p.0)).transpose()?;
+            put(&mut c, "user-data", &cloudinit::user_data(s, hash.as_deref()), &format!("{}/user-data", cloudinit::SEED), "0600")?;
+            c.arg("--run").arg(work.file("finish", &customize::finish(&Settings { hostname: s.hostname.clone(), ..Default::default() }))?);
+            work.run(c, step)?;
+            return Ok("set up; cloud-init does the rest at the first start".into());
+        }
         if !s.ssh_keys.is_empty() {
             c.arg("--ssh-inject").arg(format!("{}:file:{}", s.user, file("keys", &(s.ssh_keys.join("\n") + "\n"))?));
         }
@@ -361,9 +406,81 @@ impl Service {
         Ok("set up".into())
     }
 
+    /// A staged image: a plain file in the ISO folder, by the name VMpire
+    /// gives them.
+    fn staged(&self, name: &str) -> Result<PathBuf> {
+        if !images::valid_staged(name) {
+            bail!("{name} is not an image VMpire has been given");
+        }
+        let dir = self.hv.with(|c| {
+            let x = c.lookup_storage_pool_by_name(crate::hv::ISO_POOL).and_then(|p| p.xml_desc(0)).map_err(err)?;
+            let d = roxmltree::Document::parse(&x)?;
+            d.descendants()
+                .find(|n| n.has_tag_name("target"))
+                .and_then(|t| t.children().find(|n| n.has_tag_name("path")))
+                .and_then(|p| p.text())
+                .map(PathBuf::from)
+                .ok_or_else(|| anyhow!("the ISO folder has no path"))
+        })?;
+        Ok(dir.join(name))
+    }
+
+    /// What a staged image is, checked: see images::check_info.
+    fn look(&self, work: &Work, file: &Path) -> Result<Info> {
+        let f = file.to_str().ok_or_else(|| anyhow!("unusable file name"))?;
+        let mut c = work.command(QEMU_IMG);
+        c.args(["info", "--output=json", "--", f]);
+        let (format, virtual_size) = images::check_info(&work.capture(c)?, f)?;
+        if format == "raw" {
+            let mut head = Vec::new();
+            std::fs::File::open(file)?.take(0x8010).read_to_end(&mut head)?;
+            if let Some(what) = images::not_a_disk(&head) {
+                bail!("it is not a disk image but {what}");
+            }
+        }
+        let mut c = work.command(QEMU_IMG);
+        c.args(["measure", "--output=json", "-f", &format, "-O", "qcow2", "--", f]);
+        let required = images::measured(&work.capture(c)?)?;
+        Ok(Info { format, virtual_size, required })
+    }
+
+    fn inspect(&self, staged: &str) -> Result<Info> {
+        let file = self.staged(staged)?;
+        let work = Work::new(self.tools)?;
+        let _lent = Lent::new(&file, self.tools)?;
+        self.look(&work, &file)
+    }
+
+    fn import(&self, staged: &str, into: &Image, cloud_init: bool, step: &dyn Fn(&str)) -> Result<String> {
+        let file = self.staged(staged)?;
+        let target = self.new_template_images(std::slice::from_ref(into))?.remove(0);
+        let work = Work::new(self.tools)?;
+        let _lent = (Lent::new(&file, self.tools)?, Lent::new(&target, self.tools)?);
+        // (looked at again: what was looked at before may have changed)
+        let info = self.look(&work, &file)?;
+        step("converting the image");
+        let mut c = work.command(QEMU_IMG);
+        c.args(["convert", "-n", "--target-is-zero", "-f", &info.format, "-O", "qcow2", "--"]).arg(&file).arg(&target);
+        work.run(c, step)?;
+        if cloud_init {
+            step("telling cloud-init where its settings are");
+            let mut c = work.tool(CUSTOMIZE);
+            c.args(["--no-logfile", "--format", "qcow2", "-a"]).arg(&target);
+            c.arg("--run").arg(work.file("check", CLOUD_INIT_CHECK)?);
+            c.args(["--mkdir", "/etc/cloud/cloud.cfg.d"]);
+            c.arg("--upload").arg(format!("{}:{}", work.file("datasource", cloudinit::DATASOURCE)?.display(), cloudinit::DATASOURCE_FILE));
+            c.arg("--chown").arg(format!("0:0:{}", cloudinit::DATASOURCE_FILE));
+            c.arg("--chmod").arg(format!("0644:{}", cloudinit::DATASOURCE_FILE));
+            c.arg("--run").arg(work.file("finish", &customize::finish(&Settings::default()))?);
+            work.run(c, step)?;
+        }
+        Ok("imported".into())
+    }
+
     /// The disks of a shut-off VM: qcow2 images in VMpire's storage, alone
-    /// or on a template's, that no other VM has.
-    fn vm_images(&self, uuid: &str) -> Result<Vec<PathBuf>> {
+    /// or on a template's, that no other VM has; and whether cloud-init sets
+    /// it up.
+    fn vm_images(&self, uuid: &str) -> Result<(Vec<PathBuf>, bool)> {
         self.hv.with(|c| {
             let d = c.lookup_domain_by_uuid_string(uuid).map_err(|_| anyhow!("no such VM"))?;
             let sum = summary(&d)?;
@@ -403,7 +520,7 @@ impl Service {
                     bail!("a disk of {} is also the VM {}'s", sum.name, o.name().unwrap_or_default());
                 }
             }
-            Ok(paths)
+            Ok((paths, crate::images::uses_cloud_init(&xml)))
         })
     }
 
@@ -483,6 +600,11 @@ ConditionPathExistsGlob=!/etc/ssh/ssh_host_*_key\\n\\n[Service]\\nType=oneshot\\
 [Install]\\nWantedBy=multi-user.target\\n' > /etc/systemd/system/vmpire-ssh-host-keys.service && \
 mkdir -p /etc/systemd/system/multi-user.target.wants && \
 ln -sf ../vmpire-ssh-host-keys.service /etc/systemd/system/multi-user.target.wants/vmpire-ssh-host-keys.service; fi; true";
+
+/// Run in an imported image's system: is cloud-init there?
+const CLOUD_INIT_CHECK: &str = "#!/bin/sh\n\
+[ -d /etc/cloud ] && { [ -x /usr/bin/cloud-init ] || [ -x /bin/cloud-init ]; } || \
+{ echo 'VMpire: there is no cloud-init in this image; import it without cloud-init' >&2; exit 1; }\n";
 
 /// virt-sysprep's usual operations, less what is kept. Not "customize": it
 /// writes a machine ID, which every copy would share.
@@ -565,8 +687,15 @@ impl Work {
         Ok(w)
     }
 
-    /// A tool, with nothing of this process but its work folder.
+    /// A guestfs tool, with nothing of this process but its work folder.
     fn tool(&self, program: &str) -> Command {
+        let mut c = self.command(program);
+        c.arg("--no-network");
+        c
+    }
+
+    /// A program, with nothing of this process but its work folder.
+    fn command(&self, program: &str) -> Command {
         let mut c = Command::new(program);
         c.env_clear()
             .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
@@ -588,8 +717,32 @@ impl Work {
             // (as root, this drops the supplementary groups too)
             c.uid(u).gid(g);
         }
-        c.arg("--no-network");
         c
+    }
+
+    /// What a quick program says; it is stopped after a few minutes.
+    fn capture(&self, mut c: Command) -> Result<String> {
+        let name = Path::new(c.get_program()).file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let child = c.spawn().with_context(|| format!("cannot run {name}"))?;
+        let pid = child.id() as i32;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(child.wait_with_output());
+        });
+        let o = match rx.recv_timeout(Duration::from_secs(300)) {
+            Ok(o) => o?,
+            Err(_) => {
+                // SAFETY: the group is the program's own.
+                unsafe { libc::kill(-pid, libc::SIGKILL) };
+                bail!("{name} took too long and was stopped");
+            }
+        };
+        if !o.status.success() {
+            let e = String::from_utf8_lossy(&o.stderr);
+            let e = e.trim().lines().last().unwrap_or("").trim_start_matches("qemu-img: ").to_string();
+            bail!("{name} cannot read it: {}", if e.is_empty() { "it did not say why".into() } else { e });
+        }
+        Ok(String::from_utf8_lossy(&o.stdout).into_owned())
     }
 
     /// A file for a tool to read, which nobody else can.
@@ -756,6 +909,12 @@ mod tests {
         let t = serde_json::to_string(&r).unwrap();
         assert_eq!(t, r#"{"generalize":{"images":[{"pool":"vmpire-templates","volume":"a-vda.qcow2"}],"keep":["ssh"]}}"#);
         assert_eq!(serde_json::from_str::<Request>(&t).unwrap(), r);
+        let r = Request::Import { staged: ".image-0123456789abcdef".into(), into: Image { pool: "vmpire-templates".into(), volume: "f-vda.qcow2".into() }, cloud_init: true };
+        let t = serde_json::to_string(&r).unwrap();
+        assert_eq!(serde_json::from_str::<Request>(&t).unwrap(), r);
+        // (a web service from before 0.7.0 does not say whether it is the first time)
+        let old = r#"{"customize":{"vm":"u","settings":{"user":"root"},"password":null}}"#;
+        assert!(matches!(serde_json::from_str::<Request>(old).unwrap(), Request::Customize { first: false, .. }));
         for bad in [r#"{"generalize":{"images":[],"keep":["--script"]}}"#, r#"{"run":"x"}"#, r#"{"generalize":{"images":[],"keep":[],"path":"/x"}}"#, "x"] {
             assert!(serde_json::from_str::<Request>(bad).is_err(), "{bad}");
         }
@@ -764,7 +923,7 @@ mod tests {
     #[test]
     fn passwords_are_not_shown() {
         let settings = Settings { user: "ann".into(), set_password: true, script: Some("token=abc".into()), ..Default::default() };
-        let r = Request::Customize { vm: "u".into(), settings: Box::new(settings), password: Some(Secret("hunter2".into())) };
+        let r = Request::Customize { vm: "u".into(), settings: Box::new(settings), password: Some(Secret("hunter2".into())), first: false };
         assert!(!format!("{r:?}").contains("hunter2"));
         assert_eq!(r.label(), "customize the VM u: password, script");
         let t = serde_json::to_string(&r).unwrap();

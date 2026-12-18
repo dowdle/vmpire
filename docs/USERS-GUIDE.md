@@ -2,7 +2,7 @@
 
 # VMpire User's Guide
 
-Version 0.6.1 · December 2026
+Version 0.7.0 · December 2026
 
 VMpire is free software under the GNU General Public License, version 3
 or later.
@@ -48,6 +48,10 @@ virtual machines are what VMpire rules over.
 - **Turns a VM into a template** and makes new VMs from it in a moment
   (*clones*), each storing only its own changes. A clone can be changed
   and made into a new template.
+- **Imports disk images,** such as the cloud images Linux distributions
+  publish, as templates. Their VMs are set up at their first start by
+  **cloud-init**: the user to log in as, SSH keys, packages, and a disk
+  that grows to the size you choose.
 - **Puts VMs on your network:** on a libvirt network, or straight on one
   of the host's bridges, so that they get addresses on your LAN.
 - **Makes pools:** numbered sets of VMs from one template (`lab-01`,
@@ -999,10 +1003,12 @@ Good to know:
 
 ## 6. Templates, clones and pools
 
-A **template** is a VM turned into read-only disk images. VMs made from
-it, called **clones** here, start as exact copies of it, are ready in a
-moment, and store only their own changes. A **pool** is a numbered set of
-clones handed out together.
+A **template** is a VM turned into read-only disk images, or a disk
+image imported from elsewhere, such as a distribution's cloud image
+([section 6.7](#67-templates-from-disk-images)). VMs made from it, called
+**clones** here, start as exact copies of it, are ready in a moment, and
+store only their own changes. A **pool** is a numbered set of clones
+handed out together.
 
 ### 6.1 Preparing a VM to become a template
 
@@ -1104,6 +1110,13 @@ variables and TPM are kept. That is handy for classrooms, tests and
 demonstrations.
 
 A template cannot be deleted while VMs use it.
+
+**Disk size**, left empty, gives the VM a first disk as large as the
+template's. A larger size gives it more room: a guest from a cloud image
+grows its file system to fill it at the first start
+([section 6.8](#68-cloud-init-explained)); in other guests, grow the
+partition and file system yourself, as after **Grow to** on a VM's page
+([section 5.3](#53-a-vms-page)).
 
 **Setting up the guest.** Tick **Set up the guest before its first start**
 to give a Linux VM what makes it its own, without logging in to it:
@@ -1243,6 +1256,251 @@ desktop (VMpire's accounts are separate from the guests' accounts): put
 the accounts in the template, or use central logins (FreeIPA, LDAP,
 Active Directory) in the template.
 
+### 6.7 Templates from disk images
+
+A template does not have to start as one of your VMs. It can also be made
+from a **disk image** with a system already installed:
+
+- a **cloud image**: a small, ready-to-run Linux system that a
+  distribution publishes for clouds and VM hosts, with no passwords and no
+  users of its own. It sets itself up the first time it starts, with
+  **cloud-init** ([section 6.8](#68-cloud-init-explained));
+- a **VM's disk from another host**: from virt-manager, VirtualBox,
+  VMware or Hyper-V, say.
+
+This skips the installer: a cloud image becomes a template in a minute,
+and VMs from it are ready to log in to about half a minute after they
+first start.
+
+**Where to get cloud images.** Each distribution has a download page with
+the images and a file of checksums. Take the image for **x86_64** (also
+called amd64) in **qcow2** format (Ubuntu's `.img` files are qcow2 too):
+
+| Distribution | Download page | The file to take |
+|---|---|---|
+| Fedora | `fedoraproject.org/cloud/download` | *Cloud Base Generic*, qcow2 |
+| Debian | `cloud.debian.org/images/cloud/` | `debian-13-genericcloud-amd64.qcow2` (in `trixie/latest/`) |
+| Ubuntu | `cloud-images.ubuntu.com` | `noble-server-cloudimg-amd64.img` (in `noble/current/`) |
+| AlmaLinux | `almalinux.org/get-almalinux/` (Cloud images) | `AlmaLinux-10-GenericCloud-latest.x86_64.qcow2` |
+| Rocky Linux | `rockylinux.org/download` (Cloud images) | the *GenericCloud* qcow2 |
+| CentOS Stream | `cloud.centos.org/centos/` | the *GenericCloud* qcow2 |
+
+Debian's `genericcloud` image leaves out drivers for real hardware, which
+VMs do not need; its `generic` image works too.
+
+**Importing one.** On the **Templates** page, click **Import a disk
+image** (administrators, and users who can create VMs; only administrators
+can have VMpire download an image):
+
+![Importing a cloud image](images/import-image.png)
+
+| Field | What to give |
+|---|---|
+| Template name | Such as `debian-13-cloud`. |
+| Operating system | Picks the virtual hardware, as for a new VM ([section 5.2](#52-creating-a-vm)). Choose Windows for a Windows image: it gets SATA disks and an Intel (e1000e) network card, which Windows knows without extra drivers. |
+| Firmware | UEFI suits current cloud images; most start with BIOS too. A VM's disk from another host needs the firmware it was installed with (Hyper-V "generation 1" VMs: BIOS; "generation 2": UEFI). |
+| CPUs, Memory | What VMs made from it get. They can be changed on each VM later. |
+| Disk | The size of the template's disk, at least the image's own. Cloud images have small disks (Fedora's and Debian's are 3 to 5 GiB): give the size VMs should have, such as 20 GiB. It costs no space: a disk takes only what is written to it. |
+| Network | What VMs made from it are connected to. It must hand out addresses by DHCP, as libvirt's `default` network does. |
+| Keep it in | The storage location, if there are several ([section 5.12](#512-storage-locations)). |
+| It is a cloud image | Tick it for cloud images: their VMs are set up by cloud-init. Untick it for anything else. |
+| Download it from | *Administrators:* the image's address. VMpire downloads it on the host itself, which is usually much faster than through your browser. |
+| Checksum | Optional, and recommended with a download: the image's SHA-256 or SHA-512 checksum from the same page. You can paste the whole line from the `SHA256SUMS`, `SHA512SUMS` or `CHECKSUM` file. A download that does not match it is refused. |
+| Upload it | Or choose the image file on your computer. |
+
+Click **Import**. The Templates page shows how far it is, while VMpire
+downloads (or receives) the image and converts it; you can leave the page
+meanwhile. A cloud image of 300 to 600 MiB takes well under a minute on a
+fast connection.
+
+![The Templates page during an import](images/import-progress.png)
+
+When it is done, the template is in the list, marked **cloud image** (as
+`debian-13-cloud` and `fedora-45-cloud` in the picture in
+[section 6.2](#62-making-a-template)), and the Log page has the import.
+
+**Formats.** VMpire takes qcow2, raw (`.img`, `.raw`), VMDK (VMware and
+VirtualBox), VHD and VHDX (Hyper-V), and converts each into a qcow2 image.
+Compressed files and archives must be unpacked first, on your computer:
+
+- `.xz`, as Fedora's raw images: `unxz Fedora-Cloud-Base-…raw.xz`;
+- `.gz`: `gunzip file.gz`; `.zip`: `unzip file.zip`;
+- `.ova` (a VM exported from VirtualBox or VMware) is a tar archive:
+  `tar xf vm.ova` gives a `.vmdk` file to import.
+
+VMpire says so when it is given one of these.
+
+**What VMpire checks.** An image from elsewhere is not trusted: it could
+have been made to read other files on the host. VMpire's helper service
+looks at it with `qemu-img`, as an account without rights, before it is
+converted, and refuses:
+
+- formats other than those above;
+- an image that is based on another image (a *backing file*), or that
+  keeps its data in other files, such as a VMDK split in several files
+  (*extents*). Convert those to a single file first, with
+  `qemu-img convert -O qcow2 in.vmdk out.qcow2` on your computer;
+- encrypted images, and disks larger than 64 TiB;
+- an image that does not fit: the download (or upload) waits in the ISO
+  folder, and the converted image needs room in the template store.
+
+**VMs from it.** They are made like VMs from any template
+([section 6.3](#63-vms-from-a-template-clones)), and pools of them too
+([section 6.5](#65-pools)). For a cloud image, **Set up the guest** is
+required: give the user to log in as, with a password or an SSH key or
+both. The **Disk size** field makes a VM's disk larger than the
+template's; cloud-init grows the guest's file system to fill it.
+
+![A VM from a cloud image](images/new-from-cloud.png)
+
+**Images without cloud-init** are used as they are, like a template made
+from a VM. Mind that:
+
+- an imported VM's disk is **not generalized**: if several VMs will be
+  made from it, generalize it before you export it from the other host
+  ([section 6.1](#61-preparing-a-vm-to-become-a-template)), or they share
+  its machine ID and SSH host keys. A Windows image must have been
+  prepared with sysprep;
+- **Set up the guest** works as for other templates: the user must
+  already exist in the image;
+- a cloud image imported *without* cloud-init cannot be logged in to and
+  often has no network: its cloud-init finds no settings and turns itself
+  off. Always tick **It is a cloud image** for cloud images.
+
+### 6.8 cloud-init, explained
+
+**cloud-init** is a program in nearly every Linux cloud image. It runs
+early each time the system starts. The **first** time a system starts as a
+new VM (cloud-init calls it a new *instance*), it reads settings from a
+*data source* and sets the system up:
+
+- it makes the users, with their passwords and SSH keys, and gives them
+  `sudo`;
+- it grows the disk's partition and file system to fill the disk, however
+  large the VM's disk is (this it does at every start, so a disk made
+  larger later with **Grow to** is used after the next start too);
+- it makes new SSH host keys, so that no two VMs share them;
+- it configures the network (DHCP on the first network card);
+- it installs packages and runs commands.
+
+At later starts it does almost nothing: what it set up stays as it is,
+and changes you make inside the VM are not undone.
+
+**Where the settings come from.** In a public cloud, cloud-init asks the
+cloud's metadata service over the network. A VMpire host has none, so
+VMpire uses cloud-init's **NoCloud** data source, which reads two files
+from the VM's own disk, in `/var/lib/cloud/seed/nocloud/`:
+
+- **meta-data**: which instance this is, and its host name;
+- **user-data**: what to set up, as a `#cloud-config` document (YAML).
+
+VMpire's helper service writes both into the new VM's own disk before
+the VM first starts, from what was given in **Set up the guest**. They are
+never written into the template, which all its VMs share. When the image
+is imported, VMpire writes one more file into the template,
+`/etc/cloud/cloud.cfg.d/90-vmpire.cfg`, which tells cloud-init to look
+there and nowhere else (Fedora's cloud-init, for one, would otherwise find
+no data source it knows and turn itself off):
+
+```
+# Written by VMpire when this image was imported as a template.
+# cloud-init reads this VM's settings from the files VMpire puts in
+# /var/lib/cloud/seed/nocloud (the NoCloud data source), and looks
+# nowhere else: there is no cloud here to ask.
+datasource_list: [ NoCloud, None ]
+
+# VMpire sets the host name itself (here, not in user-data: cloud-init
+# sets it early, before it has read user-data).
+preserve_hostname: true
+```
+
+**An example.** The VM `web-02` in the picture above, made from
+`debian-13-cloud`, got this **meta-data**:
+
+```
+instance-id: "fb1060bb-8992-40ba-b4bc-6823d51cf296"
+local-hostname: "web-02"
+```
+
+The *instance ID* is the VM's UUID. It is how cloud-init tells a new VM
+from one that has started before. And this **user-data**:
+
+```
+#cloud-config
+# Written by VMpire when this VM was made (or reset). cloud-init reads it
+# once, the first time the VM starts. See "cloud-init" in VMpire's
+# User's Guide; what cloud-init did is in /var/log/cloud-init.log and
+# /var/log/cloud-init-output.log.
+
+# VMpire sets the host name itself.
+preserve_hostname: true
+
+# The user to log in as. The image's usual user (such as fedora or debian)
+# is not made.
+users:
+  - name: "ann"
+    shell: /bin/bash
+    # sudo asks for the user's password
+    sudo: "ALL=(ALL) ALL"
+    lock_passwd: false
+    hashed_passwd: "$6$LjPVKMhC5yME7Crz$QRaqMScLJ65A43wJRYnX0ewSt…"
+    ssh_authorized_keys:
+      - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKObRWvY5PP7gVk5… ann@laptop"
+
+# Installed at the first start, from the network.
+packages:
+  - "nginx"
+```
+
+**What each setting becomes** for a VM from a cloud image:
+
+| Setting | What happens |
+|---|---|
+| Host name | VMpire writes it into the guest, as for any Linux VM, and into meta-data; cloud-init is told to leave the host name alone. |
+| Time zone | VMpire writes it into the guest, as for any Linux VM. |
+| User in the guest | Made by cloud-init, with a home folder, `bash` and `sudo`. It cannot be `root`: cloud images do not let root log in. The image's usual user (`fedora`, `debian`, `ubuntu`, `almalinux`, …) is not made. |
+| New password | Only its SHA-512 hash goes into user-data (`hashed_passwd`), as `/etc/shadow` keeps it: the VM never gets the password itself, and VMpire does not keep it. `sudo` asks for it. Without a password, the user's password is locked: they log in with an SSH key only, and `sudo` asks for no password. |
+| SSH public keys | Put in the user's `~/.ssh/authorized_keys`. |
+| Packages to install | Installed by cloud-init at the first start, over the VM's own network. |
+| Script to run | Written to `/var/lib/vmpire/script` and run once as root (`runcmd`), at the end of the first start, after the packages. |
+
+**SSH and passwords.** Whether the SSH server takes passwords is the
+image's choice, and most cloud images take only keys (Debian's has
+`PasswordAuthentication no`). The password works on the console, in a
+desktop session and for `sudo`. To log in over SSH, give an SSH key.
+
+**Following it in the VM.** The first start takes a little longer than
+later ones, and installing packages takes minutes more. Log in on the
+console, or over SSH as soon as the VM has an address, and:
+
+- `cloud-init status --wait` waits until cloud-init is done, then says
+  `status: done`. With `--long` it says more, and lists warnings and
+  errors (`extended_status: degraded done` means there were warnings);
+- `/var/log/cloud-init-output.log` has the output of the packages and
+  the script; `/var/log/cloud-init.log` has every step in detail;
+- `sudo cat /var/lib/cloud/seed/nocloud/user-data` shows what VMpire gave
+  it. Only root may read it, because of the password hash;
+- `cloud-id` says `nocloud`.
+
+**Reset and later changes.**
+
+- **Reset to template** gives the VM a fresh disk, and VMpire writes
+  meta-data and user-data again: cloud-init sets the VM up from scratch at
+  its next start, with the settings VMpire kept. Passwords are not kept:
+  type it again in the field beside **Reset to template**, or the user
+  gets none (and then needs an SSH key). A VM with neither is not reset.
+- **Guest settings** on a shut-off VM's page change it later, as for any
+  Linux VM ([section 6.3](#63-vms-from-a-template-clones)): cloud-init
+  has already done its work, so VMpire writes the changes into the guest
+  itself, and the user must exist (the one cloud-init made). A new host
+  name goes into meta-data too.
+- Editing user-data inside the VM changes nothing: cloud-init read it at
+  the first start. (`sudo cloud-init clean --reboot` makes it start over
+  as a new instance, for those who know what they are doing.)
+
+To learn more about cloud-init, its documentation is at
+`docs.cloud-init.io`.
+
 ---
 
 ## 7. Users who can create VMs
@@ -1266,6 +1524,8 @@ Such a user:
   manage (in the Access section);
 - **makes templates** from the VMs they manage, clones included, and
   deletes the templates they made;
+- **imports disk images** as templates, by uploading them
+  ([section 6.7](#67-templates-from-disk-images));
 - puts their VMs on any network VMpire offers, the host's bridges (and so
   your LAN) included.
 
@@ -1456,6 +1716,23 @@ Desktop*; Windows Pro, Enterprise or Server), and **Ways in** offers an
   `findmnt` and `/etc/fstab`, and mount it ([section 5.12](#512-storage-locations)).
 - **Making a template fails:** the VM must be shut off, its disks must be
   in VMpire's storage, and there must be room for a full copy of them.
+- **Importing a disk image fails:** the Templates page says why. Unpack
+  compressed files first, and convert images made of several files into
+  one ([section 6.7](#67-templates-from-disk-images)). "There is no
+  cloud-init in this image": untick **It is a cloud image**. A download
+  that fails says what the server answered; the address must be the
+  image itself, not its download page.
+- **Cannot log in to a VM from a cloud image:** wait until cloud-init is
+  done (packages take minutes). Over SSH, use the key you gave: most cloud
+  images refuse passwords over SSH. Log in as the user given in **Set up
+  the guest**, not as the image's usual user (`fedora`, `debian`, …),
+  which is not made. On the console, `cloud-init status --long` and
+  `/var/log/cloud-init.log` say what happened
+  ([section 6.8](#68-cloud-init-explained)).
+- **A VM from a cloud image has no network:** the network must hand out
+  addresses by DHCP. If the template was imported without cloud-init, its
+  VMs get no network setup at all: import it again with **It is a cloud
+  image** ticked.
 - **Who did that?** See the Log page ([section 5.13](#513-the-activity-log)).
 - **Logs:** `journalctl -u vmpired`, and libvirt's own logs in
   `/var/log/libvirt/qemu/` for a VM that will not start.
@@ -1528,6 +1805,17 @@ clone** is a copy of both files merged into one, with no backing file.
 So a pool of 20 VMs from a 10 GiB template uses 10 GiB plus what the 20
 VMs have changed, and is made in seconds.
 
+**Importing a disk image** puts the upload, or the download (made by
+vmpired with `curl`), in the ISO folder as a hidden file
+(`.image-…`). vmpired then asks the helper service to look at it with
+`qemu-img info` and to convert it with `qemu-img convert` into a new,
+read-only qcow2 image in the template store, which libvirt makes empty
+first; the hidden file is deleted afterwards, whatever happened. For a
+cloud image, the helper also writes `90-vmpire.cfg` into the image with
+`virt-customize`, and, for each VM made from it, meta-data and user-data
+into the VM's own disk, before it first starts
+([section 6.8](#68-cloud-init-explained)).
+
 ### 11.4 The console
 
 Each VM has a VNC display that QEMU serves only to libvirt: it listens on
@@ -1593,3 +1881,9 @@ and only while someone looks at the dashboard or a pool.
   only those images while it works on them. Passwords for guests go to it in
   the request, never on a command line, and are not stored or logged. It has
   no network: packages are installed by the VM itself.
+- An imported disk image is not trusted. It is checked by `qemu-img` as the
+  same account without rights, and refused if it refers to any other file
+  (a backing image, a separate data file, VMDK extents), which converting
+  would read; the format found is then given to the conversion explicitly.
+  A cloud image's VM gets its password only as a SHA-512 hash, in a file
+  only root can read in the guest.

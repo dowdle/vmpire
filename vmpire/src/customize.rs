@@ -213,7 +213,8 @@ pub fn after_reset(db: &Connection, uuid: &str, vm_name: &str) -> Result<Option<
 impl Hypervisor {
     /// Puts settings on a shut-off VM's disks. Without a password, one that
     /// the settings speak of is left as it is.
-    pub fn customize(&self, uuid: &str, helper: &Helper, s: &Settings, password: Option<Secret>) -> Result<()> {
+    /// `first`: the VM has never started (it is new, or was just reset).
+    pub fn customize(&self, uuid: &str, helper: &Helper, s: &Settings, password: Option<Secret>, first: bool) -> Result<()> {
         if let Some(why) = helper.missing() {
             bail!("{why}");
         }
@@ -224,7 +225,7 @@ impl Hypervisor {
             return Ok(());
         }
         let _busy = self.claim(uuid, "setting up the guest")?;
-        helper.ask(&Request::Customize { vm: uuid.into(), settings: Box::new(s), password }, |_| {})?;
+        helper.ask(&Request::Customize { vm: uuid.into(), settings: Box::new(s), password, first }, |_| {})?;
         Ok(())
     }
 }

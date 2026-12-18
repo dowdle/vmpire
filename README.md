@@ -56,6 +56,10 @@ page (live where QEMU allows it, otherwise at its next start). See [ROADMAP.md](
 ### Templates and pools
 
 - **Any VM can be turned into a template** by a user with permission.
+- **Disk images become templates too,** such as the cloud images Linux
+  distributions publish (uploaded, or downloaded by VMpire with their
+  checksum checked); their VMs are set up at the first start by
+  cloud-init: a user, SSH keys, packages, and a disk of the size chosen.
 - **Pools of VMs from a template:** each pool VM gets a small qcow2 overlay
   on top of the template's read-only base image (KVM backing files), so a
   pool is quick to create and uses little space.

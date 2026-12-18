@@ -217,7 +217,13 @@ impl Hypervisor {
                         let v = vol.ok_or_else(|| anyhow!("{path} is not in a storage pool libvirt knows"))?;
                         v.resize(bytes, 0).map_err(err)?;
                     }
-                    Ok(format!("{target} is now {gib} GiB. Grow the partition and file system inside the VM to use it."))
+                    // (cloud-init grows the first disk's at every start)
+                    let inside = if crate::images::uses_cloud_init(&xml) && target.ends_with('a') {
+                        if running { "The guest's file system grows to fill it at its next start (cloud-init)." } else { "The guest's file system grows to fill it when it starts (cloud-init)." }
+                    } else {
+                        "Grow the partition and file system inside the VM to use it."
+                    };
+                    Ok(format!("{target} is now {gib} GiB. {inside}"))
                 }
                 Edit::RemoveDisk { target, delete_image } => {
                     if running {

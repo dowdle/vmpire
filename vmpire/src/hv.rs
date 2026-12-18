@@ -250,6 +250,15 @@ impl Hypervisor {
         })
     }
 
+    /// Whether cloud-init sets up a VM's guest (it was made from a cloud
+    /// image).
+    pub fn uses_cloud_init(&self, uuid: &str) -> Result<bool> {
+        self.with(|c| {
+            let d = c.lookup_domain_by_uuid_string(uuid).map_err(|_| anyhow!("no such VM"))?;
+            Ok(crate::images::uses_cloud_init(&d.xml_desc(sys::VIR_DOMAIN_XML_INACTIVE).map_err(err)?))
+        })
+    }
+
     pub fn act(&self, uuid: &str, action: Action) -> Result<()> {
         if action == Action::Start {
             self.not_busy(uuid)?;

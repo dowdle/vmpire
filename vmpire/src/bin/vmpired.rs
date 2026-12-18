@@ -51,6 +51,13 @@ fn run() -> Result<()> {
     if let Err(e) = hv.ensure_pools(&config.images(), &config.isos(), &config.templates_dir) {
         eprintln!("vmpired: warning: storage pools: {e:#}");
     }
+    // (images that were being imported when it stopped: their imports ended)
+    for e in std::fs::read_dir(config.isos()).into_iter().flatten().flatten() {
+        if vmpire::images::valid_staged(&e.file_name().to_string_lossy()) {
+            eprintln!("vmpired: removing {}, left by an import that did not finish", e.path().display());
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
     match hv.main_folder() {
         Ok(f) => vmpire::storage::set_main_folder(&db, &f)?,
         Err(e) => eprintln!("vmpired: warning: {e:#}"),

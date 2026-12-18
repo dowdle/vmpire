@@ -1,0 +1,38 @@
+<form class="panel form upload" id="import" hx-post="/templates/import" hx-encoding="multipart/form-data" hx-target="this" hx-swap="outerHTML" hx-disabled-elt="find button">
+  {% if let Some(e) = error %}<div class="notice error">{{ e }}</div>{% endif %}
+  {% if let Some(why) = no_helper %}<div class="notice error">Images cannot be imported yet: {{ why }}.</div>{% endif %}
+  <label>Template name <input name="name" value="{{ i.name }}" required pattern="[A-Za-z0-9._\-]{1,64}" autofocus>
+    <small>Letters, digits and . _ - only, such as fedora-45-cloud.</small></label>
+  <div class="row2">
+    <label>Operating system
+      <select name="os">{% for o in oses %}<option value="{{ o.0 }}"{% if o.0 == i.os %} selected{% endif %}>{{ o.1 }}</option>{% endfor %}</select>
+      <small>Picks suitable virtual hardware: Windows gets SATA disks and an Intel network card, which it knows without drivers.</small></label>
+    <label>Firmware
+      <select name="firmware">{% for f in firmwares %}<option value="{{ f.0 }}"{% if f.0 == i.firmware %} selected{% endif %}>{{ f.1 }}</option>{% endfor %}</select>
+      <small>Most current cloud images start either way; an older one may need BIOS.</small></label>
+  </div>
+  <div class="row3">
+    <label>CPUs <input name="vcpus" type="number" min="1" max="256" value="{{ i.vcpus }}" required></label>
+    <label>Memory (GiB) <input name="memory_gib" type="number" min="0.25" step="0.25" value="{{ i.memory_gib }}" required></label>
+    <label>Disk (GiB) <input name="disk_gib" type="number" min="1" max="65536" value="{{ i.disk_gib }}" required>
+      <small>At least this large (or the image's size, if larger). Cloud images have small disks; their VMs grow the file system to fill this.</small></label>
+  </div>
+  <label>Network
+    <select name="net">{% for n in nets %}<option value="{{ n.0 }}"{% if n.0 == i.net %} selected{% endif %}>{{ n.1 }}</option>{% endfor %}</select></label>
+  {% if storages.len() > 1 %}<label>Keep it in <select name="storage">{% for l in storages %}<option value="{{ l.0 }}"{% if l.0 == i.storage %} selected{% endif %}>{{ l.1 }}</option>{% endfor %}</select></label>{% endif %}
+  <label class="check"><input type="checkbox" name="cloud_init" value="yes"{% if i.cloud_init %} checked{% endif %}> It is a cloud image: its VMs are set up by cloud-init (Linux)</label>
+  <small class="muted">Each VM made from it then needs a user to log in as, with a password or an SSH key, which cloud-init creates at the first start; it also grows the disk's file system and installs packages. Untick it for an image without cloud-init, such as a VM's disk from another host: it is then used as it is.</small>
+  <fieldset>
+    <legend>The image</legend>
+    {% if may_download %}<label>Download it from <input name="url" type="url" value="{{ i.url }}" placeholder="https://…/Fedora-Cloud-Base-Generic-45-1.1.x86_64.qcow2">
+      <small>VMpire downloads it on the host, which is usually much faster than through the browser.</small></label>
+    <label>Checksum (optional) <input name="checksum" value="{{ i.checksum }}" placeholder="SHA-256 or SHA-512, or its line from the SUMS / CHECKSUM file">
+      <small>From the same download page: the download is compared with it, so a damaged or changed file is refused.</small></label>
+    <p class="muted">Or upload it from this computer:</p>{% endif %}
+    <input type="file" name="file" accept=".qcow2,.img,.raw,.vmdk,.vhd,.vhdx"{% if !may_download %} required{% endif %}>
+    <small class="muted">{{ formats }}. Compressed files (.xz, .gz, .zip, .tar, .ova) must be unpacked first.</small>
+    <progress id="upload-progress" max="100" value="0" hidden></progress>
+  </fieldset>
+  <div><button class="btn primary" type="submit">Import</button></div>
+  <small class="muted">It is converted to qcow2 in the background; the Templates page shows how far it is.</small>
+</form>

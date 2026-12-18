@@ -2,6 +2,7 @@
 {% block title %}Templates · VMpire{% endblock %}
 {% block content %}
   <h1>Templates</h1>
-  <p class="muted">A template is a VM's disks as read-only base images, with its hardware. New VMs made from it share its base and keep only their own changes. Make one from a shut-off VM's page (which can keep the VM); VMpire generalizes a Linux guest then, a Windows one needs sysprep first.</p>
+  <p class="muted">A template is a VM's disks as read-only base images, with its hardware. New VMs made from it share its base and keep only their own changes. Make one from a shut-off VM's page (which can keep the VM); VMpire generalizes a Linux guest then, a Windows one needs sysprep first. Or import a disk image with a system already installed.</p>
+  {% if list.may_import %}<p><a class="btn" href="/templates/import">Import a disk image</a> <small class="muted">such as a distribution's cloud image</small></p>{% endif %}
   <div id="template-list">{{ list|safe }}</div>
 {% endblock %}

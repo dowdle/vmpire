@@ -3,8 +3,8 @@
 # packaging/build-rpm.sh makes both and runs rpmbuild.
 
 Name:           vmpire
-Version:        0.6.1
-Release:        1%{?dist}
+Version:        0.7.0
+Release:        0.2.test%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
 License:        GPL-3.0-or-later AND 0BSD
@@ -32,6 +32,10 @@ Requires:       qemu-kvm-device-display-virtio-vga
 Requires:       qemu-kvm-device-display-virtio-gpu
 %endif
 Requires:       polkit
+# vmpire-helper checks and converts imported disk images
+Requires:       /usr/bin/qemu-img
+# vmpired downloads disk images
+Requires:       /usr/bin/curl
 Recommends:     libvirt-daemon-config-network
 Recommends:     passt
 Recommends:     firewalld-filesystem
@@ -135,6 +139,11 @@ fi
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
+* Thu Dec 17 2026 VMpire developers - 0.7.0-0.2.test
+- Templates from disk images (such as cloud images), uploaded or
+  downloaded; their VMs are set up by cloud-init.
+- A VM made from a template can have a larger first disk.
+
 * Thu Dec 17 2026 VMpire developers - 0.6.1-1
 - A man page for vmpire.conf.
 - vmpire-admin --help and --version work without the database, for any

@@ -1,0 +1,7 @@
+{% extends "page.html" %}
+{% block title %}Import a disk image · VMpire{% endblock %}
+{% block content %}
+  <h1>Import a disk image</h1>
+  <p class="muted">A disk image with a system already installed, such as a distribution's <em>cloud image</em>, becomes a template; new VMs are made from it in a moment. See "Templates from disk images" and "cloud-init" in the User's Guide.</p>
+  {{ form|safe }}
+{% endblock %}

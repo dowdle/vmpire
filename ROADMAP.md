@@ -308,28 +308,38 @@ What until now is done by hand on the host with `virt-sysprep`,
    - Packages are installed and scripts run inside the VM at its first
      start, over its own network: the helper service has none.
 
-4. **VMs from disk images,** such as the cloud images of Fedora, Debian,
-   Ubuntu and AlmaLinux: an installed system without running an
-   installer.
+4. **VMs from disk images** (done, 0.7.0), such as the cloud images of
+   Fedora, Debian, Ubuntu and AlmaLinux: an installed system without
+   running an installer.
    - **Bringing one in:** uploaded from the browser, or, for
-     administrators, downloaded by VMpire from an address, with its
-     checksum verified if given. qcow2, raw, VMDK, VHD and VHDX images
-     are converted to qcow2.
-   - **It becomes a template** (with hardware chosen in the form), from
-     which VMs and pools are made and customized as in part 3, or a
-     single VM with its own full disk, for moving a VM here from
-     another system.
-   - The disk size is chosen when making the VM, since cloud images are
-     small; the guest's partition and file system grow to fill it.
-   - **Safety:** images are untrusted. One that refers to other files
-     (a backing file, say) is refused, since it could expose the host's
-     files to the guest; the format is checked, and size limits apply.
-   - Windows images from VMware or Hyper-V may lack the virtio drivers;
-     such VMs get SATA disks and an e1000e network card.
-   - **To settle first:** whether cloud images get their settings from
-     `virt-customize` or through cloud-init, which they all have and
-     which may otherwise undo or hold up the settings. (Found so far:
-     Debian's cloud image has no network without cloud-init.)
+     administrators, downloaded by VMpire (`curl`) from an address, with
+     its SHA-256 or SHA-512 checksum compared if given. It waits as a
+     hidden file in the ISO folder. qcow2, raw, VMDK, VHD and VHDX images
+     are converted to qcow2; compressed files and archives are recognized
+     and refused with how to unpack them.
+   - **It becomes a template** with the hardware chosen in the form and a
+     disk at least as large as asked, from which VMs and pools are made
+     and customized as in part 3. A VM from any template can have a
+     larger first disk.
+   - **Safety:** images are untrusted. `qemu-img` looks at them as the
+     tools' account; one that refers to other files (a backing file, a
+     separate data file, VMDK extents) is refused, as are encrypted ones
+     and disks over 64 TiB; the format found is given to the conversion
+     explicitly, and the converted image must fit.
+   - **Windows images** (from VMware or Hyper-V) get SATA disks and an
+     e1000e network card, which need no extra drivers.
+   - **cloud-init** sets up the VMs of cloud images. The template's image
+     gets `90-vmpire.cfg` (the NoCloud data source only, and the host name
+     left to VMpire); each new or reset VM gets meta-data (its UUID as
+     instance ID, its host name) and user-data (the user, a SHA-512
+     password hash, SSH keys, packages, the script) in
+     `/var/lib/cloud/seed/nocloud` on its own disk. Host name and time
+     zone are set by `virt-customize` as for other VMs, and so are later
+     changes. The user's guide explains cloud-init.
+   - **Later, perhaps:** a single VM with its own full disk from an
+     image, for moving one VM here from another system; uploads resumed
+     after a broken connection; images compressed with xz unpacked by
+     VMpire.
 
 5. **Disk operations** on a VM's hardware page, run by the helper service
    of part 1, with their progress. Those that change a disk need the

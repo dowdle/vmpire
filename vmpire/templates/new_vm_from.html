@@ -8,10 +8,13 @@
       <select name="template">{% for t in templates %}<option value="{{ t.0 }}"{% if t.0 == template %} selected{% endif %}>{{ t.1 }}</option>{% endfor %}</select>
       <small>See the <a href="/templates">Templates</a> page.</small></label>
   </div>
+  <label>Disk size (GiB) <input name="disk_gib" value="{{ disk_gib }}" type="number" min="1" max="65536" placeholder="the template's">
+    <small>Empty: as large as the template's. Larger: the VM's first disk has more room; a cloud image's guest grows its file system to fill it, others need that done in the guest.</small></label>
   {% if storages.len() > 1 %}<label>Keep its disks in <select name="storage">{% for l in storages %}<option value="{{ l.0 }}"{% if l.0 == *storage %} selected{% endif %}>{{ l.1 }}</option>{% endfor %}</select></label>{% endif %}
   {% if let Some(why) = no_helper %}<small class="muted">To set the guest's host name, password, SSH keys and more here: {{ why }}.</small>
   {% else %}<fieldset class="guest">
     <label class="check"><input type="checkbox" name="customize" value="yes"{% if customize %} checked{% endif %}> Set up the guest before its first start (Linux): host name, password, SSH keys and more</label>
+    <small class="muted">Required for a cloud image (marked so in the list): give a user to log in as, with a password or an SSH key, and cloud-init makes that user at the first start.</small>
     <div class="more">{{ guest|safe }}</div>
   </fieldset>
   {% endif %}

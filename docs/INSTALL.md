@@ -199,6 +199,15 @@ A template keeps the VM's hardware (CPUs, memory, firmware, TPM, disk and
 network card models); each VM made from it gets its own UUID, MAC
 addresses, UEFI variables and TPM.
 
+Templates can also be **imported from disk images** (*Import a disk image*
+on the Templates page), such as the cloud images Linux distributions
+publish: uploaded, or downloaded by VMpire on the host (administrators).
+The image waits as a hidden file in the ISO folder, so that needs room for
+it; the helper service checks it with `qemu-img` and converts it into the
+template store. VMs from cloud images are set up by cloud-init. The
+package requires `qemu-img` and `curl` for this. The User's Guide explains
+it, cloud-init included.
+
 ### VMs from templates
 
 On the **New VM** page, *From a template* (or **New VM** on the Templates

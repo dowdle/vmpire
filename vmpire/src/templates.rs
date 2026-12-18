@@ -57,6 +57,10 @@ impl Template {
     pub fn created(&self) -> String {
         crate::db::date(self.created_at)
     }
+    /// Its VMs' guests are set up by cloud-init (it is a cloud image's).
+    pub fn cloud_init(&self) -> bool {
+        crate::images::uses_cloud_init(&self.domain_xml)
+    }
     pub fn os_label(&self) -> &'static str {
         crate::spec::OsKind::parse(&self.os).map(|o| o.label()).unwrap_or("Other")
     }
@@ -347,7 +351,16 @@ impl Hypervisor {
         let root = doc.as_ref().map(|d| d.root_element());
         let text = |name: &str| root.and_then(|r| child(r, name)).and_then(|n| n.text()).map(str::trim).map(String::from);
         let vcpus = text("vcpu").and_then(|v| v.parse().ok()).unwrap_or(0);
-        let memory_mib = text("memory").and_then(|v| v.parse::<u64>().ok()).map(|k| k / 1024).unwrap_or(0);
+        // (libvirt's definitions say KiB; an imported image's template, MiB)
+        let unit = root.and_then(|r| child(r, "memory")).and_then(|n| n.attribute("unit")).unwrap_or("KiB");
+        let memory_mib = text("memory")
+            .and_then(|v| v.parse::<u64>().ok())
+            .map(|n| match unit {
+                "MiB" | "M" => n,
+                "GiB" | "G" => n * 1024,
+                _ => n / 1024,
+            })
+            .unwrap_or(0);
         let os = root.and_then(|r| child(r, "os"));
         let efi = os.is_some_and(|o| o.attribute("firmware") == Some("efi"));
         let sb = os.is_some_and(|o| {
@@ -408,8 +421,9 @@ impl Hypervisor {
 
     /// Makes a VM from a template: an overlay image on each base (the VM
     /// keeps only its own changes) and the template's hardware, with a new
-    /// UUID, MAC addresses, UEFI variables and TPM. Returns the UUID.
-    pub fn create_from_template(&self, t: &Template, name: &str, start: bool, images: &str) -> Result<String> {
+    /// UUID, MAC addresses, UEFI variables and TPM. With `grow`, the first
+    /// disk is at least that large (in bytes). Returns the UUID.
+    pub fn create_from_template(&self, t: &Template, name: &str, start: bool, images: &str, grow: Option<u64>) -> Result<String> {
         self.not_busy(&crate::moves::template_key(&t.name))?;
         if !valid_vm_name(name) {
             bail!("VM names may use letters, digits and . _ - (up to 64, not starting with . or -)");
@@ -434,7 +448,10 @@ impl Hypervisor {
                         bail!("a disk image named {file} already exists");
                     }
                     let bv = c.lookup_storage_vol_by_path(base).map_err(|_| anyhow!("the template's image {base} is missing"))?;
-                    let cap = bv.info().map_err(err)?.capacity;
+                    let mut cap = bv.info().map_err(err)?.capacity;
+                    if i == 0 && let Some(g) = grow {
+                        cap = cap.max(g);
+                    }
                     let v = StorageVol::create_xml(&pool, &overlay_xml(&file, cap, base), 0)
                         .map_err(err)
                         .with_context(|| format!("cannot create the disk image {file}"))?;

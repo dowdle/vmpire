@@ -101,6 +101,8 @@ pub fn router(state: S) -> Router {
         .route("/storage", get(storage_page))
         .route("/storage/{op}", post(storage_op))
         .route("/templates/move", post(template_move))
+        .route("/templates/list", get(template_list_part))
+        .route("/templates/import", get(template_import_page).post(template_import).layer(DefaultBodyLimit::disable()))
         .route("/isos", get(isos_page))
         .route("/isos/upload", post(iso_upload).layer(DefaultBodyLimit::disable()))
         .route("/isos/delete", post(iso_delete))
@@ -1358,7 +1360,7 @@ fn customize_vm(st: &S, by: &User, uuid: &str, i: &GuestInput) -> anyhow::Result
     }
     // (what was installed and run stays in the settings for a reset)
     let now = g.since(&kept);
-    st.hv.customize(uuid, &st.helper, &now, secret)?;
+    st.hv.customize(uuid, &st.helper, &now, secret, false)?;
     let more = if now.at_first_start() { " Packages and scripts follow when it starts." } else { "" };
     if let Some((p, _)) = pool {
         return Ok(format!("Set up the guest: {}.{more} After a reset it gets the settings of the pool {p} again.", now.label()));
@@ -1609,6 +1611,7 @@ struct FromTemplateForm {
     templates: Vec<(String, String)>,
     storage: String,
     storages: Vec<(String, String)>,
+    disk_gib: String,
 }
 
 #[derive(Deserialize, Clone, Default)]
@@ -1619,9 +1622,26 @@ struct FromTemplateInput {
     template: String,
     #[serde(default)]
     storage: String,
+    /// GiB; empty: as large as the template's
+    #[serde(default)]
+    disk_gib: String,
     start: Option<String>,
     #[serde(flatten)]
     guest: GuestInput,
+}
+
+impl FromTemplateInput {
+    /// The first disk's least size, in bytes.
+    fn grow(&self) -> anyhow::Result<Option<u64>> {
+        let t = self.disk_gib.trim();
+        if t.is_empty() {
+            return Ok(None);
+        }
+        match t.parse::<u64>() {
+            Ok(n) if (1..=64 * 1024).contains(&n) => Ok(Some(n << 30)),
+            _ => anyhow::bail!("the disk size is in GiB, from 1 to 65536 (or empty: the template's)"),
+        }
+    }
 }
 
 /// The "From a template" form, or None when there are no templates.
@@ -1638,11 +1658,12 @@ async fn from_template_form(st: &S, user: &User, i: FromTemplateInput, error: Op
     let templates = infos
         .iter()
         .map(|i| {
-            (i.t.name.clone(), format!("{} ({}, {} CPUs, {}, {})", i.t.name, i.t.os_label(), i.vcpus, i.memory(), i.disk_summary()))
+            let cloud = if i.t.cloud_init() { ", cloud image" } else { "" };
+            (i.t.name.clone(), format!("{} ({}, {} CPUs, {}, {}{cloud})", i.t.name, i.t.os_label(), i.vcpus, i.memory(), i.disk_summary()))
         })
         .collect();
     let storages = location_choices(st, user);
-    Some(FromTemplateForm { customize: i.guest.customize.is_some(), guest: GuestFields::new(&i.guest.raw(), user), no_helper: st.helper.missing(), error, name: i.name, template: i.template, start: i.start.is_some(), templates, storage: i.storage, storages })
+    Some(FromTemplateForm { customize: i.guest.customize.is_some(), guest: GuestFields::new(&i.guest.raw(), user), no_helper: st.helper.missing(), error, name: i.name, template: i.template, start: i.start.is_some(), templates, storage: i.storage, storages, disk_gib: i.disk_gib })
 }
 
 #[derive(Deserialize)]
@@ -1652,15 +1673,18 @@ struct NewVmQuery {
 
 /// Makes a VM from a template and sets up its guest before it starts. If
 /// that fails, there is no VM.
-fn make_customized(st: &S, t: &crate::templates::Template, name: &str, start: bool, images: &str, g: &Settings, secret: Option<Secret>) -> anyhow::Result<String> {
+fn make_customized(st: &S, t: &crate::templates::Template, name: &str, start: bool, images: &str, grow: Option<u64>, g: &Settings, secret: Option<Secret>) -> anyhow::Result<String> {
     if t.os.starts_with("windows") {
         anyhow::bail!("only Linux guests can be set up; {} is made from a Windows VM", t.name);
     }
     if let Some(why) = st.helper.missing() {
         anyhow::bail!("{why}");
     }
-    let uuid = st.hv.create_from_template(t, name, false, images)?;
-    if let Err(e) = st.hv.customize(&uuid, &st.helper, g, secret) {
+    if t.cloud_init() {
+        crate::cloudinit::check(g, secret.is_some())?;
+    }
+    let uuid = st.hv.create_from_template(t, name, false, images, grow)?;
+    if let Err(e) = st.hv.customize(&uuid, &st.helper, g, secret, true) {
         st.hv.delete_vm(&uuid, true).with_context(|| format!("setting up the guest failed ({e:#}), and the new VM could not be removed"))?;
         return Err(e.context("setting up the guest failed, so no VM was made"));
     }
@@ -1681,13 +1705,23 @@ fn reset_vm(st: &S, uuid: &str, secret: Option<Secret>) -> anyhow::Result<String
     if g.is_some() && let Some(why) = st.helper.missing() {
         anyhow::bail!("its guest could not be set up again ({why}); nothing was changed");
     }
+    let cloud = st.hv.uses_cloud_init(uuid)?;
+    if cloud {
+        // (cloud-init sets it up from nothing again: the user is made anew)
+        let g = g.as_ref().ok_or_else(|| anyhow::anyhow!("{name} is a cloud image's VM, and VMpire has no settings to set up its guest again; nothing was changed"))?;
+        crate::cloudinit::check(g, secret.is_some()).context("nothing was changed")?;
+    }
     let mut said = st.hv.reset_to_template(uuid)?;
     if let Some(g) = g {
         let no_password = g.set_password && secret.is_none();
-        st.hv.customize(uuid, &st.helper, &g, secret).with_context(|| format!("{name} was reset, but its guest was not set up again"))?;
+        st.hv.customize(uuid, &st.helper, &g, secret, true).with_context(|| format!("{name} was reset, but its guest was not set up again"))?;
         said += " Its guest was set up again.";
         if no_password {
-            said += &format!(" {} has the template's password: none was given.", g.user);
+            said += &if cloud {
+                format!(" {} has no password now, as none was given: log in with an SSH key.", g.user)
+            } else {
+                format!(" {} has the template's password: none was given.", g.user)
+            };
         }
     }
     Ok(said)
@@ -1705,12 +1739,16 @@ async fn new_vm_from_template(State(st): State<S>, Auth(s): Auth, Form(input): F
         };
         let l = location(&st2, &user, &i.storage)?;
         let name = i.name.trim();
+        let grow = i.grow()?;
         if i.guest.customize.is_none() {
-            return st2.hv.create_from_template(&t, name, i.start.is_some(), &l.images_pool);
+            if t.cloud_init() {
+                anyhow::bail!("{} is a cloud image: tick \"Set up the guest\" and give a user to log in as, with a password or an SSH key", t.name);
+            }
+            return st2.hv.create_from_template(&t, name, i.start.is_some(), &l.images_pool, grow);
         }
         let (mut g, secret) = i.guest.settings(&user)?;
         g.hostname.get_or_insert_with(|| crate::customize::hostname_for(name));
-        let uuid = make_customized(&st2, &t, name, i.start.is_some(), &l.images_pool, &g, secret)?;
+        let uuid = make_customized(&st2, &t, name, i.start.is_some(), &l.images_pool, grow, &g, secret)?;
         let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
         crate::customize::keep_for_vm(&db, &uuid, Some(&g))?;
         Ok(uuid)
@@ -2097,6 +2135,9 @@ struct TemplateList {
     /// Where each is kept, and where it could go (administrators).
     places: Vec<String>,
     storages: Vec<(String, String)>,
+    /// Images being imported: (template, what is being done, percent).
+    imports: Vec<(String, String, u64)>,
+    may_import: bool,
     error: Option<String>,
     notice: Option<String>,
 }
@@ -2108,7 +2149,24 @@ struct TemplatesPage {
     list: TemplateList,
 }
 
-async fn template_list(st: &S, user: User, notice: Option<String>, error: Option<String>) -> TemplateList {
+async fn template_list(st: &S, user: User, mut notice: Option<String>, mut error: Option<String>) -> TemplateList {
+    // (how imports ended is told once, on whichever page asks first)
+    let mut imports = Vec::new();
+    for key in st.hv.job_keys("import:") {
+        let name = key.trim_start_matches("import:").to_string();
+        if let Some((what, n)) = st.hv.job(&key) {
+            imports.push((name, what, n));
+        } else if let Some(r) = st.hv.job_result(&key) {
+            let (to, m) = match r {
+                Ok(m) => (&mut notice, m),
+                Err(e) => (&mut error, format!("Importing the image as {name} failed: {e}")),
+            };
+            *to = Some(match to.take() {
+                Some(t) => format!("{t} {m}"),
+                None => m,
+            });
+        }
+    }
     let all = {
         let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
         crate::templates::list(&db)
@@ -2132,7 +2190,8 @@ async fn template_list(st: &S, user: User, notice: Option<String>, error: Option
     let storages = location_choices(st, &user);
     let hv = st.hv.clone();
     let items = blocking(move || Ok(all.into_iter().map(|t| hv.template_info(t)).collect())).await.unwrap_or_default();
-    TemplateList { user, items, places, storages, error, notice }
+    let may_import = may_import(&user);
+    TemplateList { user, items, places, storages, imports, may_import, error, notice }
 }
 
 #[derive(Deserialize)]
@@ -2147,6 +2206,277 @@ async fn templates_page(State(st): State<S>, Auth(s): Auth, Query(q): Query<Temp
     let notice = q.made.map(|n| format!("Made the template {n}."));
     let list = template_list(&st, s.user.clone(), notice, None).await;
     render(TemplatesPage { c: chrome(&st, s, "templates").await, list })
+}
+
+// ---- templates from disk images ----
+
+#[derive(Template)]
+#[template(path = "import_form.html")]
+struct ImportForm {
+    error: Option<String>,
+    i: ImportInput,
+    /// Downloads by VMpire (administrators).
+    may_download: bool,
+    oses: Vec<(String, String)>,
+    firmwares: Vec<(String, String)>,
+    nets: Vec<(String, String)>,
+    storages: Vec<(String, String)>,
+    no_helper: Option<&'static str>,
+    formats: &'static str,
+}
+
+#[derive(Template)]
+#[template(path = "template_import.html")]
+struct ImportPage {
+    c: Chrome,
+    form: ImportForm,
+}
+
+/// What the import form says; all text, as multipart forms send it.
+#[derive(Clone, Default)]
+struct ImportInput {
+    name: String,
+    os: String,
+    firmware: String,
+    vcpus: String,
+    memory_gib: String,
+    disk_gib: String,
+    net: String,
+    storage: String,
+    cloud_init: bool,
+    url: String,
+    checksum: String,
+}
+
+impl ImportInput {
+    fn set(&mut self, field: &str, v: String) {
+        match field {
+            "name" => self.name = v,
+            "os" => self.os = v,
+            "firmware" => self.firmware = v,
+            "vcpus" => self.vcpus = v,
+            "memory_gib" => self.memory_gib = v,
+            "disk_gib" => self.disk_gib = v,
+            "net" => self.net = v,
+            "storage" => self.storage = v,
+            "cloud_init" => self.cloud_init = true,
+            "url" => self.url = v,
+            "checksum" => self.checksum = v,
+            _ => {}
+        }
+    }
+}
+
+async fn import_form(st: &S, user: &User, i: Option<ImportInput>, error: Option<String>) -> ImportForm {
+    let hv = st.hv.clone();
+    let mut nets = blocking(move || Ok(net_choices(&hv))).await.unwrap_or_default();
+    nets.push(("none".into(), "No network".into()));
+    let i = i.unwrap_or_else(|| ImportInput {
+        os: "linux".into(),
+        firmware: "uefi".into(),
+        vcpus: "2".into(),
+        memory_gib: "2".into(),
+        disk_gib: "20".into(),
+        net: nets.iter().find(|n| !n.0.starts_with("bridge:")).map(|n| n.0.clone()).unwrap_or_default(),
+        cloud_init: true,
+        ..Default::default()
+    });
+    ImportForm {
+        error,
+        i,
+        may_download: user.is_admin(),
+        oses: OsKind::ALL.iter().map(|o| (o.slug().into(), o.label().into())).collect(),
+        firmwares: Firmware::ALL.iter().map(|f| (f.slug().into(), f.label().into())).collect(),
+        nets,
+        storages: location_choices(st, user),
+        no_helper: st.helper.missing(),
+        formats: crate::images::FORMAT_NAMES,
+    }
+}
+
+fn may_import(u: &User) -> bool {
+    u.may_create() && u.may_upload()
+}
+
+async fn template_import_page(State(st): State<S>, Auth(s): Auth) -> Response {
+    if !may_import(&s.user) {
+        return denied();
+    }
+    let form = import_form(&st, &s.user, None, None).await;
+    render(ImportPage { c: chrome(&st, s, "templates").await, form })
+}
+
+/// The template the form asks for, checked, before anything is uploaded.
+fn import_plan(st: &S, user: &User, i: &ImportInput, source: &str) -> anyhow::Result<crate::images::NewTemplate> {
+    let name = i.name.trim().to_string();
+    let os = OsKind::parse(&i.os).ok_or_else(|| anyhow::anyhow!("unknown operating system type"))?;
+    let firmware = Firmware::parse(&i.firmware).ok_or_else(|| anyhow::anyhow!("unknown firmware"))?;
+    let vcpus: u32 = i.vcpus.trim().parse().map_err(|_| anyhow::anyhow!("CPUs must be a whole number"))?;
+    let gib: f64 = i.memory_gib.trim().parse().map_err(|_| anyhow::anyhow!("memory must be a number of GiB"))?;
+    let disk_gib: u64 = i.disk_gib.trim().parse().map_err(|_| anyhow::anyhow!("the disk size must be a whole number of GiB"))?;
+    if i.cloud_init && os != OsKind::Linux {
+        anyhow::bail!("cloud-init is for Linux images here; untick it for other systems");
+    }
+    if let Some(why) = st.helper.missing() {
+        anyhow::bail!("{why}");
+    }
+    let spec = VmSpec {
+        name: name.clone(),
+        os,
+        firmware,
+        vcpus,
+        cpu: crate::cpu::CpuType::default(),
+        memory_mib: (gib * 1024.0).round() as u64,
+        disk_gib,
+        net: parse_net(&st.hv, &i.net)?,
+        iso: None,
+        tpm: false,
+        never_share: false,
+        give_back: true,
+    }
+    .normalized();
+    spec.check().map_err(|e| anyhow::anyhow!("{}", e.to_string().replace("VM names", "template names")))?;
+    let taken = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::templates::exists(&db, &name)?
+    };
+    if taken {
+        anyhow::bail!("there is already a template named {name}");
+    }
+    st.hv.not_busy(&crate::moves::import_key(&name))?;
+    let templates_pool = location(st, user, &i.storage)?.templates_pool;
+    Ok(crate::images::NewTemplate { name, spec, cloud_init: i.cloud_init, templates_pool, source: source.into() })
+}
+
+/// The last part of an address or file name, to say where an image came from.
+fn image_source(s: &str) -> String {
+    let s = s.split(['?', '#']).next().unwrap_or(s);
+    let last = s.trim_end_matches('/').rsplit(['/', '\\']).next().unwrap_or(s);
+    let last: String = last.chars().filter(|c| !c.is_control()).take(100).collect();
+    if last.is_empty() { "a disk image".into() } else { last }
+}
+
+async fn template_import(State(st): State<S>, Auth(s): Auth, mut mp: Multipart) -> Response {
+    if !may_import(&s.user) {
+        return denied();
+    }
+    let mut i = ImportInput::default();
+    let mut act = Act::new(&st, &s, "template", "Import image", "");
+    let staged = crate::images::staged_name();
+    let dir = st.isos_dir.clone();
+    // Ok(true): uploaded (to `staged`); Ok(false): to be downloaded
+    let r: anyhow::Result<(bool, crate::images::NewTemplate)> = async {
+        let mut plan = None;
+        while let Some(mut field) = mp.next_field().await? {
+            let fname = field.name().unwrap_or_default().to_string();
+            if fname != "file" {
+                i.set(&fname, field.text().await?);
+                continue;
+            }
+            let file = field.file_name().unwrap_or_default().to_string();
+            if file.is_empty() {
+                continue;
+            }
+            // (the file comes last: the rest is checked before it is sent on)
+            let (st2, user, i2, source) = (st.clone(), s.user.clone(), i.clone(), image_source(&file));
+            let p = blocking(move || import_plan(&st2, &user, &i2, &source)).await?;
+            act.e.object = p.name.clone();
+            let max = crate::images::free_space(&dir)?.saturating_sub(crate::images::SPARE);
+            let path = dir.join(&staged);
+            let mut f = tokio::fs::OpenOptions::new().write(true).create_new(true).mode(0o640).open(&path).await?;
+            let res: anyhow::Result<()> = async {
+                let mut total: u64 = 0;
+                while let Some(chunk) = field.chunk().await? {
+                    total += chunk.len() as u64;
+                    if total > max {
+                        anyhow::bail!("the image is larger than the {} there is room for", crate::hv::size_label(max));
+                    }
+                    f.write_all(&chunk).await?;
+                }
+                f.sync_all().await?;
+                Ok(())
+            }
+            .await;
+            if let Err(e) = res {
+                let _ = tokio::fs::remove_file(&path).await;
+                return Err(e.context("the upload did not finish"));
+            }
+            plan = Some((true, p));
+        }
+        if let Some(p) = plan {
+            return Ok(p);
+        }
+        let url = i.url.trim().to_string();
+        if url.is_empty() {
+            anyhow::bail!("choose an image file{}", if s.user.is_admin() { ", or give its address" } else { "" });
+        }
+        if !s.user.is_admin() {
+            anyhow::bail!("only administrators have VMpire download images");
+        }
+        crate::images::check_url(&url)?;
+        crate::images::Checksum::parse(&i.checksum)?;
+        let (st2, user, i2, source) = (st.clone(), s.user.clone(), i.clone(), image_source(&url));
+        let p = blocking(move || import_plan(&st2, &user, &i2, &source)).await?;
+        act.e.object = p.name.clone();
+        Ok((false, p))
+    }
+    .await;
+    let (uploaded, plan) = match r {
+        Ok(x) => x,
+        Err(e) => {
+            act.end(&Err::<String, _>(format!("{e:#}")));
+            return render(import_form(&st, &s.user, Some(i), Some(format!("{e:#}"))).await);
+        }
+    };
+    let download = (!uploaded).then(|| (i.url.trim().to_string(), crate::images::Checksum::parse(&i.checksum).ok().flatten()));
+    let (st2, user, name, staged2) = (st.clone(), s.user.clone(), plan.name.clone(), staged.clone());
+    let what = if uploaded { "looking at the image" } else { "downloading" };
+    let started = st.hv.in_background(
+        &crate::moves::import_key(&name),
+        what,
+        move |tell| {
+            let r = (|| {
+                let path = st2.isos_dir.join(&staged);
+                if let Some((url, sum)) = &download {
+                    let max = crate::images::free_space(&st2.isos_dir)?.saturating_sub(crate::images::SPARE);
+                    crate::images::download(url, &path, max, &|got, total| {
+                        let of = total.map(|t| format!(" of {}", crate::hv::size_label(t))).unwrap_or_default();
+                        tell(&format!("downloading: {}{of}", crate::hv::size_label(got)), total.map(|t| got * 100 / t.max(1)).unwrap_or(0));
+                    })?;
+                    if let Some(sum) = sum {
+                        tell("comparing the checksum", 100);
+                        sum.check(&path)?;
+                    }
+                }
+                let t = st2.hv.import_image(&st2.helper, &staged, &plan, tell)?;
+                let recorded = {
+                    let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
+                    crate::templates::insert(&db, &t, &user)
+                };
+                if let Err(e) = recorded {
+                    let _ = st2.hv.delete_template_images(&t);
+                    return Err(e.context("cannot record the template"));
+                }
+                let how = if plan.cloud_init { ", its VMs set up by cloud-init" } else { "" };
+                Ok(format!("Made the template {} from {}{how}.", t.name, plan.source))
+            })();
+            st2.hv.remove_staged(&st2.isos_dir, &staged);
+            r
+        },
+        move |r| act.end(r),
+    );
+    if let Err(e) = started {
+        st.hv.remove_staged(&st.isos_dir, &staged2);
+        return render(import_form(&st, &s.user, Some(i), Some(format!("{e:#}"))).await);
+    }
+    hx_redirect("/templates")
+}
+
+async fn template_list_part(State(st): State<S>, Auth(s): Auth) -> Response {
+    if !s.user.may_create() {
+        return denied();
+    }
+    render(template_list(&st, s.user, None, None).await)
 }
 
 #[derive(Deserialize)]
@@ -2511,8 +2841,9 @@ fn grow_pool(st: &S, pool: &str, count: u32, start: bool, secret: Option<Secret>
         let name = p.vm_name(n);
         tell(&format!("making {name}"), u64::from(made) * 100 / want as u64);
         let r = match &g {
-            Some(g) => make_customized(st, &t, &name, false, &l.images_pool, &g.named(&name), secret.clone()),
-            None => st.hv.create_from_template(&t, &name, false, &l.images_pool),
+            Some(g) => make_customized(st, &t, &name, false, &l.images_pool, None, &g.named(&name), secret.clone()),
+            None if t.cloud_init() => Err(anyhow::anyhow!("{} is a cloud image: its VMs need settings for their guests (a user to log in as)", t.name)),
+            None => st.hv.create_from_template(&t, &name, false, &l.images_pool, None),
         };
         // (made shut off: the pool's settings are there when it starts)
         let r = r.and_then(|uuid| {
@@ -2574,6 +2905,12 @@ async fn pool_new(State(st): State<S>, Auth(s): Auth, Form(f): Form<PoolNewForm>
             }
             if customize && let Some(why) = st2.helper.missing() {
                 anyhow::bail!("{why}");
+            }
+            if t.cloud_init() {
+                if !customize {
+                    anyhow::bail!("{} is a cloud image: tick \"Set up the guests\" and give a user to log in as, with a password or an SSH key", t.name);
+                }
+                crate::cloudinit::check(&g, secret.is_some())?;
             }
             crate::pools::create(&db, &name, t.id, user.id)?;
             storage::set_of_vm_pool(&db, &name, l.id)?;
