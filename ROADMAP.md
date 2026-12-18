@@ -398,16 +398,18 @@ those who do not use it; pools shared by a group stay as they are.
    - **Later, perhaps:** stopping a guest from taking another VM's
      address (libvirt's network filters).
 
-2. **Assigned pools.** A choice for a pool: each of its VMs belongs to
-   one person, instead of everyone with a role on the pool having all
+2. **Assigned pools** (done). A choice for a pool: each of its VMs belongs
+   to one person, instead of everyone with a role on the pool having all
    of them.
    - The person uses their VM (console, power, ways in) and sees no
      others. Resetting it, changing its hardware and deleting it stay
      with those who manage the pool.
    - The pool's page lists who has which VM. Administrators assign the
-     next free VM or a certain one, and take it back, with the choice of
-     resetting it for the next person. Nothing is reset or deleted by
-     itself.
+     next free VM or a certain one, or one to each member of a group,
+     and take it back, with the choice of resetting it for the next
+     person. Nothing is reset or deleted by itself.
+   - A VM that somebody had is not given to the next person by itself
+     until it is reset, as their files are in it.
 
 3. **People from a list.** Administrators upload a CSV file: user name,
    and optionally full name, e-mail, VM number and starting password.

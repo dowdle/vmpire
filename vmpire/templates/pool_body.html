@@ -6,6 +6,37 @@
   <p class="muted">Made from the template <strong>{{ pool.template }}</strong> on {{ pool.created() }}.</p>
   {% if job.is_none() %}{{ self.bulk()|safe }}{% endif %}
   {{ self.list_rows()|safe }}
+  {% if job.is_none() %}
+  <section class="panel">
+    <h2>One person for each VM</h2>
+    <form class="form" hx-post="/pools/{{ p|urlencode }}/one-each" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="find button">
+      <label class="check"><input type="checkbox" name="assigned" value="yes"{% if pool.assigned %} checked{% endif %}> Each VM belongs to one person, who sees no others</label>
+      <div><button class="btn" type="submit">Save</button></div>
+    </form>
+    {% if pool.assigned %}
+    {% let free = self.free() %}{% let taken = self.taken() %}
+    <p>{{ taken.len() }} of {{ rows.len() }} VMs belong to someone.</p>
+    {% if !free.is_empty() && (!people.is_empty() || !all_groups.is_empty()) %}
+    <form class="inline" hx-post="/pools/{{ p|urlencode }}/assign" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="find button">
+      <label>User or group
+        <select name="who">
+          {% if !people.is_empty() %}<optgroup label="Users without one">{% for u in people %}<option value="user:{{ u }}">{{ u }}</option>{% endfor %}</optgroup>{% endif %}
+          {% if !all_groups.is_empty() %}<optgroup label="A VM for each member of">{% for g in all_groups %}<option value="group:{{ g }}">{{ g }} (group)</option>{% endfor %}</optgroup>{% endif %}
+        </select></label>
+      <label>VM <select name="number"><option value="">the next free one</option>{% for r in free %}<option value="{{ r.number }}">{{ r.name }}{% if let Some(u) = r.place.used_by %} (has {{ u }}'s files){% endif %}</option>{% endfor %}</select></label>
+      <button class="btn" type="submit">Assign</button>
+    </form>{% endif %}
+    {% if !taken.is_empty() %}
+    <form class="inline" hx-post="/pools/{{ p|urlencode }}/take-back" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="find button" hx-confirm="Take this VM back from its user? If you chose to reset it, everything changed on its template disks is lost.">
+      <label>Take back <select name="number">{% for r in taken %}<option value="{{ r.number }}">{{ r.name }}{% if let Some(o) = r.place.owner %} from {{ o }}{% endif %}</option>{% endfor %}</select></label>
+      <label class="check"><input type="checkbox" name="reset" value="yes"> Reset it to the template</label>
+      {% if let Some(u) = self.ask_for() %}<label>{{ u }}'s password after a reset <input name="password" type="password" autocomplete="new-password" maxlength="256"></label>{% endif %}
+      <button class="btn danger" type="submit">Take back</button>
+    </form>{% endif %}
+    <p class="muted">They can open its console and desktop, and start, stop, reboot and pause it. The next free VM is never one that still has someone's files: reset those first. Nothing is reset or deleted by itself.</p>
+    {% else %}<p class="muted">As it is now, everyone with a role on the pool has that role on all its VMs.</p>{% endif %}
+  </section>
+  {% endif %}
   <section class="panel" id="pool-usage" hx-get="/pools/{{ p|urlencode }}/usage" hx-trigger="load" hx-swap="outerHTML"><h2>Use</h2><p class="muted">Looking…</p></section>
   {% if job.is_none() %}
   <section class="panel">
@@ -58,12 +89,12 @@
   {% endif %}
   <section class="panel">
     <h2>Access</h2>
-    <p class="muted">A role on the pool is that role on each of its VMs. Single VMs can also be assigned on their own pages.</p>
-    {% if list.is_empty() %}<p class="empty">Nobody is assigned to this pool.</p>{% else %}
+    <p class="muted">{% if pool.assigned %}Who manages all its VMs. Each person's own VM is assigned above.{% else %}A role on the pool is that role on each of its VMs.{% endif %} Single VMs can also be assigned on their own pages.</p>
+    {% if list.is_empty() %}<p class="empty">{% if pool.assigned %}Only administrators manage this pool's VMs.{% else %}Nobody is assigned to this pool.{% endif %}</p>{% else %}
     <table class="list">
       <thead><tr><th>User or group</th><th>Role</th><th></th></tr></thead>
       <tbody>{% for a in list %}
-        <tr><td>{% if a.is_group() %}<span class="tag">group</span> {% endif %}<strong>{{ a.name }}</strong></td><td>{% if a.role.manages() %}manage{% else %}use{% endif %} the VMs</td>
+        <tr><td>{% if a.is_group() %}<span class="tag">group</span> {% endif %}<strong>{{ a.name }}</strong></td><td>{% if a.role.manages() %}manage{% else %}use{% endif %} the VMs{% if pool.assigned && !a.role.manages() %} <span class="muted">(has no effect while each VM belongs to one person)</span>{% endif %}</td>
           <td class="actions"><button class="btn small danger" hx-post="/pools/{{ p|urlencode }}/revoke" hx-vals='{"who": "{{ a.target() }}"}' hx-target="#pool" hx-swap="outerHTML" hx-confirm="Take {% if a.is_group() %}the group {% endif %}{{ a.name }}'s access to this pool away?">Remove</button></td></tr>
       {% endfor %}</tbody>
     </table>{% endif %}
@@ -74,11 +105,11 @@
           {% if !users.is_empty() %}<optgroup label="Users">{% for u in users %}<option value="user:{{ u }}">{{ u }}</option>{% endfor %}</optgroup>{% endif %}
           {% if !groups.is_empty() %}<optgroup label="Groups">{% for g in groups %}<option value="group:{{ g }}">{{ g }} (group)</option>{% endfor %}</optgroup>{% endif %}
         </select></label>
-      <label>Role <select name="role">{% for r in roles %}<option value="{{ r.as_str() }}">{% if r.manages() %}manage the VMs{% else %}use the VMs{% endif %}</option>{% endfor %}</select></label>
+      <label>Role <select name="role">{% for r in self.pool_roles() %}<option value="{{ r.as_str() }}">{% if r.manages() %}manage the VMs{% else %}use the VMs{% endif %}</option>{% endfor %}</select></label>
       <button class="btn" type="submit">Assign</button>
     </form>{% endif %}
   </section>
-  {% if job.is_none() %}<form class="danger-zone" hx-post="/pools/{{ p|urlencode }}/delete" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="find button" hx-confirm="Delete the pool {{ p }}, all {{ rows.len() }} of its VMs and their disks? This cannot be undone.">
+  {% if job.is_none() %}<form class="danger-zone" hx-post="/pools/{{ p|urlencode }}/delete" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="find button" hx-confirm="Delete the pool {{ p }}, all {{ rows.len() }} of its VMs and their disks?{% if self.given() > 0 %} {{ self.given() }} of them belong to someone.{% endif %} This cannot be undone.">
       <span>Delete the pool with all its VMs and their disks (they must be shut off).</span>
       <button class="btn danger" type="submit">Delete pool</button>
   </form>{% endif %}

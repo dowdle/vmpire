@@ -1053,6 +1053,8 @@ struct VmAccess {
     error: Option<String>,
     /// The pool the VM is in, and its number there.
     pool: Option<(String, u32)>,
+    /// Whose it is, if each VM of the pool belongs to one person.
+    owner: Option<Option<String>>,
 }
 
 fn vm_access(st: &S, user: &User, uuid: &str, notice: Option<String>, error: Option<String>) -> VmAccess {
@@ -1072,7 +1074,8 @@ fn vm_access(st: &S, user: &User, uuid: &str, notice: Option<String>, error: Opt
         .map(|g| g.name)
         .collect();
     let pool = crate::pools::of_vm(&db, uuid).unwrap_or_default();
-    VmAccess { uuid: uuid.to_string(), admin: user.is_admin(), list, users, groups, roles: Role::ALL, notice, error, pool }
+    let owner = crate::pools::owner(&db, uuid).unwrap_or_default();
+    VmAccess { owner, uuid: uuid.to_string(), admin: user.is_admin(), list, users, groups, roles: Role::ALL, notice, error, pool }
 }
 
 async fn vm_access_op(
@@ -1881,6 +1884,10 @@ fn reset_vm(st: &S, uuid: &str, secret: Option<Secret>) -> anyhow::Result<String
         crate::cloudinit::check(g, secret.is_some()).context("nothing was changed")?;
     }
     let mut said = st.hv.reset_to_template(uuid)?;
+    {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::pools::was_reset(&db, uuid)?;
+    }
     if let Some(g) = g {
         let no_password = g.set_password && secret.is_none();
         st.hv.customize(uuid, &st.helper, &g, secret, true).with_context(|| format!("{name} was reset, but its guest was not set up again"))?;
@@ -2875,6 +2882,8 @@ struct PoolRow {
     uuid: String,
     /// None: the VM is gone from libvirt.
     vm: Option<VmSummary>,
+    /// Whose it is, in a pool whose VMs each belong to one person.
+    place: crate::pools::Place,
 }
 
 struct PoolSummary {
@@ -2883,6 +2892,8 @@ struct PoolSummary {
     vms: usize,
     running: usize,
     assigned: Vec<access::Assignment>,
+    /// How many of its VMs belong to someone, if each is for one person.
+    given: Option<usize>,
     created: String,
 }
 
@@ -2914,6 +2925,9 @@ struct PoolBody {
     list: Vec<access::Assignment>,
     users: Vec<String>,
     groups: Vec<String>,
+    /// Who can be given a VM of their own: everyone without one, and groups.
+    people: Vec<String>,
+    all_groups: Vec<String>,
     roles: [Role; 2],
     notice: Option<String>,
     error: Option<String>,
@@ -2977,6 +2991,8 @@ struct PoolBulk {
     /// Whose password a reset asks for.
     ask_for: Option<String>,
     others: Option<String>,
+    /// How many of its VMs belong to someone.
+    given: usize,
 }
 
 fn pool_others(st: &S, p: &crate::pools::Pool, me: &str) -> Option<String> {
@@ -3005,19 +3021,38 @@ async fn pool_bulk(State(st): State<S>, Auth(s): Auth, Path(name): Path<String>,
     if others.as_deref().unwrap_or_default() == q.was {
         return StatusCode::NO_CONTENT.into_response();
     }
-    render(PoolBulk { ask_for: pool_settings(&st, &pool).filter(|g| g.set_password).map(|g| g.user), p: pool.name, others })
+    render(PoolBulk { given: given(&pool, pool_places(&st, &pool).iter()), ask_for: pool_settings(&st, &pool).filter(|g| g.set_password).map(|g| g.user), p: pool.name, others })
+}
+
+/// How many of the pool's VMs belong to someone.
+fn given<'a>(p: &crate::pools::Pool, places: impl Iterator<Item = &'a crate::pools::Place>) -> usize {
+    if p.assigned { places.filter(|x| x.owner.is_some()).count() } else { 0 }
 }
 
 impl PoolBody {
+    fn given(&self) -> usize {
+        given(&self.pool, self.rows.iter().map(|r| &r.place))
+    }
+    /// VMs that belong to somebody, and to nobody.
+    fn taken(&self) -> Vec<&PoolRow> {
+        self.rows.iter().filter(|r| r.vm.is_some() && r.place.owner.is_some()).collect()
+    }
+    fn free(&self) -> Vec<&PoolRow> {
+        self.rows.iter().filter(|r| r.vm.is_some() && r.place.owner.is_none()).collect()
+    }
+    /// The roles to give on the pool as a whole.
+    fn pool_roles(&self) -> Vec<Role> {
+        self.roles.into_iter().filter(|r| r.manages() || !self.pool.assigned).collect()
+    }
     fn bulk(&self) -> PoolBulk {
-        PoolBulk { ask_for: self.ask_for(), p: self.pool.name.clone(), others: self.others.clone() }
+        PoolBulk { given: self.given(), ask_for: self.ask_for(), p: self.pool.name.clone(), others: self.others.clone() }
     }
     /// Whose password is asked for when VMs are made or reset.
     fn ask_for(&self) -> Option<String> {
         self.settings.as_ref().filter(|g| g.set_password).map(|g| g.user.clone())
     }
     fn list_rows(&self) -> PoolRows<'_> {
-        PoolRows { p: &self.pool.name, rows: &self.rows }
+        PoolRows { p: &self.pool.name, assigned: self.pool.assigned, rows: &self.rows }
     }
 }
 
@@ -3026,6 +3061,8 @@ impl PoolBody {
 #[template(path = "pool_rows.html")]
 struct PoolRows<'a> {
     p: &'a str,
+    /// Each VM belongs to one person.
+    assigned: bool,
     rows: &'a [PoolRow],
 }
 
@@ -3035,7 +3072,7 @@ impl PoolRows<'_> {
     }
     /// What it shows now; it is drawn again when this changes.
     fn was(&self) -> String {
-        let all: String = self.rows.iter().map(|r| format!("{} {} {}\n", r.uuid, r.name, r.vm.as_ref().map_or("", |v| v.state.slug()))).collect();
+        let all: String = self.rows.iter().map(|r| format!("{} {} {} {:?} {:?}\n", r.uuid, r.name, r.vm.as_ref().map_or("", |v| v.state.slug()), r.place.owner, r.place.used_by)).collect();
         format!("{:x}", all.bytes().fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b))))
     }
 }
@@ -3051,8 +3088,9 @@ async fn pool_rows(State(st): State<S>, Auth(s): Auth, Path(name): Path<String>,
     let Ok(pool) = pool else { return StatusCode::NO_CONTENT.into_response() };
     let hv = st.hv.clone();
     let p2 = pool.clone();
-    let Ok(rows) = blocking(move || Ok(rows_of(&hv, &p2))).await else { return StatusCode::NO_CONTENT.into_response() };
-    let t = PoolRows { p: &pool.name, rows: &rows };
+    let places = pool_places(&st, &pool);
+    let Ok(rows) = blocking(move || Ok(rows_of(&hv, &p2, &places))).await else { return StatusCode::NO_CONTENT.into_response() };
+    let t = PoolRows { p: &pool.name, assigned: pool.assigned, rows: &rows };
     if t.was() == q.was { StatusCode::NO_CONTENT.into_response() } else { render(t) }
 }
 
@@ -3063,12 +3101,18 @@ struct PoolPage {
     body: PoolBody,
 }
 
-fn rows_of(hv: &Hypervisor, p: &crate::pools::Pool) -> Vec<PoolRow> {
+/// Whose the pool's VMs are.
+fn pool_places(st: &S, p: &crate::pools::Pool) -> Vec<crate::pools::Place> {
+    let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+    crate::pools::places(&db, p.id).unwrap_or_default()
+}
+
+fn rows_of(hv: &Hypervisor, p: &crate::pools::Pool, places: &[crate::pools::Place]) -> Vec<PoolRow> {
     p.vms
         .iter()
         .map(|(n, u)| {
             let vm = hv.get(u).ok();
-            PoolRow { number: *n, name: vm.as_ref().map(|v| v.name.clone()).unwrap_or_else(|| p.vm_name(*n)), uuid: u.clone(), vm }
+            PoolRow { number: *n, name: vm.as_ref().map(|v| v.name.clone()).unwrap_or_else(|| p.vm_name(*n)), uuid: u.clone(), vm, place: places.iter().find(|x| x.number == *n).cloned().unwrap_or_else(|| crate::pools::Place { number: *n, uuid: u.clone(), owner: None, used_by: None }) }
         })
         .collect()
 }
@@ -3079,7 +3123,12 @@ async fn pool_list(st: &S, notice: Option<String>, error: Option<String>) -> Poo
         let t = crate::templates::list(&db).unwrap_or_default().into_iter().map(|t| t.name).collect();
         match crate::pools::list(&db) {
             Ok(p) => {
-                let p: Vec<_> = p.into_iter().map(|p| { let a = crate::pools::access(&db, p.id).unwrap_or_default(); (p, a) }).collect();
+                let p: Vec<_> = p.into_iter().map(|p| { 
+                    let mut a = crate::pools::access(&db, p.id).unwrap_or_default();
+                    let given = p.assigned.then(|| given(&p, crate::pools::places(&db, p.id).unwrap_or_default().iter()));
+                    a.retain(|a| !p.assigned || a.role.manages());
+                    (p, (a, given))
+                }).collect();
                 (p, t, error)
             }
             Err(e) => (vec![], t, Some(format!("{e:#}"))),
@@ -3096,8 +3145,8 @@ async fn pool_list(st: &S, notice: Option<String>, error: Option<String>) -> Poo
     let pools = blocking(move || {
         Ok(pools
             .into_iter()
-            .map(|(p, assigned)| {
-                let rows = rows_of(&hv, &p);
+            .map(|(p, (assigned, given))| {
+                let rows = rows_of(&hv, &p, &[]);
                 PoolSummary {
                     running: rows.iter().filter(|r| r.vm.as_ref().is_some_and(|v| v.state.is_active())).count(),
                     vms: rows.len(),
@@ -3105,6 +3154,7 @@ async fn pool_list(st: &S, notice: Option<String>, error: Option<String>) -> Poo
                     name: p.name,
                     template: p.template,
                     assigned,
+                    given,
                 }
             })
             .collect())
@@ -3212,6 +3262,8 @@ struct PoolNewForm {
     first: String,
     #[serde(default)]
     address: String,
+    /// Each VM belongs to one person.
+    assigned: Option<String>,
     start: Option<String>,
     #[serde(flatten)]
     guest: GuestInput,
@@ -3256,11 +3308,12 @@ async fn pool_new(State(st): State<S>, Auth(s): Auth, Form(f): Form<PoolNewForm>
                 crate::cloudinit::check(&g, secret.is_some())?;
             }
             crate::pools::check_name(&name)?;
-            let plan = crate::pools::Pool { id: 0, name: name.clone(), template: t.name.clone(), created_at: 0, first_number: first, first_address: address, vms: vec![] };
+            let plan = crate::pools::Pool { id: 0, name: name.clone(), template: t.name.clone(), created_at: 0, first_number: first, first_address: address, assigned: f.assigned.is_some(), vms: vec![] };
             pool_addresses_free(&st2, &plan, &t.domain_xml, &plan.free_numbers(count as usize))?;
             crate::pools::create(&db, &name, t.id, user.id)?;
             crate::pools::set_first_number(&db, &name, first)?;
             crate::pools::set_first_address(&db, &name, address)?;
+            crate::pools::set_assigned(&db, &name, f.assigned.is_some())?;
             storage::set_of_vm_pool(&db, &name, l.id)?;
             if customize {
                 let id = crate::pools::get(&db, &name)?.id;
@@ -3343,16 +3396,20 @@ async fn pool_body(st: &S, user: &User, name: &str, mut notice: Option<String>, 
                 .filter(|g| !there(access::Kind::Group, &g.name))
                 .map(|g| g.name)
                 .collect();
-            (p, list, users, groups)
+            let have: Vec<String> = crate::pools::places(&db, p.id).unwrap_or_default().into_iter().filter_map(|x| x.owner).collect();
+            let people: Vec<String> = accounts::list_users(&db).unwrap_or_default().into_iter().filter(|u| !u.is_admin() && !have.contains(&u.username)).map(|u| u.username).collect();
+            let all_groups: Vec<String> = crate::groups::list_groups(&db).unwrap_or_default().into_iter().map(|g| g.name).collect();
+            (p, list, users, groups, people, all_groups)
         })
     };
-    let (pool, list, users, groups) = match r {
+    let (pool, list, users, groups, people, all_groups) = match r {
         Ok(x) => x,
         Err(e) => return Err((StatusCode::NOT_FOUND, format!("{e:#}")).into_response()),
     };
     let hv = st.hv.clone();
     let p2 = pool.clone();
-    let rows = blocking(move || Ok(rows_of(&hv, &p2))).await.unwrap_or_default();
+    let places = pool_places(st, &pool);
+    let rows = blocking(move || Ok(rows_of(&hv, &p2, &places))).await.unwrap_or_default();
     let others = pool_others(st, &pool, &user.username);
     let key = crate::moves::pool_key(&pool.name);
     match st.hv.job_result(&key) {
@@ -3389,7 +3446,7 @@ async fn pool_body(st: &S, user: &User, name: &str, mut notice: Option<String>, 
     let give_back = set.0.or(first.map(|f| f.0)).unwrap_or(true);
     let never_share = set.1.or(first.map(|f| f.1)).unwrap_or(false);
     let guest = GuestFields { pool: true, ask: true, ..GuestFields::new(&settings.clone().unwrap_or_default(), user) };
-    Ok(PoolBody { no_cd, cd_running, give_back, never_share, settings, guest, no_helper: st.helper.missing(), job: st.hv.job(&key), others, pool, rows, list, users, groups, roles: Role::ALL, notice, error })
+    Ok(PoolBody { no_cd, cd_running, give_back, never_share, settings, guest, no_helper: st.helper.missing(), job: st.hv.job(&key), others, pool, rows, list, users, groups, people, all_groups, roles: Role::ALL, notice, error })
 }
 
 async fn pool_page(State(st): State<S>, Auth(s): Auth, Path(name): Path<String>) -> Response {
@@ -3466,6 +3523,9 @@ async fn pool_op(
         "memory" => "Change pool's memory settings",
         "cd" => "Change pool's CD drives",
         "addresses" => "Change pool's fixed addresses",
+        "one-each" => "Change who a pool is for",
+        "assign" => "Assign pool VM",
+        "take-back" => "Take pool VM back",
         "grant" => "Give access to pool",
         "revoke" => "Take pool access away",
         "delete" => "Delete pool",
@@ -3595,6 +3655,10 @@ async fn pool_op(
                 } else if count < have {
                     // the highest numbers go
                     let gone: Vec<_> = p.vms.iter().rev().take((have - count) as usize).cloned().collect();
+                    let owned: Vec<String> = pool_places(&st, &p).into_iter().filter(|x| p.assigned && gone.iter().any(|g| g.0 == x.number)).filter_map(|x| x.owner.map(|o| format!("{} ({o})", p.vm_name(x.number)))).collect();
+                    if !owned.is_empty() {
+                        anyhow::bail!("take back {} first: shrinking deletes them", owned.join(", "));
+                    }
                     let busy = not_off(&st, &gone);
                     if !busy.is_empty() {
                         anyhow::bail!("shut down {} first: shrinking deletes them", busy.join(", "));
@@ -3603,6 +3667,63 @@ async fn pool_op(
                     format!("Deleted {} and their disks; the pool has {count} now.", vms((have - count) as usize))
                 } else {
                     format!("The pool has {count} VMs already.")
+                }
+            }
+            "one-each" => {
+                let on = get("assigned") == "yes";
+                let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+                crate::pools::set_assigned(&db, &p.name, on)?;
+                if on {
+                    "Each VM belongs to one person from now on: assign them below.".into()
+                } else {
+                    "Everyone with a role on the pool has it on all its VMs again. Whose each VM was is kept, in case you change this back.".to_string()
+                }
+            }
+            "assign" => {
+                let who = get("who");
+                let (kind, target) = who.split_once(':').and_then(|(k, n)| access::Kind::parse(k).map(|k| (k, n.to_string()))).ok_or_else(|| anyhow::anyhow!("choose a user or group"))?;
+                let number = Some(get("number")).filter(|n| !n.is_empty()).map(|n| n.parse()).transpose().map_err(|_| anyhow::anyhow!("choose a VM"))?;
+                let missing: Vec<String> = p.vms.iter().filter(|(_, u)| st.hv.get(u).is_err()).map(|v| v.1.clone()).collect();
+                let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+                let got = crate::pools::assign(&db, &p, kind, &target, number, &missing)?;
+                format!("{}.", got.iter().map(|(who, n)| format!("{who} has {}", p.vm_name(*n))).collect::<Vec<_>>().join(", "))
+            }
+            "take-back" => {
+                let number: u32 = get("number").parse().map_err(|_| anyhow::anyhow!("choose a VM"))?;
+                let vm = p.vm_name(number);
+                let reset = get("reset") == "yes";
+                let u = p.vms.iter().find(|v| v.0 == number).map(|v| v.1.clone()).ok_or_else(|| anyhow::anyhow!("there is no {vm}"))?;
+                let secret = if reset { password(&get("password"))? } else { None };
+                if reset && st.hv.get(&u)?.state.is_active() {
+                    anyhow::bail!("shut down {vm} first: only a shut-off VM can be reset");
+                }
+                if reset && settings.is_some() && let Some(why) = st.helper.missing() {
+                    anyhow::bail!("its guest could not be set up again ({why}); nothing was changed");
+                }
+                let take = {
+                    let (st, p) = (st.clone(), p.clone());
+                    move || {
+                        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+                        crate::pools::take_back(&db, &p, number)
+                    }
+                };
+                if !reset {
+                    format!("{vm} is no longer {}'s. Their files are still in it: reset it before someone else gets it.", take()?)
+                } else {
+                    // (first, so that they cannot start it meanwhile)
+                    let (st2, vm2) = (st.clone(), vm.clone());
+                    st.hv.in_background(
+                        &key,
+                        &format!("resetting {vm}"),
+                        move |_| {
+                            let who = take()?;
+                            let said = reset_vm(&st2, &u, secret).with_context(|| format!("{vm2} is no longer {who}'s, but was not reset"))?;
+                            Ok(format!("{vm2} is no longer {who}'s. {said}"))
+                        },
+                        move |r| act2.end(r),
+                    )?;
+                    background();
+                    return Ok((String::new(), false));
                 }
             }
             "grant" | "revoke" => {
@@ -3615,6 +3736,9 @@ async fn pool_op(
                 let group = kind == access::Kind::Group;
                 if op == "grant" {
                     let role = Role::parse(&get("role")).ok_or_else(|| anyhow::anyhow!("choose a role"))?;
+                    if p.assigned && !role.manages() {
+                        anyhow::bail!("each VM of this pool belongs to one person: assign them a VM instead");
+                    }
                     let n = crate::pools::grant(&db, p.id, kind, &target, role)?;
                     let verb = if role.manages() { "manage" } else { "use" };
                     if group { format!("Members of {n} {verb} this pool's VMs now.") } else { format!("{n} can {verb} this pool's VMs now.") }

@@ -9,7 +9,7 @@
       <td>{{ p.template }}</td>
       <td class="num">{{ p.vms }}</td>
       <td class="num">{{ p.running }}</td>
-      <td>{% if p.assigned.is_empty() %}<span class="muted">nobody</span>{% else %}{% for a in p.assigned %}{% if !loop.first %}, {% endif %}{% if a.is_group() %}<span class="tag">group</span> {% endif %}{{ a.name }}{% if a.role.manages() %} <span class="muted">(manages)</span>{% endif %}{% endfor %}{% endif %}</td>
+      <td>{% if let Some(n) = p.given %}{{ n }} of {{ p.vms }} VMs, to one person each{% if !p.assigned.is_empty() %}; {% endif %}{% else if p.assigned.is_empty() %}<span class="muted">nobody</span>{% endif %}{% if !p.assigned.is_empty() %}{% for a in p.assigned %}{% if !loop.first %}, {% endif %}{% if a.is_group() %}<span class="tag">group</span> {% endif %}{{ a.name }}{% if a.role.manages() %} <span class="muted">(manages)</span>{% endif %}{% endfor %}{% endif %}</td>
       <td class="muted nowrap">{{ p.created }}</td>
     </tr>
   {% endfor %}</tbody>
@@ -36,6 +36,7 @@
     <div class="more">{{ guest|safe }}</div>
   </fieldset>
     {% endif %}
+    <label class="check"><input type="checkbox" name="assigned" value="yes"> Each VM belongs to one person, who sees no others (assign them on the pool's page)</label>
     <label class="check"><input type="checkbox" name="start" value="yes"> Start them after creating</label>
     <div><button class="btn primary" type="submit">Create pool</button></div>
   </form>{% endif %}

@@ -48,7 +48,8 @@ fn key(uuid: &str) -> String {
 }
 
 /// The user's role on the VM with this UUID, if they have one: the
-/// strongest of their own and their groups' roles.
+/// strongest of their own and their groups' roles. In a pool whose VMs each
+/// belong to one person, a role of Use on the pool counts for nothing.
 pub fn role(db: &Connection, user: &User, uuid: &str) -> Option<Role> {
     if user.is_admin() {
         return Some(Role::Manage);
@@ -62,11 +63,16 @@ pub fn role(db: &Connection, user: &User, uuid: &str) -> Option<Role> {
              WHERE ga.vm_uuid = ?1 AND gm.user_id = ?2
              UNION ALL
              SELECT pa.role FROM pool_access pa JOIN pool_vms pv ON pv.pool_id = pa.pool_id
-             WHERE pv.vm_uuid = ?1 AND pa.user_id = ?2
+             JOIN pools p ON p.id = pa.pool_id
+             WHERE pv.vm_uuid = ?1 AND pa.user_id = ?2 AND (p.assigned = 0 OR pa.role = 'manage')
              UNION ALL
              SELECT pg.role FROM pool_group_access pg JOIN pool_vms pv ON pv.pool_id = pg.pool_id
              JOIN group_members gm ON gm.group_id = pg.group_id
-             WHERE pv.vm_uuid = ?1 AND gm.user_id = ?2",
+             JOIN pools p ON p.id = pg.pool_id
+             WHERE pv.vm_uuid = ?1 AND gm.user_id = ?2 AND (p.assigned = 0 OR pg.role = 'manage')
+             UNION ALL
+             SELECT 'use' FROM pool_vms pv JOIN pools p ON p.id = pv.pool_id
+             WHERE pv.vm_uuid = ?1 AND pv.owner = ?2 AND p.assigned = 1",
         )
         .ok()?;
     let roles = st.query_map(params![k, user.id], |r| r.get::<_, String>(0)).ok()?;
@@ -146,7 +152,10 @@ pub fn for_user(db: &Connection, user_id: i64) -> Result<Vec<(String, Role)>> {
         db,
         "SELECT vm_uuid, role FROM vm_access WHERE user_id = ?1
          UNION ALL
-         SELECT pv.vm_uuid, pa.role FROM pool_access pa JOIN pool_vms pv ON pv.pool_id = pa.pool_id WHERE pa.user_id = ?1",
+         SELECT pv.vm_uuid, pa.role FROM pool_access pa JOIN pool_vms pv ON pv.pool_id = pa.pool_id
+         JOIN pools p ON p.id = pa.pool_id WHERE pa.user_id = ?1 AND (p.assigned = 0 OR pa.role = 'manage')
+         UNION ALL
+         SELECT pv.vm_uuid, 'use' FROM pool_vms pv JOIN pools p ON p.id = pv.pool_id WHERE pv.owner = ?1 AND p.assigned = 1",
         user_id,
     )
 }
@@ -157,7 +166,8 @@ pub fn for_group(db: &Connection, group_id: i64) -> Result<Vec<(String, Role)>> 
         db,
         "SELECT vm_uuid, role FROM vm_group_access WHERE group_id = ?1
          UNION ALL
-         SELECT pv.vm_uuid, pg.role FROM pool_group_access pg JOIN pool_vms pv ON pv.pool_id = pg.pool_id WHERE pg.group_id = ?1",
+         SELECT pv.vm_uuid, pg.role FROM pool_group_access pg JOIN pool_vms pv ON pv.pool_id = pg.pool_id
+         JOIN pools p ON p.id = pg.pool_id WHERE pg.group_id = ?1 AND (p.assigned = 0 OR pg.role = 'manage')",
         group_id,
     )
 }

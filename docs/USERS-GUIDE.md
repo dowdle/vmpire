@@ -1402,6 +1402,8 @@ The pool's page controls all its VMs together:
   time**, there is a field for it beside **Reset all to template** and
   under Size. Settings given to one VM on its own page last until it is
   reset.
+- **One person for each VM:** tick this, here or when making the pool, for
+  VMs that each belong to one person ([below](#a-vm-for-each-person)).
 - **Access:** a role on the pool is that role on each of its VMs. Here
   the group `class` uses every VM in `lab`. Single pool VMs can still be
   assigned on their own pages.
@@ -1410,6 +1412,34 @@ The pool's page controls all its VMs together:
 
 Setting up guests takes some seconds for each VM. The page shows how far it
 is; you can leave it meanwhile.
+
+#### A VM for each person
+
+With **Each VM belongs to one person** ticked, a role of **use the VMs** on
+the pool has no effect. Instead, each person is assigned one VM of the pool:
+they open its console and desktop and start, stop, reboot and pause it, and
+do not see the others. They cannot reset it, change its hardware or delete
+it: that is for administrators, and for those with the role **manage the
+VMs** on the pool.
+
+- **Assign** gives a user the next free VM, or the one you choose. For a
+  group, every member who has none yet gets the next free one; if there are
+  too few, nobody gets any. Add VMs under **Size** first. People who join
+  the group later get theirs when you click it again.
+- **Take back** ends it: an open console or desktop closes within half a
+  minute. Tick **Reset it to the template** to remove what they changed
+  (the VM must be shut off; disks added to it later are not reset). Accounts
+  inside the VM are separate: without a reset, they still work.
+- The list shows whose each VM is. When somebody's VM is taken back, or
+  their VMpire account removed, without a reset, it says who had it: their
+  files are still there. Such a VM is never the next free one until it is
+  reset; you can still choose it by name.
+- Shrinking the pool stops at VMs that belong to someone. Take them back
+  first. **Reset all to template** resets everyone's, after a warning.
+
+VMpire cannot tell who used a pool's VMs before you ticked this: reset them
+first if others did. Unticking it brings back the pool's own roles for all
+its VMs.
 
 ### 6.6 Example: a classroom
 
@@ -1423,8 +1453,9 @@ is; you can leave it meanwhile.
    do: students use **Open desktop** ([section 9.3](#93-connecting)), and
    only the host needs an address they can reach. Open its ports for
    desktops ([section 3.1](#31-open-vmpires-port)).
-5. For one VM per person, assign each student their own VM on its page
-   instead (`lab-01` to carol, `lab-02` to dave, …).
+5. For one VM per person, tick **Each VM belongs to one person** instead
+   and assign the group `class`: each student gets one
+   ([section 6.5](#a-vm-for-each-person)).
 6. After the course, **Shut down all** and **Reset all to template**: the
    next class starts fresh.
 7. When the software needs updating, make `class-desktop-v2` from a clone
@@ -2813,16 +2844,18 @@ those who do not use it; pools shared by a group stay as they are.
     - **Later, perhaps:** stopping a guest from taking another VM's
       address (libvirt's network filters).
 
-2. **Assigned pools.** A choice for a pool: each of its VMs belongs to
-    one person, instead of everyone with a role on the pool having all
+2. **Assigned pools** (done). A choice for a pool: each of its VMs belongs
+    to one person, instead of everyone with a role on the pool having all
     of them.
     - The person uses their VM (console, power, ways in) and sees no
       others. Resetting it, changing its hardware and deleting it stay
       with those who manage the pool.
     - The pool's page lists who has which VM. Administrators assign the
-      next free VM or a certain one, and take it back, with the choice of
-      resetting it for the next person. Nothing is reset or deleted by
-      itself.
+      next free VM or a certain one, or one to each member of a group,
+      and take it back, with the choice of resetting it for the next
+      person. Nothing is reset or deleted by itself.
+    - A VM that somebody had is not given to the next person by itself
+      until it is reset, as their files are in it.
 
 3. **People from a list.** Administrators upload a CSV file: user name,
     and optionally full name, e-mail, VM number and starting password.

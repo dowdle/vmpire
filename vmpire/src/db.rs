@@ -206,6 +206,12 @@ const SCHEMA: &[&str] = &[
     // with that number (the others' follow; NULL: automatic)
     "ALTER TABLE pools ADD COLUMN first_number INTEGER NOT NULL DEFAULT 1;
     ALTER TABLE pools ADD COLUMN first_address TEXT;",
+    // version 17: pools whose VMs each belong to one person (owner);
+    // used_by: the last person who had the VM since it was made or reset
+    "ALTER TABLE pools ADD COLUMN assigned INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE pool_vms ADD COLUMN owner INTEGER REFERENCES users(id) ON DELETE SET NULL;
+    ALTER TABLE pool_vms ADD COLUMN used_by TEXT;
+    CREATE UNIQUE INDEX pool_vms_owner ON pool_vms (pool_id, owner) WHERE owner IS NOT NULL;",
 ];
 
 /// Opens (creating if needed) the database and brings its schema up to date.
