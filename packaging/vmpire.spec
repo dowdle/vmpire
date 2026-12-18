@@ -4,7 +4,7 @@
 
 Name:           vmpire
 Version:        0.7.1
-Release:        0.1.test%{?dist}
+Release:        1%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
 License:        GPL-3.0-or-later AND 0BSD
@@ -139,7 +139,7 @@ fi
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
-* Fri Dec 18 2026 VMpire developers - 0.7.1-0.1.test
+* Fri Dec 18 2026 VMpire developers - 0.7.1-1
 - Guest settings can allow SSH logins with a password, which most cloud
   images turn off and Entanglement needs.
 - Repeated failed logins are refused for a while.
