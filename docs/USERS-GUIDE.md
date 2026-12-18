@@ -2,7 +2,7 @@
 
 # VMpire User's Guide
 
-Version 0.7.1 · December 2026
+Version 0.7.2 · December 2026
 
 VMpire is free software under the GNU General Public License, version 3
 or later.
@@ -1445,16 +1445,17 @@ The list, with the files it had when this version was made:
 | Distribution | Image | Checksum file |
 |---|---|---|
 | [Fedora 45](https://fedoraproject.org/cloud/download) | `Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2` | `Fedora-Cloud-45-1.4-x86_64-CHECKSUM` |
-| [Debian 13](https://cloud.debian.org/images/cloud/) | `debian-13-genericcloud-amd64.qcow2` (in `trixie/latest/`) | `SHA512SUMS` |
+| [Debian 13](https://cloud.debian.org/images/cloud/) | `debian-13-generic-amd64.qcow2` (in `trixie/latest/`) | `SHA512SUMS` |
 | [Ubuntu 26.04 LTS](https://cloud-images.ubuntu.com/) | `resolute-server-cloudimg-amd64.img` (in `resolute/current/`) | `SHA256SUMS` |
 | [AlmaLinux 10](https://almalinux.org/get-almalinux/) | `AlmaLinux-10-GenericCloud-latest.x86_64.qcow2` | `CHECKSUM` |
 | [Rocky Linux 10](https://rockylinux.org/download) | `Rocky-10-GenericCloud-Base.latest.x86_64.qcow2` | the image's name followed by `.CHECKSUM` |
 | [CentOS Stream 10](https://www.centos.org/download/) | `CentOS-Stream-GenericCloud-10-latest.x86_64.qcow2` | the image's name followed by `.SHA256SUM` |
 
 Images named "latest" keep their name when a new build comes out, so the
-same address always gives the newest build. Debian's `genericcloud`
-image leaves out drivers for real hardware, which VMs do not need; its
-`generic` image works too.
+same address always gives the newest build. Of Debian's
+images, take `generic`. Its `genericcloud` image is smaller, but has a
+kernel without graphics, USB and mouse drivers: enough for a server, not
+for a desktop ([chapter 10](#10-troubleshooting)).
 
 **Importing one.** On the **Templates** page, click **Import a disk
 image** (administrators, and users who can create VMs; only administrators
@@ -1929,6 +1930,21 @@ Desktop*; Windows Pro, Enterprise or Server), and **Ways in** offers an
   which is not made. On the console, `cloud-init status --long` and
   `/var/log/cloud-init.log` say what happened
   ([section 6.8](#68-cloud-init-explained)).
+- **The mouse does not work in a Debian desktop, or GNOME uses X11 instead
+  of Wayland:** the VM has Debian's cloud kernel (`uname -r` ends in
+  `-cloud-amd64`), which has no drivers for either. It comes with the
+  `genericcloud` image, which VMpire offered until version 0.7.1. Install the
+  standard kernel in the VM, as root, remove the other, and restart:
+
+  ```
+  apt install linux-image-amd64
+  apt purge 'linux-image-*cloud-amd64'
+  reboot
+  ```
+
+  If it asks whether to abort removing the running kernel, answer **No**.
+  VMs made later from the same template need this too: do it in the
+  template's next version, or import the `generic` image.
 - **A VM from a cloud image has no network:** the network must hand out
   addresses by DHCP. If the template was imported without cloud-init, its
   VMs get no network setup at all: import it again with **It is a cloud
@@ -2108,6 +2124,13 @@ pre-release. The packages are on GitHub, at
 https://github.com/dowdle/vmpire/releases, with SHA-256 checksums in
 `SHA256SUMS`; they are not signed. Upgrading restarts VMpire, but VMs keep
 running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
+
+### 0.7.2 (not released yet)
+
+- **Debian cloud images that can run a desktop:** the import page now offers
+  Debian's `generic` image instead of `genericcloud`, whose kernel has no
+  graphics, USB or mouse drivers. VMs made from the old one can be repaired
+  ([chapter 10](#10-troubleshooting)).
 
 ### 0.7.1 (December 18, 2026)
 
