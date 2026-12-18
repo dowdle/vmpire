@@ -15,6 +15,7 @@ pub mod service_user;
 pub mod spec;
 pub mod guest;
 pub mod log;
+pub mod catalog;
 pub mod cloudinit;
 pub mod customize;
 pub mod dash;

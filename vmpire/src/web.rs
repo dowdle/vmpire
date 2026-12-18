@@ -47,6 +47,8 @@ pub struct AppState {
     pub post: Option<crate::report::Post>,
     /// The service that works on the VMs' disks.
     pub helper: crate::helper::Helper,
+    /// VMpire's own files (the list of cloud images).
+    pub state_dir: PathBuf,
 }
 
 pub(crate) type S = Arc<AppState>;
@@ -102,6 +104,7 @@ pub fn router(state: S) -> Router {
         .route("/storage/{op}", post(storage_op))
         .route("/templates/move", post(template_move))
         .route("/templates/list", get(template_list_part))
+        .route("/templates/import/images", post(cloud_images_check))
         .route("/templates/import", get(template_import_page).post(template_import).layer(DefaultBodyLimit::disable()))
         .route("/isos", get(isos_page))
         .route("/isos/upload", post(iso_upload).layer(DefaultBodyLimit::disable()))
@@ -2230,6 +2233,67 @@ struct ImportForm {
 struct ImportPage {
     c: Chrome,
     form: ImportForm,
+    images: CloudImages,
+}
+
+/// Where to get cloud images, on the import page.
+#[derive(Template)]
+#[template(path = "cloud_images.html")]
+struct CloudImages {
+    c: crate::catalog::Catalog,
+    may_download: bool,
+    checked: String,
+    notice: Option<String>,
+    error: Option<String>,
+}
+
+fn cloud_images(st: &S, user: &User, notice: Option<String>, error: Option<String>) -> CloudImages {
+    let c = crate::catalog::load(&st.state_dir);
+    let checked = match c.checked {
+        Some(t) => format!("Last checked {}.", log::local(t, c"%B %e, %Y, %H:%M")),
+        None => "As known when this version of VMpire was made; not checked since.".into(),
+    };
+    CloudImages { c, may_download: user.is_admin(), checked, notice, error }
+}
+
+/// Check for newer images: administrators, since VMpire asks the servers.
+async fn cloud_images_check(State(st): State<S>, Auth(s): Auth) -> Response {
+    if !s.user.is_admin() {
+        return denied();
+    }
+    let act = Act::new(&st, &s, "template", "Check cloud images", "");
+    let dir = st.state_dir.clone();
+    let before = crate::catalog::load(&dir);
+    let r = blocking(move || crate::catalog::refresh(&dir, crate::db::now())).await;
+    let (notice, error) = match &r {
+        Ok(c) => {
+            let changed: Vec<String> = c
+                .images
+                .iter()
+                .filter(|i| !before.images.iter().any(|b| b.url == i.url && b.build == i.build))
+                .map(|i| if i.build.is_empty() { i.release.clone() } else { format!("{} (build {})", i.release, i.build) })
+                .collect();
+            let n = c.images.len() - c.problems.len().min(c.images.len());
+            let msg = if changed.is_empty() {
+                format!("Checked {n} of {}: no newer images.", c.images.len())
+            } else {
+                format!("Checked {n} of {}. Newer: {}.", c.images.len(), changed.join(", "))
+            };
+            act.end(&Ok::<_, String>(msg.clone()));
+            (Some(msg), None)
+        }
+        Err(e) => {
+            act.end(&Err::<String, _>(format!("{e:#}")));
+            (None, Some(format!("{e:#}")))
+        }
+    };
+    render(cloud_images(&st, &s.user, notice, error))
+}
+
+#[derive(Deserialize)]
+struct ImportQuery {
+    /// A cloud image from the list, to fill the form in with.
+    image: Option<String>,
 }
 
 /// What the import form says; all text, as multipart forms send it.
@@ -2298,12 +2362,49 @@ fn may_import(u: &User) -> bool {
     u.may_create() && u.may_upload()
 }
 
-async fn template_import_page(State(st): State<S>, Auth(s): Auth) -> Response {
+async fn template_import_page(State(st): State<S>, Auth(s): Auth, Query(q): Query<ImportQuery>) -> Response {
     if !may_import(&s.user) {
         return denied();
     }
-    let form = import_form(&st, &s.user, None, None).await;
-    render(ImportPage { c: chrome(&st, s, "templates").await, form })
+    let mut form = import_form(&st, &s.user, None, None).await;
+    let images = cloud_images(&st, &s.user, None, None);
+    if let Some(key) = q.image
+        && form.may_download
+        && let Some(i) = images.c.images.iter().find(|i| i.key == key)
+    {
+        let taken = {
+            let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+            crate::templates::exists(&db, &i.template).unwrap_or(false)
+        };
+        form.i.name = if taken { String::new() } else { i.template.clone() };
+        form.i.url = i.url.clone();
+        form.i.checksum = i.sums.clone();
+        form.i.cloud_init = true;
+        form.i.os = "linux".into();
+        if taken {
+            form.error = Some(format!("There is already a template named {}: give this one another name.", i.template));
+        }
+    }
+    render(ImportPage { c: chrome(&st, s, "templates").await, form, images })
+}
+
+/// What the Checksum field gives: a checksum, or the address of a checksum
+/// file, to be read for the line that names the image.
+enum SumSource {
+    Given(crate::images::Checksum),
+    File(String),
+}
+
+fn sum_source(s: &str) -> anyhow::Result<Option<SumSource>> {
+    let s = s.trim();
+    if s.starts_with("https://") || s.starts_with("http://") {
+        if !s.starts_with("https://") {
+            anyhow::bail!("give the checksum file's address with https://, so that it cannot be changed on the way");
+        }
+        crate::images::check_url(s)?;
+        return Ok(Some(SumSource::File(s.to_string())));
+    }
+    Ok(crate::images::Checksum::parse(s)?.map(SumSource::Given))
 }
 
 /// The template the form asks for, checked, before anything is uploaded.
@@ -2414,7 +2515,7 @@ async fn template_import(State(st): State<S>, Auth(s): Auth, mut mp: Multipart) 
             anyhow::bail!("only administrators have VMpire download images");
         }
         crate::images::check_url(&url)?;
-        crate::images::Checksum::parse(&i.checksum)?;
+        sum_source(&i.checksum)?;
         let (st2, user, i2, source) = (st.clone(), s.user.clone(), i.clone(), image_source(&url));
         let p = blocking(move || import_plan(&st2, &user, &i2, &source)).await?;
         act.e.object = p.name.clone();
@@ -2428,7 +2529,7 @@ async fn template_import(State(st): State<S>, Auth(s): Auth, mut mp: Multipart) 
             return render(import_form(&st, &s.user, Some(i), Some(format!("{e:#}"))).await);
         }
     };
-    let download = (!uploaded).then(|| (i.url.trim().to_string(), crate::images::Checksum::parse(&i.checksum).ok().flatten()));
+    let download = (!uploaded).then(|| (i.url.trim().to_string(), sum_source(&i.checksum).ok().flatten()));
     let (st2, user, name, staged2) = (st.clone(), s.user.clone(), plan.name.clone(), staged.clone());
     let what = if uploaded { "looking at the image" } else { "downloading" };
     let started = st.hv.in_background(
@@ -2438,12 +2539,21 @@ async fn template_import(State(st): State<S>, Auth(s): Auth, mut mp: Multipart) 
             let r = (|| {
                 let path = st2.isos_dir.join(&staged);
                 if let Some((url, sum)) = &download {
+                    let sum = match sum {
+                        Some(SumSource::File(list)) => {
+                            tell("reading the checksum file", 0);
+                            let text = crate::catalog::fetch(list)?;
+                            Some(crate::catalog::checksum_for(&text, &image_source(url)).context("cannot use the checksum file")?)
+                        }
+                        Some(SumSource::Given(c)) => Some(c.clone()),
+                        None => None,
+                    };
                     let max = crate::images::free_space(&st2.isos_dir)?.saturating_sub(crate::images::SPARE);
                     crate::images::download(url, &path, max, &|got, total| {
                         let of = total.map(|t| format!(" of {}", crate::hv::size_label(t))).unwrap_or_default();
                         tell(&format!("downloading: {}{of}", crate::hv::size_label(got)), total.map(|t| got * 100 / t.max(1)).unwrap_or(0));
                     })?;
-                    if let Some(sum) = sum {
+                    if let Some(sum) = &sum {
                         tell("comparing the checksum", 100);
                         sum.check(&path)?;
                     }
@@ -3846,6 +3956,7 @@ mod tests {
             log_days: 90,
             post: None,
             helper: crate::helper::Helper { socket: PathBuf::new() },
+            state_dir: PathBuf::new(),
         });
         let user = User { id: 1, username: "bob".into(), level: Level::User, can_create: false, created_at: 0 };
         let s = Session { user, csrf: String::new(), address: "192.0.2.7".into() };

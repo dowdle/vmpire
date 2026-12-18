@@ -1275,20 +1275,47 @@ and VMs from it are ready to log in to about half a minute after they
 first start.
 
 **Where to get cloud images.** Each distribution has a download page with
-the images and a file of checksums. Take the image for **x86_64** (also
-called amd64) in **qcow2** format (Ubuntu's `.img` files are qcow2 too):
+its images and a file of checksums. The image to take is the one for
+**x86_64** (also called amd64) in **qcow2** format (Ubuntu's `.img` files
+are qcow2 too). VMpire's **Import a disk image** page lists the newest of
+each, below the form:
 
-| Distribution | Download page | The file to take |
+![Where to get cloud images, on the Import a disk image page](images/cloud-images.png)
+
+- The distribution's name links to its page about cloud images; the
+  image's and the checksum file's names link to the files themselves.
+- **Fill in** (administrators) puts the image's address, its checksum
+  file's address and a template name, such as `rocky-10-cloud`, into the
+  form, and ticks **It is a cloud image**. Check the rest and click
+  **Import**: VMpire reads the checksum file, downloads the image on the
+  host and compares the two.
+- **Check for newer images** (administrators) asks each distribution's
+  download server for its newest release and build, which takes a few
+  seconds, and says what is newer. The list shows when it was last checked.
+  Until the first check, it is the list as it was when this version of
+  VMpire was made. A server that cannot be reached, or whose pages have
+  changed, is named, and its line stays as it was. Only the list changes:
+  templates already made stay as they are, and a newer image becomes a
+  template only when imported.
+- Users who can create VMs but are not administrators see the same list,
+  without the buttons: they download the image through their browser and
+  upload it.
+
+The list, with the files it had when this version was made:
+
+| Distribution | Image | Checksum file |
 |---|---|---|
-| Fedora | `fedoraproject.org/cloud/download` | *Cloud Base Generic*, qcow2 |
-| Debian | `cloud.debian.org/images/cloud/` | `debian-13-genericcloud-amd64.qcow2` (in `trixie/latest/`) |
-| Ubuntu | `cloud-images.ubuntu.com` | `noble-server-cloudimg-amd64.img` (in `noble/current/`) |
-| AlmaLinux | `almalinux.org/get-almalinux/` (Cloud images) | `AlmaLinux-10-GenericCloud-latest.x86_64.qcow2` |
-| Rocky Linux | `rockylinux.org/download` (Cloud images) | the *GenericCloud* qcow2 |
-| CentOS Stream | `cloud.centos.org/centos/` | the *GenericCloud* qcow2 |
+| [Fedora 45](https://fedoraproject.org/cloud/download) | `Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2` | `Fedora-Cloud-45-1.4-x86_64-CHECKSUM` |
+| [Debian 13](https://cloud.debian.org/images/cloud/) | `debian-13-genericcloud-amd64.qcow2` (in `trixie/latest/`) | `SHA512SUMS` |
+| [Ubuntu 26.04 LTS](https://cloud-images.ubuntu.com/) | `resolute-server-cloudimg-amd64.img` (in `resolute/current/`) | `SHA256SUMS` |
+| [AlmaLinux 10](https://almalinux.org/get-almalinux/) | `AlmaLinux-10-GenericCloud-latest.x86_64.qcow2` | `CHECKSUM` |
+| [Rocky Linux 10](https://rockylinux.org/download) | `Rocky-10-GenericCloud-Base.latest.x86_64.qcow2` | the image's name followed by `.CHECKSUM` |
+| [CentOS Stream 10](https://www.centos.org/download/) | `CentOS-Stream-GenericCloud-10-latest.x86_64.qcow2` | the image's name followed by `.SHA256SUM` |
 
-Debian's `genericcloud` image leaves out drivers for real hardware, which
-VMs do not need; its `generic` image works too.
+Images named "latest" keep their name when a new build comes out, so the
+same address always gives the newest build. Debian's `genericcloud`
+image leaves out drivers for real hardware, which VMs do not need; its
+`generic` image works too.
 
 **Importing one.** On the **Templates** page, click **Import a disk
 image** (administrators, and users who can create VMs; only administrators
@@ -1307,7 +1334,7 @@ can have VMpire download an image):
 | Keep it in | The storage location, if there are several ([section 5.12](#512-storage-locations)). |
 | It is a cloud image | Tick it for cloud images: their VMs are set up by cloud-init. Untick it for anything else. |
 | Download it from | *Administrators:* the image's address. VMpire downloads it on the host itself, which is usually much faster than through your browser. |
-| Checksum | Optional, and recommended with a download: the image's SHA-256 or SHA-512 checksum from the same page. You can paste the whole line from the `SHA256SUMS`, `SHA512SUMS` or `CHECKSUM` file. A download that does not match it is refused. |
+| Checksum | Optional, and recommended with a download: the image's SHA-256 or SHA-512 checksum from the same page. You can paste the whole line from the `SHA256SUMS`, `SHA512SUMS` or `CHECKSUM` file, or give the checksum file's address (`https://…`), as **Fill in** does: VMpire then reads it and takes the line for the image's file name. A download that does not match it is refused. |
 | Upload it | Or choose the image file on your computer. |
 
 Click **Import**. The Templates page shows how far it is, while VMpire
@@ -1724,6 +1751,14 @@ Desktop*; Windows Pro, Enterprise or Server), and **Ways in** offers an
   cloud-init in this image": untick **It is a cloud image**. A download
   that fails says what the server answered; the address must be the
   image itself, not its download page.
+- **Check for newer images could not check a distribution:** the host
+  must reach that distribution's server over HTTPS (try
+  `curl -sI https://cloud.debian.org/` on the host). If it can, the
+  server's pages may have changed so that VMpire no longer finds the
+  image in them; its line keeps the image found before, and the
+  distribution's page (the link on its name) still has the newest one.
+  A checksum file's address in the Checksum field must start with
+  `https://`, and the file must name the image's file.
 - **Cannot log in to a VM from a cloud image:** wait until cloud-init is
   done (packages take minutes). Over SSH, use the key you gave: most cloud
   images refuse passwords over SSH. Log in as the user given in **Set up
@@ -1889,6 +1924,11 @@ and only while someone looks at the dashboard or a pool.
   would read; the format found is then given to the conversion explicitly.
   A cloud image's VM gets its password only as a SHA-512 hash, in a file
   only root can read in the guest.
+- **Check for newer images** reads directory listings and checksum files
+  from six fixed download servers, over HTTPS only. Names taken from them
+  must be plain file and folder names before they become part of an
+  address, and nothing from them is downloaded until an administrator
+  imports it.
 
 ---
 
@@ -1916,6 +1956,12 @@ running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
   user, password, SSH keys, packages and script through cloud-init at its
   first start, and its disk grows to the size chosen. The guide explains
   cloud-init ([§6.8](#68-cloud-init-explained)).
+- **Where to get cloud images:** the import page lists the newest x86_64
+  cloud image of Fedora, Debian, Ubuntu, AlmaLinux, Rocky Linux and
+  CentOS Stream, with links to the image, its checksum file and the
+  distribution's page. **Fill in** puts one into the form, and **Check for
+  newer images** asks the distributions' servers for newer releases and
+  builds. The Checksum field also takes a checksum file's address.
 - **Disk size for VMs from templates:** a VM made from any template can
   have a larger first disk than the template's.
 - **Windows images** get SATA disks and an e1000e network card, which need
@@ -2460,6 +2506,12 @@ What until now is done by hand on the host with `virt-sysprep`,
       separate data file, VMDK extents) is refused, as are encrypted ones
       and disks over 64 TiB; the format found is given to the conversion
       explicitly, and the converted image must fit.
+    - **Where to get cloud images:** the import page lists the newest
+      x86_64 cloud image of Fedora, Debian, Ubuntu, AlmaLinux, Rocky Linux
+      and CentOS Stream, with links. **Fill in** puts one into the form, its
+      checksum file's address as the checksum; **Check for newer images**
+      (administrators) reads the distributions' listings for newer
+      releases and builds, kept in `cloud-images.json`.
     - **Windows images** (from VMware or Hyper-V) get SATA disks and an
       e1000e network card, which need no extra drivers.
     - **cloud-init** sets up the VMs of cloud images. The template's image

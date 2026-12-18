@@ -26,6 +26,7 @@ h1 { margin: 8px 0 2px; font-size: 24px; }
 .btn:hover { border-color: var(--accent); }
 .btn:disabled { opacity: .5; cursor: progress; }
 .btn.small { padding: 3px 10px; font-size: 13px; }
+#cloud-images .btn { white-space: nowrap; }
 .btn.primary { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); }
 .btn.danger { color: var(--bad); }
 .btn.danger:hover { border-color: var(--bad); }

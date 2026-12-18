@@ -326,6 +326,12 @@ What until now is done by hand on the host with `virt-sysprep`,
      separate data file, VMDK extents) is refused, as are encrypted ones
      and disks over 64 TiB; the format found is given to the conversion
      explicitly, and the converted image must fit.
+   - **Where to get cloud images:** the import page lists the newest
+     x86_64 cloud image of Fedora, Debian, Ubuntu, AlmaLinux, Rocky Linux
+     and CentOS Stream, with links. **Fill in** puts one into the form, its
+     checksum file's address as the checksum; **Check for newer images**
+     (administrators) reads the distributions' listings for newer
+     releases and builds, kept in `cloud-images.json`.
    - **Windows images** (from VMware or Hyper-V) get SATA disks and an
      e1000e network card, which need no extra drivers.
    - **cloud-init** sets up the VMs of cloud images. The template's image
