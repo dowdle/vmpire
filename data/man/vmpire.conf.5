@@ -145,7 +145,13 @@ uses the rules of the host's SSH server,
 .B yes
 those in
 .IR /etc/pam.d/vmpire ;
-any other PAM service can be named.
+any other PAM service can be named. Try it with
+.BR "vmpire-admin test-login" .
+On a host joined to Active Directory, use
+.BR sshd ,
+or see
+.BR vmpire-login (8).
+The default is
 .BR no .
 .SH THE ACTIVITY LOG AND MONTHLY REPORTS
 .TP
@@ -215,6 +221,7 @@ The file. A package upgrade keeps changes made to it.
 .BR vmpired (8),
 .BR vmpire-admin (8),
 .BR vmpire-helper (8),
+.BR vmpire-login (8),
 .BR firewall-cmd (1)
 .PP
 .I /usr/share/doc/vmpire/INSTALL.md

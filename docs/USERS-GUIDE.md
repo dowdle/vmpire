@@ -186,7 +186,7 @@ it. The package creates the `vmpire` account, which the service runs as,
 and puts it in the `libvirt` group, which lets it manage VMs.
 
 The commands it installs have man pages: `man vmpire-admin`, `man vmpired`,
-`man vmpire-helper`, `man vmpire-simulate-use`, and `man vmpire.conf` for
+`man vmpire-helper`, `man vmpire-login`, `man vmpire-simulate-use`, and `man vmpire.conf` for
 the settings.
 
 ### 2.2 Make sure libvirt runs
@@ -744,10 +744,12 @@ commands, then, after a command, its choices:
 It completes:
 
 - the commands and `--config` (with file names after it);
-- account names after `passwd`, `remove` and `level`, and only users
+- account names after `passwd`, `remove`, `level`, `host-login` and
+  `test-login`, and only users
   (not administrators) after `can-create`;
-- `admin user` after `level NAME`, and `yes no` after `can-create NAME`;
-- `--user` and `--can-create` after `add NAME`, each once;
+- `admin user` after `level NAME`, and `yes no` after `can-create NAME`
+  and `host-login NAME`;
+- `--user`, `--can-create` and `--host` after `add NAME`, each once;
 - group names after `group remove`, `join` and `leave`; after
   `group join GROUP` the accounts not in that group, and after
   `group leave GROUP` its members.
@@ -2045,6 +2047,21 @@ Good to know:
 - Someone whose account is closed on the host cannot log in again, but stays
   logged in here while they keep using VMpire. Remove their VMpire account
   to end that at once.
+
+**If a login is refused,** run `vmpire-admin test-login NAME` and look at
+what it says:
+
+| It says | Do this |
+|---|---|
+| none called NAME on this host | Use the name exactly as `whoami` shows it there, usually with the domain |
+| logs in with a VMpire password | `vmpire-admin host-login NAME yes` |
+| the password is right, but the host does not let this account in | Set `host_logins = sshd`, or add the `sssd.conf` line above. With `sshd` already set, the host's own rules keep them out (`realm list` shows who is permitted) |
+| the password is right, but has expired | Change it elsewhere first |
+| wrong user name or password | Check whether the same name and password work with SSH |
+| no answer | `systemctl status vmpire-login.socket` |
+
+If the test works but the login page still refuses, the limit on wrong
+passwords may be the reason. The page says so, and how long to wait.
 
 **How it is done.** The web service has no right to check passwords. For each
 login, systemd starts a small program as root, `vmpire-login`, which asks PAM,

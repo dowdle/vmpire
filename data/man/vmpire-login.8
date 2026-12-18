@@ -1,0 +1,77 @@
+.TH VMPIRE-LOGIN 8 2026-12 "VMpire 0.8.0" "System Administration"
+.nr HY 0
+.nh
+.SH NAME
+vmpire-login \- asks the host's login system about passwords, for VMpire
+.SH SYNOPSIS
+.B /usr/libexec/vmpire-login
+.br
+.B /usr/libexec/vmpire-login \-\-version
+.SH DESCRIPTION
+.B vmpire-login
+lets people log in to VMpire with the password they have on the host, such
+as Active Directory's on a host joined with
+.BR realm (8).
+The web service,
+.BR vmpired (8),
+has no right to check such passwords.
+.B vmpire-login
+asks PAM whether a password is right and the account may log in now, answers
+that, and ends. It opens no session, makes no home folder, and neither
+stores nor logs the password. It is not run by hand: to try a login, use
+.BR "vmpire-admin test-login" .
+.PP
+systemd starts one, as root, for each connection to
+.I /run/vmpire-login.sock
+.RB ( vmpire-login.socket ,
+which only root and the
+.B vmpire
+group may use).
+.SH TURNING IT ON
+It refuses every question unless
+.B host_logins
+is set in
+.BR vmpire.conf (5),
+which names the PAM service whose rules it uses. Only VMpire accounts that
+are set to it log in this way; see
+.B host-login
+in
+.BR vmpire-admin (8).
+.PP
+On a host joined to Active Directory, SSSD refuses PAM services it does not
+know. Use
+.BR "host_logins = sshd" ,
+or for VMpire's own service add
+.B ad_gpo_map_remote_interactive = +vmpire
+to the domain's section of
+.BR sssd.conf (5).
+.SH ANSWERS
+The password is right; it is wrong, or there is no such user; it is right,
+but the host does not let the account in; it is right, but has expired; or
+PAM could not tell. Root, accounts with the number 0 and empty passwords are
+always refused. A login that asks for more than one password, such as for a
+code, fails.
+.SH FILES
+.TP
+.I /etc/pam.d/vmpire
+The rules for
+.BR "host_logins = yes" .
+.TP
+.I /run/vmpire-login.sock
+The socket
+.B vmpired
+asks on.
+.TP
+.IR /usr/lib/systemd/system/vmpire-login.socket ", " vmpire-login@.service
+Its systemd units, which also limit what it may do.
+.SH DIAGNOSTICS
+.B journalctl \-t vmpire-login
+shows each login that was refused and PAM's reason.
+.SH SEE ALSO
+.BR vmpire.conf (5),
+.BR vmpired (8),
+.BR vmpire-admin (8),
+.BR pam (8),
+.BR sssd-ad (5)
+.PP
+The VMpire User's Guide, at https://github.com/dowdle/vmpire

@@ -125,6 +125,7 @@ fi
 %{_mandir}/man5/vmpire.conf.5*
 %{_mandir}/man8/vmpire-admin.8*
 %{_mandir}/man8/vmpire-helper.8*
+%{_mandir}/man8/vmpire-login.8*
 %{_mandir}/man8/vmpire-simulate-use.8*
 %{_mandir}/man8/vmpired.8*
 %{_unitdir}/vmpired.service
