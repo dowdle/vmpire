@@ -19,7 +19,6 @@ SPDX-License-Identifier: GPL-3.0-or-later
 """
 
 import argparse
-import html
 import pathlib
 import re
 import shutil
@@ -58,13 +57,8 @@ body { margin: 0; }
               background: linear-gradient(90deg, #e0261b 0 50%, #1f63e0 50% 100%); }
 .toc { break-after: page; }
 .toc h2 { margin-top: 0; }
-.toc ul { list-style: none; margin: 0; padding: 0; }
-.toc li.ch { margin-top: .55em; break-inside: avoid-page; }
-.toc li.ch > a { font-weight: 600; font-size: 11pt; }
-.toc li.ch > ul { padding-left: 1.7em; font-size: 9.8pt; line-height: 1.5; }
-.toc a { display: flex; align-items: baseline; color: #1f2328; text-decoration: none; }
-.toc .dots { flex: 1; margin: 0 .4em; border-bottom: 1px dotted #b6bcc4; }
-.toc .pg { min-width: 1.8em; text-align: right; color: #4b5563; }
+.toc ol { padding-left: 1.4em; font-size: 11.5pt; line-height: 2; }
+.toc a { color: #1f2328; text-decoration: none; }
 h1, h2, h3 { font-family: Cantarell, 'Noto Sans', sans-serif; color: #14171c; line-height: 1.25; break-after: avoid; }
 h2 { font-size: 19pt; margin: 0 0 .5em; padding-bottom: .25em; border-bottom: 3px solid;
      border-image: linear-gradient(90deg, #e0261b 0 8%, #1f63e0 8% 16%, #d0d4da 16% 100%) 1; }
@@ -118,29 +112,6 @@ def update_roadmap():
     print(SOURCE)
 
 
-def find_pages(pdf, headings):
-    """The page of each heading, by its id: each is looked for, in order, as
-    the start of a line of the PDF's text, from the first chapter's page on
-    (the contents name them all too)."""
-    text = subprocess.run(["pdftotext", "-enc", "UTF-8", str(pdf), "-"], check=True,
-                          capture_output=True, text=True).stdout.split("\f")
-    lines = [[" ".join(l.split()) for l in t.split("\n")] for t in text]
-
-    def at(n, name):
-        return any(l.startswith(name) for l in lines[n])
-
-    names = [" ".join(html.unescape(h["name"]).split())[:40] for h in headings]
-    n = next((i for i in range(2, len(lines)) if at(i, names[0]) and not at(i, "Contents")), None)
-    pages = {}
-    for h, name in zip(headings, names):
-        while n is not None and n < len(lines) and not at(n, name):
-            n += 1
-        if n is None or n >= len(lines):
-            sys.exit(f"cannot find the page of '{name}' in the PDF")
-        pages[h["id"]] = n + 1
-    return pages
-
-
 def main():
     p = argparse.ArgumentParser(description="Builds the User's Guide PDF.")
     p.add_argument("--build", metavar="N.test", help="a test build's number, for the name and the cover")
@@ -165,29 +136,16 @@ def main():
         output.parent.mkdir(exist_ok=True)
     else:
         output = DOCS / f"{NAME}-{number}.pdf"
-    md = markdown.Markdown(extensions=["tables", "fenced_code", "toc", "attr_list", "md_in_html"])
-    html_body = md.convert(body)
+    contents = re.search(r"\*\*Contents\*\*\n\n(.*?)\n\n", head + "\n\n", re.S).group(1)
+
+    html_body = markdown.markdown(body, extensions=["tables", "fenced_code", "toc", "attr_list", "md_in_html"])
     # Each numbered chapter starts a page.
     html_body = re.sub(r'<h2 id="(\d+-)', r'<h2 class="chapter" id="\1', html_body)
     html_body = html_body.replace('<p><img alt="How the pieces', '<p class="figure diagram"><img alt="How the pieces')
     html_body = html_body.replace('<p><img alt="Tab completion', '<p class="figure diagram"><img alt="Tab completion')
-    # The contents list every chapter and section, as links, with their
-    # pages. Chrome cannot number them itself, so the guide is printed
-    # twice: the pages found in the first PDF go into the second.
-    chapters = [t for t in md.toc_tokens if t["level"] == 2]
-    headings = [h for c in chapters for h in [c] + [s for s in c["children"] if s["level"] == 3]]
+    toc = markdown.markdown(contents)
 
-    def page(pages):
-        def entry(h):
-            n = pages.get(h["id"], "")
-            return (f'<a href="#{h["id"]}"><span class="t">{h["name"]}</span>'
-                    f'<span class="dots"></span><span class="pg">{n}</span></a>')
-        toc = "".join(
-            f'<li class="ch">{entry(c)}'
-            + ("<ul>" + "".join(f"<li>{entry(s)}</li>" for s in c["children"] if s["level"] == 3) + "</ul>"
-               if c["children"] else "")
-            + "</li>" for c in chapters)
-        return f"""<!DOCTYPE html>
+    page = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><base href="{DOCS.as_uri()}/">
 <title>VMpire User's Guide</title><style>{CSS}</style></head><body>
 <section class="cover">
@@ -198,31 +156,20 @@ def main():
   <p class="meta">{version}<br>https://github.com/dowdle/vmpire<br>
   Free software under the GNU General Public License, version 3 or later</p>
 </section>
-<section class="toc"><h2>Contents</h2><ul>{toc}</ul></section>
+<section class="toc"><h2>Contents</h2>{toc}</section>
 {html_body}
 </body></html>"""
 
     chrome = shutil.which("google-chrome") or shutil.which("chromium-browser") or shutil.which("chromium")
     if not chrome:
         sys.exit("needs google-chrome or chromium")
-    if not shutil.which("pdftotext"):
-        sys.exit("needs pdftotext (poppler-utils)")
     with tempfile.TemporaryDirectory() as tmp:
-        def pdf(html_text, to):
-            page_file = pathlib.Path(tmp) / "guide.html"
-            page_file.write_text(html_text)
-            subprocess.run([chrome, "--headless", "--disable-gpu", "--no-sandbox", f"--user-data-dir={tmp}/profile",
-                            "--no-pdf-header-footer", "--allow-file-access-from-files",
-                            "--run-all-compositor-stages-before-draw", "--virtual-time-budget=5000",
-                            f"--print-to-pdf={to}", page_file.as_uri()],
-                           check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-        first = pathlib.Path(tmp) / "first.pdf"
-        pdf(page({h["id"]: "000" for h in headings}), first)
-        pages = find_pages(first, headings)
-        pdf(page(pages), output)
-        if find_pages(output, headings) != pages:
-            sys.exit("the pages moved between the two printings: the contents' page numbers are wrong")
+        html = pathlib.Path(tmp) / "guide.html"
+        html.write_text(page)
+        subprocess.run([chrome, "--headless", "--disable-gpu", "--no-sandbox", f"--user-data-dir={tmp}/profile",
+                        "--no-pdf-header-footer", "--allow-file-access-from-files", "--run-all-compositor-stages-before-draw",
+                        "--virtual-time-budget=5000", f"--print-to-pdf={output}", html.as_uri()],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if not build:
         for old in DOCS.glob(f"{NAME}*.pdf"):
             if old != output:
