@@ -6,10 +6,13 @@ styles, which Google Chrome or Chromium prints to PDF. Run from anywhere:
 
     docs/build-pdf.py                     docs/VMpire-Users-Guide-VERSION.pdf
     docs/build-pdf.py --build 1.4.test    target/VMpire-Users-Guide-VERSION-1.4.test.pdf
+    docs/build-pdf.py --roadmap           copies ROADMAP.md into the guide
 
 The version is the one the guide names. The first form is the guide in the
 repository: it replaces the one of an earlier version there, and README.md's
 link to it. The second goes with a test build, which the cover names too.
+The guide's last chapter is a copy of ROADMAP.md, which the third form
+makes; the others refuse to build while that copy is out of date.
 Needs python3-markdown and google-chrome or chromium.
 
 SPDX-License-Identifier: GPL-3.0-or-later
@@ -28,6 +31,13 @@ import markdown
 DOCS = pathlib.Path(__file__).resolve().parent
 SOURCE = DOCS / "USERS-GUIDE.md"
 README = DOCS.parent / "README.md"
+ROADMAP = DOCS.parent / "ROADMAP.md"
+ROADMAP_HEADING = "## 13. Roadmap"
+ROADMAP_INTRO = """What is planned, and how much of it is done: a copy of `ROADMAP.md` in
+VMpire's repository, as it was for this version. Done parts name the
+version that brought them, from 0.6.0 on; the release notes in
+[chapter 12](#12-release-notes) say more about each. Plans change as the
+work goes on."""
 NAME = "VMpire-Users-Guide"
 
 CSS = """
@@ -76,13 +86,45 @@ hr { display: none; }
 """
 
 
+def roadmap_chapter():
+    """ROADMAP.md as the guide's last chapter: its title dropped, its stages
+    numbered sections, and its indents one space deeper, since Python's
+    Markdown takes a nested list only from four spaces (GitHub, from three)."""
+    lines = ROADMAP.read_text().rstrip("\n").split("\n")
+    assert lines[0].startswith("# "), "ROADMAP.md starts with its title"
+    out, section = [], 0
+    for line in lines[1:]:
+        if line.startswith("## "):
+            section += 1
+            line = f"### 13.{section} {line[3:]}"
+        elif line.startswith(" "):
+            line = " " + line
+        out.append(line)
+    return f"{ROADMAP_HEADING}\n\n{ROADMAP_INTRO}\n" + "\n".join(out) + "\n"
+
+
+def update_roadmap():
+    text = SOURCE.read_text()
+    at = text.find(f"\n{ROADMAP_HEADING}\n")
+    if at < 0:
+        sys.exit(f"USERS-GUIDE.md has no '{ROADMAP_HEADING}' chapter, which must come last")
+    SOURCE.write_text(text[:at + 1] + roadmap_chapter())
+    print(SOURCE)
+
+
 def main():
     p = argparse.ArgumentParser(description="Builds the User's Guide PDF.")
     p.add_argument("--build", metavar="N.test", help="a test build's number, for the name and the cover")
-    build = p.parse_args().build
+    p.add_argument("--roadmap", action="store_true", help="copy ROADMAP.md into the guide's last chapter, and stop")
+    args = p.parse_args()
+    if args.roadmap:
+        return update_roadmap()
+    build = args.build
     if build and not re.fullmatch(r"[0-9A-Za-z.]+", build):
         p.error("--build is a number such as 1.4.test")
     text = SOURCE.read_text()
+    if not text.endswith("\n" + roadmap_chapter()):
+        sys.exit("The guide's roadmap chapter differs from ROADMAP.md: run docs/build-pdf.py --roadmap")
     # The cover replaces the Markdown's title block (logo, title, version,
     # licence, contents), which is for reading on GitHub.
     head, body = text.split("\n---\n", 1)

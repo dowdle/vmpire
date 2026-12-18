@@ -20,6 +20,8 @@ or later.
 9. [Remote desktops with Entanglement](#9-remote-desktops-with-entanglement)
 10. [Troubleshooting](#10-troubleshooting)
 11. [How it works](#11-how-it-works)
+12. [Release notes](#12-release-notes)
+13. [Roadmap](#13-roadmap)
 
 ---
 
@@ -1887,3 +1889,707 @@ and only while someone looks at the dashboard or a pool.
   would read; the format found is then given to the conversion explicitly.
   A cloud image's VM gets its password only as a SHA-512 hash, in a file
   only root can read in the guest.
+
+---
+
+## 12. Release notes
+
+What each version brought, newest first. Every version so far is a
+pre-release. The packages are on GitHub, at
+https://github.com/dowdle/vmpire/releases, with SHA-256 checksums in
+`SHA256SUMS`; they are not signed. Upgrading restarts VMpire, but VMs keep
+running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
+
+### 0.7.0 (December 17, 2026)
+
+- **Templates from disk images:** **Import a disk image** on the Templates
+  page makes a template from a disk image instead of from an installed VM
+  ([§6.7](#67-templates-from-disk-images)). Users who can create VMs upload
+  one; administrators can also give an address for VMpire to download, with
+  its SHA-256 or SHA-512 checksum compared. qcow2, raw, VMDK, VHD and VHDX
+  images are checked by `qemu-img` as an account without rights, and
+  converted to qcow2. Images that refer to other files, and encrypted ones,
+  are refused. Compressed files and ISO images are recognized, and the
+  message says how to unpack them. Progress shows on the Templates page.
+- **Cloud images, set up by cloud-init:** the ready-made images of Fedora,
+  Debian, Ubuntu, AlmaLinux and others. Each VM made from one gets its
+  user, password, SSH keys, packages and script through cloud-init at its
+  first start, and its disk grows to the size chosen. The guide explains
+  cloud-init ([§6.8](#68-cloud-init-explained)).
+- **Disk size for VMs from templates:** a VM made from any template can
+  have a larger first disk than the template's.
+- **Windows images** get SATA disks and an e1000e network card, which need
+  no extra drivers.
+
+**Good to know:** the packages now require `qemu-img` and `curl`. A cloud
+image must be imported with **It is a cloud image** ticked: without
+cloud-init, most have no network and no way to log in. VMs made from a
+cloud template need a user other than root, with a password or an SSH key.
+
+### 0.6.1 (December 17, 2026)
+
+A small release after 0.6.0.
+
+- **Man pages** for every command and the settings file:
+  `vmpire-admin(8)`, `vmpired(8)`, `vmpire-helper(8)`,
+  `vmpire-simulate-use(8)` and `vmpire.conf(5)`. The last describes every
+  setting, its default and the values allowed.
+- **`vmpire-admin --help` and `--version`** now work for any user, without
+  the database. Before, they failed with "cannot open
+  /var/lib/vmpire/vmpire.db" unless run as root. With no command it shows
+  the usage. Bash completion offers both.
+- **Fixed:** on the dashboard, Latest activity broke user names in the
+  middle ("alic e"). Activity log tables now keep names whole and wrap only
+  the details.
+- **Fixed:** the SSH public keys box was two lines tall and wrapped a key
+  over three lines, cutting it off. It is now three lines tall, with one
+  key on each line.
+
+### 0.6.0 (December 17, 2026)
+
+- **Guest settings:** a Linux VM made from a template can be set up before
+  its first start: host name (the VM's name unless changed), time zone, a
+  user's password, SSH public keys, packages to install and, for
+  administrators, a script run once at the first start. VMpire keeps the
+  settings (never the password) and applies them again after **Reset to
+  template**. A shut-off VM's page shows and changes them, also for Linux
+  VMs not made from a template.
+- **Pools:** the same guest settings for all of a pool's VMs, each with its
+  own name as host name, chosen when the pool is made or later. Pools can
+  also take the CD drive out of their VMs, and set the memory choices below
+  for all of them.
+- **Generalized templates:** making a template from a Linux VM clears the
+  copy's machine ID, SSH host keys, logs, leases and the like, as
+  `virt-sysprep` does, with choices for what to keep. A VM that is kept
+  stays as it was. Works on Btrfs guests on AlmaLinux hosts too.
+- **Helper service:** `vmpire-helper` does this work on the disks of
+  shut-off VMs. systemd starts it when needed; it takes only a fixed list
+  of requests and runs the tools as `vmpire-tools`, an account without
+  rights. It needs `guestfs-tools` on the host (recommended by the
+  package); without it the pages say what to install.
+- **Memory sharing:** the dashboard shows whether the host merges identical
+  memory (KSM) and what that saves, with a graph. A VM can be left out of
+  merging, and gives memory it has freed back to the host (on for new VMs).
+- **`vmpire-simulate-use`** stands in for people using a pool's VMs, to try
+  out a host before they do.
+- **0.6.0-2** added man pages for `vmpire-admin`, `vmpired`,
+  `vmpire-helper` and `vmpire-simulate-use`; the programs were unchanged.
+
+**Good to know:** packages and the script are installed and run inside the
+VM at its first start, over its own network: follow them with
+`journalctl -u vmpire-first-start` in the guest. They need systemd in the
+guest. Upgrading converts VMpire's database; to be able to go back, copy
+`/var/lib/vmpire` first. Windows guests are not set up or generalized this
+way; they still need sysprep.
+
+### 0.5.0 (December 15, 2026)
+
+- **Dashboard:** administrators now start on a page that shows the host at
+  a glance and updates itself: what needs attention, CPU, memory, network,
+  storage, the busiest VMs and pools, and graphs of the last hour, day and
+  month. Each VM's and pool's page shows its own figures too.
+- **Current activity:** who is logged in to VMpire, to the host and inside
+  the VMs, and who has which console or desktop open. Administrators can
+  end a login. Shutting down a VM that someone else has open asks first.
+- **Activity log:** who did what, when and from which address, kept for 90
+  days, with search and CSV download.
+- **Monthly reports:** VMs' hours and use, storage growth, logins and
+  changes, kept for five years. They are mailed if you set `report_to` in
+  `vmpire.conf`; that needs a mail server on the host, such as Postfix.
+- **Storage locations:** keep VM disks and templates on more than one disk.
+  `sudo vmpire-admin storage add NAME FOLDER` adds an empty or new folder
+  on any mounted ext4, XFS or Btrfs disk, which may have other files on it.
+  VM disks can be moved between locations while the VM runs; a template
+  can be moved while no VM uses it.
+- **Changed:** an open console now closes within half a minute when its
+  login ends or the user loses access to the VM, as desktops did already.
+
+**Good to know:** upgrading converts VMpire's database; to be able to go
+back, copy `/var/lib/vmpire` first. Network traffic of VMs with a user-mode
+(passt) network card is not counted, because libvirt does not report it.
+
+### 0.4.0 (December 15, 2026)
+
+- **No more `.deb` packages:** VMpire's hosts are now Fedora and Enterprise
+  Linux 10 only. 0.3.0 was the last release for Debian and Ubuntu. They
+  still work as guests.
+- **CPU type:** choose the processor a VM sees, in the New VM form or on
+  the VM's page. Only those the host can run are offered: host model (the
+  default, as before) or host passthrough; a compatible baseline,
+  `x86-64-v2`, `v3` or `v4` (with AES), for VMs that will move between
+  hosts with different processors; or a named model. A change takes effect
+  when the VM is shut down and started again.
+- **Remove the CD drive** of a shut-off VM, and add one back later. ISO
+  images are never deleted.
+- **Keep the VM when making a template.** Until now the VM was always
+  deleted; now there is a button for each.
+- **Fixed:** a shut-off VM's page cleared a template name while it was
+  being typed.
+
+### 0.3.0 (December 14, 2026)
+
+- **Open desktop:** people can use a VM's Entanglement desktop in the
+  browser through the VM host, also when the VM is on a NAT network that
+  only the host can reach. The button is under **Ways in** on the VM's
+  page. The VM needs Entanglement's web access (`entanglement-web`).
+    - Each VM whose desktop is opened keeps a port of its own on the host,
+      from 9500 to 9599. `desktop_ports` in `/etc/vmpire/vmpire.conf` changes
+      the range, or turns the feature off.
+    - VMpire checks the login and the role on the VM for every request, and
+      closes an open desktop within 30 seconds when either is gone. Its login
+      cookie is not passed to the VM.
+    - It is for the browser. The Entanglement client, SSH and Remote Desktop
+      still need a direct route to the VM.
+- **Corrected: preparing a Linux template.** The `virt-sysprep` command in
+  earlier guides can leave every copy of a template with the same machine
+  ID. Use `sudo virt-sysprep -d NAME --operations defaults,-customize`.
+  Templates made with the old command should be made again.
+- **Corrected: firewalld.** It sees a newly installed service only after a
+  reload, so the guides now reload first.
+
+**Good to know:** to let people use Open desktop, open its ports (the
+package does not): reload firewalld, then
+`sudo firewall-cmd --permanent --add-service=vmpire-desktops` and reload
+again.
+
+### 0.2.3 (December 14, 2026)
+
+- **Changing a template:** a VM made from a template can become a template
+  itself. Make a VM from the template, change it, shut it down, and use
+  **Make a template** with a new name. Its changes are merged with the old
+  template's images into new, complete ones; the old template is not
+  changed, and VMs made from it stay on it.
+- **The User's Guide** covers what is new since 0.2.1, has two more
+  troubleshooting entries, and has new screenshots.
+
+### 0.2.2 (December 14, 2026)
+
+- **Host bridges as networks:** a VM can be put on one of the host's own
+  bridges, and so on your LAN, by choosing **Host bridge** for a new VM or
+  an added network card. Defining a libvirt network first is no longer
+  needed. A bridge that a running libvirt network already uses is offered
+  as that network.
+- **Fixed: removing a network card** works for cards on virtual networks
+  and bridges. Before, only user-mode cards could be removed. VMpire also
+  says when a running VM has not released the card yet.
+- **Ways in finds Entanglement without its web access:** with only
+  `entanglement-server` in the VM, VMpire asks the guest agent whether it
+  is installed, and shows the command for the Entanglement client.
+- **The logo** is in the web interface: login page, header, console and
+  browser tab.
+
+### 0.2.1 (December 14, 2026)
+
+- **User's Guide** with screenshots, as a PDF and as `docs/USERS-GUIDE.md`
+  in the repository.
+- **Fixed: Ways in** now works in the installed service. Before, the
+  service's sandbox kept it from reading the host's own addresses, so it
+  never found Entanglement, SSH or Remote Desktop in a VM.
+- **Bash completion** for `vmpire-admin`: commands and options, and in a
+  root shell account and group names too.
+- **Enterprise Linux 10 packages:** they require QEMU's virtio display
+  packages, which Linux VMs need there, and have libvirt look at QEMU again
+  after installing. (Enterprise Linux 9 is not supported.)
+- **A logo:** a penguin with an emperor's laurel wreath, holding KVM.
+
+### 0.2.0 (December 14, 2026)
+
+The first version published on GitHub, with packages for Fedora and
+Debian 13.
+
+- **Users and groups:** VMpire accounts are administrators or users. Users
+  see only the VMs assigned to them, to *use* (console and power) or to
+  *manage* (also hardware, deleting, and choosing who uses them). Users can
+  be allowed to create VMs and upload ISOs. Groups can be given roles too.
+- **Templates:** a shut-off VM can become a template, with read-only base
+  images.
+- **VMs from templates:** linked clones made in a moment, each with its own
+  UUID, MAC addresses, UEFI variables and TPM. **Reset to template** throws
+  away a clone's changes.
+- **Pools:** numbered VMs (`NAME-01`, `NAME-02`, …) made from one template
+  and assigned together. Pools grow and shrink, and can start, stop or
+  reset all their VMs at once.
+- **Guest information** from the QEMU guest agent: operating system,
+  kernel, host name, time zone, logged-in users and addresses.
+- **Ways in:** VMpire looks from the host for Entanglement (8443), SSH (22)
+  and Remote Desktop (3389) in each running VM. It shows a link, the `ssh`
+  command, or a `.rdp` file to download.
+
+**Good to know:** upgrading from 0.1.0 keeps accounts and sessions; the
+database is migrated on start.
+
+### 0.1.0 (December 13, 2026)
+
+The first packages, not published: VMs created, started, stopped and
+deleted from the web; hardware editing; ISO uploads; the console in the
+browser (noVNC); administrator accounts, made with `vmpire-admin`.
+
+---
+
+## 13. Roadmap
+
+What is planned, and how much of it is done: a copy of `ROADMAP.md` in
+VMpire's repository, as it was for this version. Done parts name the
+version that brought them, from 0.6.0 on; the release notes in
+[chapter 12](#12-release-notes) say more about each. Plans change as the
+work goes on.
+
+The order of the work. VMs come first; containers and clustering wait until
+the VM side is reasonably complete.
+
+### 13.1 Stage 1: single-host VM management
+
+- Web interface and service on one KVM host.
+- Create, start, stop, reboot, pause and delete VMs; edit CPU, memory,
+   disks, network and boot media.
+- qcow2 disk images; install from ISO.
+- A console for each VM in the browser (for installing and for VMs without
+   a desktop).
+
+Parts:
+
+1. **Service skeleton** (done). Rust workspace; `vmpired` (axum, askama, htmx)
+    over HTTPS (self-signed certificate made once, or a configured one);
+    config file; SQLite database; administrator accounts with a login page
+    (created with `vmpire-admin`; stage 2 adds the other levels); VM list
+    with state, CPUs and memory; start, shut down, force off, reboot,
+    pause/resume, live state updates.
+2. **Creating VMs** (done). A libvirt storage pool of qcow2 images and one of ISO
+    files under `/var/lib/vmpire`; ISO upload from the browser; a New VM
+    form (name, OS type, firmware BIOS/UEFI, CPUs, memory, disk size,
+    network, ISO); delete a VM with or without its disks.
+3. **Console** (done). noVNC (from the system's novnc package) in the browser;
+    `vmpired` relays the WebSocket to the VM's display from libvirt
+    (`virDomainOpenGraphicsFD`), no VNC port on the network.
+4. **Editing hardware** (done). CPUs and memory; add, remove and grow disks;
+    change or eject the CD; network interfaces; boot order; autostart.
+5. **Packaging** (done). systemd service, RPMs, firewall notes, a short
+    guide.
+
+### 13.2 Stage 2: users and permissions
+
+Two account levels: **administrators** (everything: all VMs, accounts,
+ISO images) and **users** (only the VMs assigned to them). A user's role
+on a VM is either:
+
+- **uses it:** sees it, opens its console, starts, shuts down, reboots,
+   pauses and forces it off;
+- **manages it:** all of that, plus changing its hardware and CD,
+   deleting it, and choosing who uses it.
+
+**Can create VMs** is a permission an administrator gives a user; the
+user manages the VMs they create and may upload ISO images.
+
+1. **Accounts** (done). Levels and the create permission in the database; a
+    Users page for administrators (add, change level and permission, set
+    a password, remove); a My account page (change your own password);
+    vmpire-admin learns levels. The last administrator cannot be removed
+    or demoted. Until part 2, users see no VMs.
+2. **VM access** (done). Assignments (uses / manages) kept by VM UUID; every
+    page, action and console checks them; the VM list shows only a user's
+    VMs; an Access section on each VM's page (administrators assign either
+    role, managers assign users); VMs a user creates are theirs to manage;
+    assignments go when a VM is deleted.
+
+### 13.3 Stage 3: groups, templates and pools
+
+1. **Groups** (done). Administrators make groups of users (a Groups page, and
+    vmpire-admin). A group can be given either role on a VM, like a user;
+    a user's role is the strongest of their own and their groups'. Access
+    sections offer groups as well as users (managers let groups use their
+    VMs).
+2. **Templates** (done). A shut-off VM becomes a template: its disks move to a
+    read-only template store (the `vmpire-templates` pool) and the VM is
+    no longer listed or startable. Administrators can make a template of
+    any VM; users who can create VMs, of VMs they manage. A Templates page
+    lists them (with their hardware and size) and deletes unused ones.
+    Guests should be generalized first (Windows: sysprep; Linux:
+    virt-sysprep or clearing machine-id): the guide says how.
+3. **VMs from templates** (done). The New VM form can start from a template:
+    the VM gets the template's hardware and a qcow2 overlay on its base
+    (a linked clone, made in a moment), fresh UEFI variables, TPM and MAC
+    addresses. A VM made this way can be **reset** to the template
+    (its overlay replaced). A template stays while VMs use it.
+4. **Pools** (done). Administrators create a pool from a template: N VMs named
+    `PREFIX-01`... in one go. A pool is assigned to users and groups (a
+    role on the pool is a role on each of its VMs), and single pool VMs
+    can be assigned too. The pool's page grows or shrinks it, starts or
+    shuts down all its VMs, resets them, and deletes it with its VMs.
+
+### 13.4 Stage 4: guest awareness
+
+1. **Guest information** (done). A Guest section on a running VM's page, read
+    through the QEMU guest agent (libvirt's guest-info call, no raw agent
+    commands): operating system and version, kernel, host name, time
+    zone, who is logged in, and network interfaces with their addresses.
+    Without the agent, addresses come from libvirt's DHCP leases, and the
+    page says how to install `qemu-guest-agent` (Linux) or the virtio-win
+    guest tools (Windows). It loads separately and refreshes, so a slow
+    or missing agent never holds the page up.
+2. **Ways in** (done). VMpire checks from the host whether the guest answers on
+    Entanglement's web port (8443), SSH (22) and RDP (3389), and shows
+    what it finds: a link to Entanglement's page, the `ssh` command, and
+    a `.rdp` file to download. Guests on user-mode (passt) networking
+    cannot be reached from the host; the page says so.
+3. **Entanglement "about"** (done, Entanglement 0.2.1). entanglement-web answers `/about.json`
+    (name and version, no login) so VMpire can tell it apart from any
+    other web server on 8443, and show its version.
+4. **Open desktop** (done, 0.3.0). A VM's Entanglement web page opened
+    through the host, also for VMs on a NAT network: each VM gets a port
+    of its own on the host (`desktop_ports`), where VMpire checks the
+    login and the role, and goes on checking while the desktop is open.
+
+### 13.5 Stage 5: hardware, dashboard, storage and activity
+
+1. **CPU type** (done). A choice in the New VM form and on a VM's hardware page;
+    before, every VM got libvirt's `host-model`. The choices:
+    - **Host model** (default): the closest named model plus the host
+      CPU's extra features.
+    - **Host passthrough:** the host's exact CPU.
+    - **Compatible baseline:** the x86-64-v2, v3 or v4 level, for moving
+      VMs between hosts with different CPUs.
+    - **Specific model** (advanced): a named model, from a list of only
+      those this host can run.
+
+    A change takes effect at the VM's next full start. VMs made from a
+    template, pool VMs included, get the template's CPU type.
+
+2. **Removing the CD drive** (done). **Remove** for a CD drive, as disks have,
+    once the guest is installed, and **Add CD drive** to put one back.
+    Both need the VM shut off (the drive is SATA, which cannot be
+    unplugged from a running VM). Removing the drive never deletes the
+    ISO image, and if the VM was set to boot from the CD first, it boots
+    from its disk. Templates made from a VM without a CD drive, and the
+    VMs made from them, have none either.
+
+3. **Keep the VM when making a template** (done): a choice beside turning
+    the VM into one. VMpire always copied the VM's disks into the
+    template store, but then deleted the VM.
+
+4. **Dashboard** (done). The page administrators land on after logging in: the
+    state of the host and its VMs at a glance, updating by itself. Users
+    still land on their VMs.
+    - **Host:** CPU use and load, memory (used, and promised to running
+      VMs against what the host has), swap, network traffic, uptime, and
+      the versions of VMpire, libvirt, QEMU and the kernel.
+    - **Storage:** used and free space where the VMs' disks are (of each
+      storage location, once part 5 is done), and how
+      far the disks on it could still grow (qcow2 files start small, so
+      the VMs' disks together can be larger than the disk they are on).
+    - **VMs:** how many are running, paused and shut off; the busiest by
+      CPU, memory, disk and network, each linking to its page.
+    - **Needs attention:** a location that is missing or low on space,
+      memory nearly used up, VMs that crashed. Nothing to report shows
+      as just that. (Stage 7 adds backups.)
+    - **Graphs** of the last hour first, kept in memory; then of the last
+      day and month, in a small fixed amount of database space.
+    - **On each VM's page,** the same figures for that VM, for everyone
+      who can see it. **On each pool's page,** the pool's totals and a
+      line for each of its VMs; the dashboard lists pools by use too.
+    - Figures come from libvirt and the host's `/proc`, read once for
+      everyone looking, not once per browser. It shows and links; it is
+      not a monitoring system (no alerts by mail, only the
+      monthly report of part 8; no agents). The same
+      figures are to be available from the JSON API (stage 8), for tools
+      that are.
+
+5. **Storage locations** (done). Several folders for VM disks, such as one on a
+    separate large disk, instead of only `images_dir`. (They are libvirt
+    storage pools of qcow2 files; VMpire calls them storage locations,
+    since its pools are pools of VMs.)
+    - **Adding one:** a command run as root on the host, `vmpire-admin
+      storage add NAME FOLDER`, makes the folder, gives it the SELinux
+      label for VM images where needed, and defines the libvirt pool;
+      the web service has no rights to do this. The disk is formatted
+      and mounted by the administrator beforehand.
+    - **A Storage page** for administrators: each location's folder, size,
+      free space and the VMs and templates on it; choose the default
+      for new VMs; rename one; remove an empty one. The folders set
+      now become the first location.
+    - **Choosing one:** in the New VM form, when adding a disk, making a
+      template or a pool, and (stage 7) restoring a backup. Administrators
+      choose which locations users who create VMs may use. A VM's disks
+      may be in different locations, and a linked clone need not be
+      beside its template.
+    - **Moving a disk** to another location, with its progress, with the
+      VM shut off or running. A template moves only while no VM is linked
+      to it: the linked VMs' disks name its file, and changing that needs
+      rights to the disks, which the helper service of stage 6 will have.
+      Moving templates in use (all linked VMs shut off) is added there.
+    - **Safety:** if a location's disk is not mounted, VMpire shows it as
+      missing and neither writes there (which would fill the root file
+      system) nor starts VMs that need it. It warns when a location
+      runs low on space.
+    - ISO images stay in one folder (`iso_dir`).
+
+6. **Current activity** (done). A section of the dashboard, updating by itself:
+    who is doing what now.
+    - **Web interface:** who is logged in to VMpire, from which address,
+      since when and last active; administrators can end a login.
+    - **Connected to VMs:** who has which VM's console or desktop (Open
+      desktop) open, and since when. VMpire passes these connections
+      on, so it knows the VMpire user for certain.
+    - **Logged in inside VMs:** the guests' own users, from the guest
+      agent where there is one. These are the guest's accounts, not
+      VMpire's.
+    - **Entanglement connections** made straight to a VM, not through
+      VMpire, can only be reported by Entanglement itself. That needs a
+      small addition to it, which must not tell just anyone who asks;
+      until then only connections through Open desktop are shown.
+    - **Host:** who is logged in to the host itself (SSH, desktop or
+      text console), from systemd-logind.
+    - The same on each VM's page (who is connected to it) for those who
+      manage it, and on each pool's page (which of its VMs are in use).
+      Shutting down, resetting or deleting a VM or pool in use says who
+      is connected.
+
+7. **Activity log** (done). Who did what, and when, kept in VMpire's database.
+    - **What:** logins, failed logins and logouts; VMs started, stopped,
+      made, changed, reset and deleted; consoles and desktops opened and
+      closed; changes to accounts, groups, access, templates, pools,
+      storage and ISO images; and what `vmpire-admin` did. Each with the
+      user, their address, the VM and whether it worked. Never
+      passwords or tokens.
+    - **A Log page** for administrators: search by user, VM, kind and
+      date, and download as CSV. A VM's page shows its own log to those
+      who manage it. The dashboard (part 4) will show the latest entries.
+    - Entries are kept for a set time (90 days unless changed), and also
+      go to the systemd journal, for keeping elsewhere. They outlive
+      the VM or user they are about, and cannot be edited from the web
+      pages.
+    - Later stages add their own: preparing guests, disk operations,
+      snapshots, backups and the JSON API.
+
+8. **Monthly report** (done) by mail, as a history kept outside VMpire and
+    beyond the log's 90 days.
+    - **To** root on the host, or another address set in the
+      configuration; off until turned on. It goes through the mail
+      server on the host (SMTP on localhost) or another one that is
+      set; VMpire's service may not run `sendmail` itself. Without a mail
+      server the report cannot be sent, and the dashboard says so.
+    - **What:** a plain-text summary of the month: VMs and pools made and
+      deleted, hours run and use of CPU, memory and disk; storage used
+      and how it grew; logins and failed logins for each user; changes
+      to accounts and access; and (stage 7) backups made and failed.
+      The month's whole log is attached as CSV, if wanted.
+    - The last reports are also kept on the host, to read or download
+      from the Log page, and one can be made at any time. A report that
+      could not be sent is tried again.
+
+9. **Memory sharing** (done). The kernel can merge identical memory pages of
+    VMs (KSM), which helps most with pools. In a test with three idle KDE
+    desktops made from one template, about a third of their memory was
+    identical: the most that merging could save. Turning it on stays with
+    the host's administrator (the `ksmtuned` service, which merges only
+    when memory runs short); the User's Guide says how, and when it is
+    not worth it.
+    - **On the dashboard:** whether merging is on, how much memory it
+      saves now, and that the savings can shrink at any time, as VMs
+      write to merged pages. Memory promised to VMs is still counted in
+      full.
+    - **Never share this VM's memory:** a choice in the New VM form and on
+      a VM's hardware page, off by default, for VMs with sensitive data:
+      merging can let one VM learn what is in another's memory. It takes
+      effect at the VM's next full start. VMs made from a template, pool
+      VMs included, get the template's choice.
+    - **Returning unused memory:** memory that a guest has freed goes back
+      to the host (free page reporting, in the VM's memory balloon
+      device), with or without merging. On for new VMs: in tests with
+      Fedora's and Enterprise Linux 10's QEMU, a guest that had used and
+      freed 1.5 GiB ended up holding 0.7 GiB of the host's memory instead
+      of 2.2 GiB, at the same speed.
+    - **Simulated use** of a pool's VMs, to try out a host before people
+      use it: the command `vmpire-simulate-use`.
+      Bash completes its commands, options and the names of running pools
+      and VMs.
+
+### 13.6 Stage 6: guest preparation
+
+What until now is done by hand on the host with `virt-sysprep`,
+`virt-customize` and `qemu-img`, from the web pages.
+
+1. **Helper service** (done, 0.6.0). The web service has no access to the VMs' disks,
+    so a small separate service with the rights to them runs the tools.
+    It takes only a VM, template or uploaded image and settings from a
+    fixed list, never a path or command line, and only while the VM is shut off. Scripts
+    run in the tools' own small VM, not on the host. Progress and errors
+    show on the page.
+    - The tools (`guestfs-tools`) are recommended by the packages, not required; without them the page says what to
+      install.
+
+2. **Generalize while making a template** (Linux guests; done, 0.6.0): on by
+    default, done to the template's copy of the disks, so a VM that is
+    kept stays as it was. It clears the machine ID, SSH host keys,
+    logs, DHCP leases and the rest of what `virt-sysprep` removes,
+    with choices for what people may want to keep (users' `.ssh`
+    folders, network connections), and has new SSH host keys made at
+    the first start on distributions that do not do so themselves.
+    - **Windows** guests still run sysprep inside Windows. Later,
+      perhaps: an answer file (`unattend.xml`) filled in for each VM with
+      its name and settings.
+
+3. **Customize a new VM made from a template** (Linux guests; done, 0.6.0), before
+    its first start: host name (the VM's name unless changed), time
+    zone, a user's or root's password, SSH public keys, packages to
+    install, and, for administrators, a script (which can write files). For a pool,
+    the same settings for all its VMs, each with its own host name.
+    The same for an existing VM while it is shut off.
+    - The changes go into the VM's own overlay, never the template's
+      images. Reset to template undoes them, so VMpire keeps the
+      settings and applies them again, except passwords, which it does
+      not store and asks for.
+    - Passwords never appear on a command line.
+    - Packages are installed and scripts run inside the VM at its first
+      start, over its own network: the helper service has none.
+
+4. **VMs from disk images** (done, 0.7.0), such as the cloud images of
+    Fedora, Debian, Ubuntu and AlmaLinux: an installed system without
+    running an installer.
+    - **Bringing one in:** uploaded from the browser, or, for
+      administrators, downloaded by VMpire (`curl`) from an address, with
+      its SHA-256 or SHA-512 checksum compared if given. It waits as a
+      hidden file in the ISO folder. qcow2, raw, VMDK, VHD and VHDX images
+      are converted to qcow2; compressed files and archives are recognized
+      and refused with how to unpack them.
+    - **It becomes a template** with the hardware chosen in the form and a
+      disk at least as large as asked, from which VMs and pools are made
+      and customized as in part 3. A VM from any template can have a
+      larger first disk.
+    - **Safety:** images are untrusted. `qemu-img` looks at them as the
+      tools' account; one that refers to other files (a backing file, a
+      separate data file, VMDK extents) is refused, as are encrypted ones
+      and disks over 64 TiB; the format found is given to the conversion
+      explicitly, and the converted image must fit.
+    - **Windows images** (from VMware or Hyper-V) get SATA disks and an
+      e1000e network card, which need no extra drivers.
+    - **cloud-init** sets up the VMs of cloud images. The template's image
+      gets `90-vmpire.cfg` (the NoCloud data source only, and the host name
+      left to VMpire); each new or reset VM gets meta-data (its UUID as
+      instance ID, its host name) and user-data (the user, a SHA-512
+      password hash, SSH keys, packages, the script) in
+      `/var/lib/cloud/seed/nocloud` on its own disk. Host name and time
+      zone are set by `virt-customize` as for other VMs, and so are later
+      changes. The user's guide explains cloud-init.
+    - **Later, perhaps:** a single VM with its own full disk from an
+      image, for moving one VM here from another system; uploads resumed
+      after a broken connection; images compressed with xz unpacked by
+      VMpire.
+
+5. **Disk operations** on a VM's hardware page, run by the helper service
+    of part 1, with their progress. Those that change a disk need the
+    VM shut off, and say to have a backup first.
+    - **Moving a template in use** to another storage location, with all
+      the VMs linked to it shut off: their disks are pointed to its new
+      file (`qemu-img rebase -u`).
+    - **Compact:** gives space the guest has freed back to the host
+      (`virt-sparsify`). VMpire's disks already pass on the guest's
+      own discards (TRIM), so this is for guests that do not trim, and
+      disks made elsewhere.
+    - **Grow the partition too** when growing a disk: the last partition
+      and its file system (ext4, XFS, Btrfs, and LVM on it) in Linux
+      guests. Where the layout does not allow it, such as a partition
+      in the way, VMpire says so and changes only the disk.
+    - **Export** a disk as qcow2, VMDK or VHDX, to download, for those
+      who manage the VM. (Importing one is part 4.)
+    - Export of a linked clone's disk includes what it shares with its template.
+
+### 13.7 Stage 7: snapshots and backups
+
+1. **Snapshots.** A Snapshots section on a VM's page, for those who
+    manage it: take one (name and description), list them with their
+    dates, go back to one, delete one. A snapshot is a quick way back
+    before a risky change; it lives with the VM's disks and is not a
+    backup.
+    - **First, snapshots of a shut-off VM:** its disks, hardware
+      settings, UEFI variables and TPM. **Then, of a running VM,** with
+      its memory, so that going back resumes it where it was.
+    - Going back loses everything since the snapshot, so the page asks
+      first, and offers to take a snapshot of the present state.
+    - **With the rest of VMpire:** snapshots work on linked clones and
+      pool VMs. Reset to template deletes a VM's snapshots, after
+      saying so; so does deleting the VM, with its disks. A VM with
+      snapshots cannot become a template, and its disks cannot be
+      grown, compacted, moved or removed, until they are deleted.
+    - A limit on the snapshots of each VM, set by administrators, since
+      they can fill the host's disk.
+    - **To settle first,** by testing on every supported system: libvirt's
+      internal snapshots (inside the qcow2 file) or external ones (a new
+      overlay each). UEFI and TPM VMs decide it.
+
+2. **Backup and restore.** Full copies of a VM, kept apart from its
+    disks, that can be restored on this host or another one.
+    - **What is in a backup:** the VM's disks as compressed qcow2 files,
+      its hardware settings, UEFI variables and TPM, and a manifest with
+      checksums. It is complete in itself: a linked clone's or pool VM's
+      backup includes what it shares with its template. Snapshots and
+      ISO images are not included.
+    - **Where:** a backup folder set by the administrator, best on
+      another disk or a mounted network share. VMpire does not mount
+      shares itself, and warns if the folder is on the same file system
+      as the VMs' disks.
+    - **First, by hand:** back up now, shut off or running (through
+      libvirt's backup job, with the guest's file systems frozen for a
+      moment if it has the guest agent), with its progress.
+    - **Restore** as a new VM (new UUID and MAC addresses), or in place of
+      the VM it came from, which must be shut off; its snapshots go,
+      after saying so. A restored VM is no longer linked to a template.
+    - **Templates** are backed up too, by administrators: their disks,
+      hardware settings and VMpire's record of them. A template never
+      changes, so one backup is enough; the Templates page shows which
+      have none. If a template is lost, restoring it puts its disks back
+      under the same names, so VMs linked to it whose own disks survived
+      work again. On another host it is restored as a new template, for
+      making new VMs and pools. Restoring never overwrites a template
+      that is still there.
+    - **Then, schedules:** daily or weekly for chosen VMs and pools, how
+      many backups to keep, and failures shown plainly in the web
+      interface.
+    - **Who:** those who manage a VM back it up and restore in its place;
+      restoring as a new VM also needs permission to create VMs.
+      Schedules, the folder and backups of deleted VMs are for
+      administrators.
+    - **VMpire's own data** (accounts, groups, assignments, pools, template
+      records and settings) is backed up to the same folder, readable by
+      administrators only, with a `vmpire-admin` command to restore it.
+    - Full backups only at first; incremental ones may come later. **To
+      settle first:** copying a running VM's UEFI variables and TPM
+      safely, and backing up a running VM that has snapshots.
+
+3. **Dashboard: snapshots and backups.** Space taken by snapshots; the
+    last backup of each VM; and under Needs attention, failed or overdue
+    backups and templates without one.
+
+### 13.8 Stage 8: JSON API
+
+For scripts, monitoring tools, a command-line tool and later the cluster
+manager, under `/api/v1/` on the same HTTPS port.
+
+1. **Read-only.** VMs with their state, hardware, guest
+    information and figures; for administrators also the host's
+    figures, storage locations, templates, pools, snapshots and
+    backups.
+    - **Tokens:** users make their own on the My account page, with a name
+      and an end date, and can revoke them; a token is shown once and
+      only its hash is kept. It can do no more than its user can, with
+      the same checks as the web pages. Administrators see and revoke
+      everyone's, and can turn the API off.
+    - Documented in the User's Guide, with an OpenAPI description. Within
+      `v1`, things are added but not changed or removed.
+
+2. **Actions.** Start, shut down and the other power actions,
+    then snapshots and backups, then creating, changing and deleting
+    VMs. Tokens are read-only unless made otherwise. Long jobs (a
+    backup, moving a disk) answer at once with a job to ask about.
+
+### 13.9 Later
+
+- **LXC containers** (to be decided), once the VM side is reasonably
+   complete.
+- **Connection broker** (if decided), like VMware Horizon: users log in to
+   VMpire and are connected to a desktop VM from their pools (assigned or
+   next free), with VMs started on demand and sessions tracked. It would
+   hand out Entanglement or RDP connections.
+- **RDP in the browser** for Windows VMs through Apache Guacamole (much
+   later; linked from VMpire, not rebuilt).
+- **Cluster manager** for several VM hosts: offline and online (live)
+   migration of VMs, and perhaps containers.
