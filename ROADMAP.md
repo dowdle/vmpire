@@ -336,6 +336,11 @@ What until now is done by hand on the host with `virt-sysprep`,
      by VMpire from an address (administrators), with their checksum
      compared, and a list of the distributions' newest installers, the
      VirtIO drivers and a link to Windows 11, kept in `iso-images.json`.
+   - **Also in 0.7.0:** user profiles (picture, name, email, about) and
+     notes shared between a user and the administrators; notes on each VM;
+     distribution icons (VMpire's own badges, Debian's open-use logo, and
+     logos an administrator puts in `/etc/vmpire/logos`), learned from the
+     guest agent, the template or ISO a VM came from, or its OS type.
    - **Windows images** (from VMware or Hyper-V) get SATA disks and an
      e1000e network card, which need no extra drivers.
    - **cloud-init** sets up the VMs of cloud images. The template's image

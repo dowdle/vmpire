@@ -7,7 +7,7 @@
   <tbody>
   {% for i in items %}
     <tr>
-      <td><strong>{{ i.t.name }}</strong>{% if i.t.cloud_init() %}<br><span class="muted">cloud image</span>{% endif %}</td>
+      <td>{{ icons[loop.index0]|safe }}<strong>{{ i.t.name }}</strong>{% if i.t.cloud_init() %}<br><span class="muted">cloud image</span>{% endif %}</td>
       <td>{{ i.t.os_label() }}</td>
       <td>{{ i.vcpus }} CPUs, {{ i.memory() }}<br><span class="muted">{{ i.firmware }}{% if i.tpm %}, TPM{% endif %}</span></td>
       <td class="nowrap">{{ i.disk_summary() }}</td>

@@ -6,6 +6,7 @@ pub mod config;
 pub mod cpu;
 pub mod db;
 pub mod desktop;
+pub mod distro;
 pub mod edit;
 pub mod groups;
 pub mod helper;

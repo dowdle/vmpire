@@ -1,0 +1,14 @@
+debian.svg is the Debian Open Use Logo (without the "Debian" label), from
+https://www.debian.org/logos/. It is Copyright (c) 1999 Software in the
+Public Interest, Inc., and released under the terms of the GNU Lesser
+General Public License, version 3 or any later version, or, at your option,
+of the Creative Commons Attribution-ShareAlike 3.0 Unported License.
+Debian is a registered trademark owned by Software in the Public Interest,
+Inc. VMpire is not affiliated with Debian; it shows the logo only to say
+that a VM runs Debian.
+
+VMpire's other distribution icons are its own simple badges (a colored
+square with a letter), drawn so as not to copy anyone's logo. To show the
+distributions' own logos instead, an administrator can put logo files of
+their own in /etc/vmpire/logos (see "Distribution icons" in the User's
+Guide).

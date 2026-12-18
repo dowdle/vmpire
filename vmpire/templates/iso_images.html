@@ -9,7 +9,7 @@
     <tbody>
     {% for i in c.images %}
       <tr>
-        <td><a href="{{ i.page }}" target="_blank" rel="noopener noreferrer">{{ i.release }}</a><br><small class="muted">{{ i.edition }}{% if !i.build.is_empty() %}, {{ i.build }}{% endif %}</small></td>
+        <td>{{ crate::web::distro_img(i.key, "small")|safe }}<a href="{{ i.page }}" target="_blank" rel="noopener noreferrer">{{ i.release }}</a><br><small class="muted">{{ i.edition }}{% if !i.build.is_empty() %}, {{ i.build }}{% endif %}</small></td>
         <td>{% if i.url.is_empty() %}<a href="{{ i.page }}" target="_blank" rel="noopener noreferrer">on Microsoft's download page</a><br><small class="muted">VMpire cannot download it: the page makes a link for each visitor.</small>{% else %}<a href="{{ i.url }}" rel="noopener noreferrer">{{ i.name() }}</a>{% endif %}</td>
         <td>{% if !i.sums.is_empty() %}<a href="{{ i.sums }}" target="_blank" rel="noopener noreferrer">{{ i.sums_file() }}</a>{% else if !i.url.is_empty() %}<small class="muted">none published</small>{% endif %}</td>
         {% if admin %}<td>{% if !i.url.is_empty() %}{% if have.contains(i.name()) %}<small class="muted">already here</small>{% else %}<button class="btn small" hx-post="/isos/download" hx-vals='{"id": "{{ i.id() }}"}' hx-target="#iso-list" hx-disabled-elt="this">Download</button>{% endif %}{% endif %}</td>{% endif %}

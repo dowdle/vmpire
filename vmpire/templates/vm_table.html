@@ -7,7 +7,7 @@
   <tbody>
   {% for r in rows %}
     <tr>
-      <td class="name"><a href="/vms/{{ r.vm.uuid }}">{{ r.vm.name }}</a></td>
+      <td class="name">{{ r.icon|safe }}<a href="/vms/{{ r.vm.uuid }}">{{ r.vm.name }}</a></td>
       <td><span class="badge {{ r.vm.state.class() }}">{{ r.vm.state.label() }}</span></td>
       <td class="num">{{ r.vm.vcpus }}</td>
       <td class="num">{{ r.vm.memory() }}</td>

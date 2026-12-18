@@ -14,6 +14,8 @@ pub struct GuestInfo {
     /// Why the agent gave nothing (not installed, not running...).
     pub agent_error: Option<String>,
     pub os: Option<String>,
+    /// The os-release ID, such as "fedora" ("mswindows" for Windows).
+    pub os_id: Option<String>,
     pub kernel: Option<String>,
     pub hostname: Option<String>,
     pub timezone: Option<String>,
@@ -118,7 +120,7 @@ pub fn from_params(params: &[(String, String)]) -> GuestInfo {
         .collect();
     users.sort();
     users.dedup();
-    GuestInfo { os, kernel, hostname: get("hostname"), timezone, users, ..Default::default() }
+    GuestInfo { os, os_id: get("os.id"), kernel, hostname: get("hostname"), timezone, users, ..Default::default() }
 }
 
 fn useful(addr: &str) -> bool {

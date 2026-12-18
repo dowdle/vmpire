@@ -1069,6 +1069,69 @@ Good to know:
 - It does not check the VMs' SSH host keys, so use it only for VMs on the
   host's own networks.
 
+### 5.18 Distribution icons
+
+A small icon says which Linux distribution, or Windows, a VM runs: next
+to its name on its page and in the VM list, and next to templates, ISOs
+and the download lists.
+
+How VMpire knows, best first:
+
+1. **The guest says so.** When the guest agent runs, it reports the
+   distribution (the `ID` in the guest's `/etc/os-release`). VMpire keeps
+   it, so the icon stays while the VM is shut off, and nothing below can
+   change it.
+2. **What the VM came from:** the template it was made from (which got
+   its own from the image it was imported from, or from the VM it was
+   made of), or the ISO in its CD drive, by the file's name
+   (`Fedora-…`, `debian-…`, `ubuntu-…`, `AlmaLinux-…`, `Rocky-…`,
+   `CentOS-…`, `Win…`).
+3. **Its operating system type:** a penguin for Linux, a window for
+   Windows, until it learns better.
+
+A template's name counts as well: `fedora-45-server` gets Fedora's icon.
+
+#### VMpire's badges, and adding real logos
+
+Most distributions' logos are trademarks that may only be used with
+permission, so VMpire ships its own simple badges instead: a colored
+square with a letter. Debian's is the exception: Debian's *open use
+logo* may be used by anyone, so VMpire shows it.
+
+To see the distributions' own logos, put logo files in
+`/etc/vmpire/logos` on the host, named after the distribution:
+
+| File | Distribution |
+|---|---|
+| `fedora.svg` | Fedora |
+| `debian.svg` | Debian |
+| `ubuntu.svg` | Ubuntu |
+| `almalinux.svg` | AlmaLinux |
+| `rocky.svg` | Rocky Linux |
+| `centos.svg` | CentOS |
+| `rhel.svg` | Red Hat Enterprise Linux |
+| `opensuse.svg` | openSUSE |
+| `arch.svg` | Arch Linux |
+| `mint.svg` | Linux Mint |
+| `windows.svg` | Windows |
+| `linux.svg` | any other Linux |
+
+```
+sudo mkdir -p /etc/vmpire/logos
+sudo cp fedora-logo.svg /etc/vmpire/logos/fedora.svg
+```
+
+- `.svg`, `.png`, `.webp` and `.jpg` files work; SVG looks sharpest. A
+  square logo (just the symbol, without the name) fits best: it is shown
+  18 pixels across in lists and 32 on a VM's page. At most 1 MiB.
+- No restart is needed. Browsers keep icons for an hour, so a reload with
+  the cache cleared (Ctrl+Shift+R) shows a new one at once.
+- Remove the file to get VMpire's badge back.
+- Getting the logos, and whether you may use them, is up to you: they are
+  for showing on your own server. Each distribution's website has its
+  logo files, usually on a "brand", "logo" or "press" page, with the
+  rules for using them.
+
 ---
 
 ## 6. Templates, clones and pools
@@ -2031,6 +2094,11 @@ running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
   distribution's page. **Fill in** puts one into the form, and **Check for
   newer images** asks the distributions' servers for newer releases and
   builds. The Checksum field also takes a checksum file's address.
+- **Distribution icons:** VMs, templates and ISOs show which distribution
+  (or Windows) they run, learned from the guest agent, the template or
+  ISO they came from, or the OS type. VMpire ships its own badges, and
+  administrators can put the real logos in `/etc/vmpire/logos`
+  ([§5.18](#518-distribution-icons)).
 - **VM notes:** each VM's page has notes on what it is for and how it
   has changed, kept by those who manage it and read by those who use it
   ([§5.3](#53-a-vms-page)).
@@ -2597,6 +2665,11 @@ What until now is done by hand on the host with `virt-sysprep`,
       by VMpire from an address (administrators), with their checksum
       compared, and a list of the distributions' newest installers, the
       VirtIO drivers and a link to Windows 11, kept in `iso-images.json`.
+    - **Also in 0.7.0:** user profiles (picture, name, email, about) and
+      notes shared between a user and the administrators; notes on each VM;
+      distribution icons (VMpire's own badges, Debian's open-use logo, and
+      logos an administrator puts in `/etc/vmpire/logos`), learned from the
+      guest agent, the template or ISO a VM came from, or its OS type.
     - **Windows images** (from VMware or Hyper-V) get SATA disks and an
       e1000e network card, which need no extra drivers.
     - **cloud-init** sets up the VMs of cloud images. The template's image

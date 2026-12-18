@@ -112,7 +112,7 @@ if [ -d /run/systemd/system ] && systemctl -q is-active vmpire-helper.service 2>
 fi
 
 %files
-%license LICENSE vmpire/assets/htmx-LICENSE
+%license LICENSE vmpire/assets/htmx-LICENSE vmpire/assets/logos/debian-logo-LICENSE
 %doc README.md
 %{_docdir}/%{name}/INSTALL.md
 %{_bindir}/vmpired
@@ -145,6 +145,8 @@ fi
 - A VM made from a template can have a larger first disk.
 - The import page lists the newest cloud images of six distributions,
   fills the form in with one, and checks their servers for newer ones.
+- Distribution icons for VMs, templates and ISOs; administrators can add
+  the distributions' own logos in /etc/vmpire/logos.
 - VMs have notes, kept by those who manage them and read by their users.
 - Users have profiles (picture, full name, email, about) and notes shared
   with the administrators.

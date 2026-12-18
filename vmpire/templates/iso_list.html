@@ -4,6 +4,6 @@
 {% if isos.is_empty() %}<p class="empty">No ISO images yet.</p>{% else %}
 <table class="list">
   <thead><tr><th>Name</th><th class="num">Size</th><th></th></tr></thead>
-  <tbody>{% for i in isos %}<tr><td>{{ i.name }}</td><td class="num">{{ i.size_label() }}</td>
+  <tbody>{% for i in isos %}<tr><td>{% if let Some(d) = crate::distro::from_name(i.name) %}{{ crate::web::distro_img(d, "small")|safe }}{% endif %}{{ i.name }}</td><td class="num">{{ i.size_label() }}</td>
     <td class="actions">{% if admin %}<button class="btn small danger" hx-post="/isos/delete" hx-vals='{"name": "{{ i.name }}"}' hx-target="#iso-list" hx-confirm="Delete {{ i.name }}?">Delete</button>{% endif %}</td></tr>{% endfor %}</tbody>
 </table>{% endif %}

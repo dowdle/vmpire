@@ -234,3 +234,8 @@ form.form .row2 > label:not(.check) { align-content: start; }
 .profile details summary { cursor: pointer; margin-bottom: 8px; }
 a.user { color: inherit; text-decoration: none; }
 a.user:hover strong { text-decoration: underline; }
+
+/* distribution icons */
+img.distro { vertical-align: middle; object-fit: contain; }
+img.distro.small { width: 18px; height: 18px; margin-right: 0.4em; vertical-align: -3px; }
+img.distro.big { width: 32px; height: 32px; margin-right: 0.35em; vertical-align: -4px; }

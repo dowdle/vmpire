@@ -9,7 +9,7 @@
     <tbody>
     {% for i in c.images %}
       <tr>
-        <td><a href="{{ i.page }}" target="_blank" rel="noopener noreferrer">{{ i.release }}</a>{% if !i.build.is_empty() %}<br><small class="muted">build {{ i.build }}</small>{% endif %}</td>
+        <td>{{ crate::web::distro_img(i.key, "small")|safe }}<a href="{{ i.page }}" target="_blank" rel="noopener noreferrer">{{ i.release }}</a>{% if !i.build.is_empty() %}<br><small class="muted">build {{ i.build }}</small>{% endif %}</td>
         <td><a href="{{ i.url }}" rel="noopener noreferrer">{{ i.file() }}</a></td>
         <td><a href="{{ i.sums }}" target="_blank" rel="noopener noreferrer">{{ i.sums_file() }}</a></td>
         {% if may_download %}<td><a class="btn small" href="/templates/import?image={{ i.key }}">Fill in</a></td>{% endif %}

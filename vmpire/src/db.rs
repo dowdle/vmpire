@@ -193,6 +193,15 @@ const SCHEMA: &[&str] = &[
         notes_at INTEGER NOT NULL DEFAULT 0,
         notes_rev INTEGER NOT NULL DEFAULT 0
     );",
+    // version 15: which distribution a VM (vm:UUID) or template
+    // (template:NAME) runs (distro.rs); source: guest (the agent said) or
+    // origin
+    "CREATE TABLE distros (
+        key TEXT PRIMARY KEY,
+        distro TEXT NOT NULL,
+        source TEXT NOT NULL,
+        at INTEGER NOT NULL
+    );",
 ];
 
 /// Opens (creating if needed) the database and brings its schema up to date.

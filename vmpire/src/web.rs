@@ -49,6 +49,8 @@ pub struct AppState {
     pub helper: crate::helper::Helper,
     /// VMpire's own files (the list of cloud images).
     pub state_dir: PathBuf,
+    /// The administrator's own distribution logos.
+    pub logos_dir: PathBuf,
 }
 
 pub(crate) type S = Arc<AppState>;
@@ -121,6 +123,7 @@ pub fn router(state: S) -> Router {
         .route("/favicon.ico", get(|| asset("image/svg+xml", include_str!("../../data/logo/vmpire-mark.svg"))))
         .route("/assets/touch-icon.png", get(|| asset("image/png", &include_bytes!("../assets/touch-icon.png")[..])))
         .route("/assets/wordmark.png", get(|| asset("image/png", &include_bytes!("../assets/wordmark.png")[..])))
+        .route("/distro/{key}", get(distro_icon))
         .route("/assets/mark.svg", get(|| asset("image/svg+xml", include_str!("../../data/logo/vmpire-mark.svg"))))
         .route("/assets/console.js", get(|| asset("text/javascript", include_str!("../assets/console.js"))))
         .route("/assets/app.js", get(|| asset("text/javascript", include_str!("../assets/app.js"))))
@@ -763,6 +766,8 @@ fn buttons(st: &S, user: &User, role: Role, vm: &VmSummary) -> Vec<Button> {
 }
 
 struct Row {
+    /// Its distribution's icon (HTML), if known.
+    icon: String,
     vm: VmSummary,
     buttons: Vec<Button>,
     role: Option<Role>,
@@ -792,11 +797,13 @@ async fn table(st: &S, user: &User, error: Option<String>) -> VmTable {
     match blocking(move || hv.list()).await {
         Ok(vms) => {
             let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+            let distros = crate::distro::vms(&db).unwrap_or_default();
             let rows = vms
                 .into_iter()
                 .filter_map(|vm| {
                     let role = access::role(&db, user, &vm.uuid)?;
-                    Some(Row { buttons: buttons(st, user, role, &vm), vm, role: Some(role) })
+                    let icon = distros.get(&vm.uuid.to_ascii_lowercase()).map(|d| distro_img(d, "small")).unwrap_or_default();
+                    Some(Row { icon, buttons: buttons(st, user, role, &vm), vm, role: Some(role) })
                 })
                 .collect();
             VmTable { rows, error, admin: user.is_admin() }
@@ -1012,6 +1019,7 @@ struct VmPage {
     /// Who uses and manages the VM (for its managers).
     access: Option<VmAccess>,
     notes: NotesPanel,
+    icon: String,
 }
 
 #[derive(Template)]
@@ -1224,7 +1232,8 @@ async fn vm_page(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) -
         Err(r) => return r,
     };
     let notes = vm_notes_panel(&st, role, &hw.d.summary.uuid, None, None, None);
-    render(VmPage { c: chrome(&st, s, "vms").await, name: hw.d.summary.name.clone(), uuid: hw.d.summary.uuid.clone(), status, hw, access, notes })
+    let icon = distro_img(&vm_distro(&st, &hw.d), "big");
+    render(VmPage { c: chrome(&st, s, "vms").await, name: hw.d.summary.name.clone(), uuid: hw.d.summary.uuid.clone(), status, hw, access, notes, icon })
 }
 
 fn vm_notes_panel(st: &S, role: Role, uuid: &str, mine: Option<String>, notice: Option<String>, error: Option<String>) -> NotesPanel {
@@ -1747,6 +1756,7 @@ fn make_customized(st: &S, t: &crate::templates::Template, name: &str, start: bo
         crate::cloudinit::check(g, secret.is_some())?;
     }
     let uuid = st.hv.create_from_template(t, name, false, images, grow)?;
+    inherit_distro(st, &uuid, &t.name);
     if let Err(e) = st.hv.customize(&uuid, &st.helper, g, secret, true) {
         st.hv.delete_vm(&uuid, true).with_context(|| format!("setting up the guest failed ({e:#}), and the new VM could not be removed"))?;
         return Err(e.context("setting up the guest failed, so no VM was made"));
@@ -1755,6 +1765,65 @@ fn make_customized(st: &S, t: &crate::templates::Template, name: &str, start: bo
         st.hv.act(&uuid, Action::Start).context("the VM was created but did not start")?;
     }
     Ok(uuid)
+}
+
+/// A VM's distribution. One VMpire has not recorded (made before it
+/// did) is taken from its template, its CD's ISO or its OS type, and kept
+/// until its guest says.
+fn vm_distro(st: &S, d: &crate::hv::VmDetails) -> String {
+    let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+    let uuid = &d.summary.uuid;
+    let kept = crate::distro::vm_entry(&db, uuid);
+    if let Some((k, _)) = kept.as_ref().filter(|(_, how)| how != crate::distro::OS_TYPE) {
+        return k.clone();
+    }
+    let found = d
+        .template
+        .as_deref()
+        .and_then(|t| template_distro(&db, t, None))
+        .filter(|k| k != "linux")
+        .or_else(|| d.disks.iter().filter(|k| k.cdrom).find_map(|k| crate::distro::from_name(&k.file_name())).map(String::from));
+    if let Some(f) = found {
+        let _ = crate::distro::set_vm(&db, uuid, &f, crate::distro::ORIGIN, crate::db::now());
+        return f;
+    }
+    // (only the OS type's label, "Linux" or "Windows 11 ...": kept as a
+    // guess anything better replaces)
+    let os = d.os.to_ascii_lowercase();
+    let guess = if os.starts_with("windows") { "windows" } else if os.starts_with("linux") { "linux" } else { "" };
+    if !guess.is_empty() && kept.as_ref().map(|k| k.0.as_str()) != Some(guess) {
+        let _ = crate::distro::set_vm(&db, uuid, guess, crate::distro::OS_TYPE, crate::db::now());
+    }
+    guess.to_string()
+}
+
+/// A template's distribution: recorded, or found in its name or what it
+/// was made from (and then recorded).
+fn template_distro(db: &rusqlite::Connection, name: &str, t: Option<&crate::templates::Template>) -> Option<String> {
+    if let Some(k) = crate::distro::of_template(db, name) {
+        return Some(k);
+    }
+    let owned;
+    let t = match t {
+        Some(t) => t,
+        None => {
+            owned = crate::templates::get(db, name).ok()?;
+            &owned
+        }
+    };
+    let found = crate::distro::from_name(&t.source_vm)
+        .or_else(|| crate::distro::from_name(&t.name))
+        .or_else(|| t.os.starts_with("windows").then_some("windows"))?;
+    let _ = crate::distro::set_template(db, &t.name, found, crate::db::now());
+    Some(found.to_string())
+}
+
+/// A VM made from a template gets its distribution, for its icon.
+fn inherit_distro(st: &S, uuid: &str, template: &str) {
+    let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(d) = template_distro(&db, template, None) {
+        let _ = crate::distro::set_vm(&db, uuid, &d, crate::distro::ORIGIN, crate::db::now());
+    }
 }
 
 /// Resets a VM to its template and sets up the guest again as it was.
@@ -1807,7 +1876,9 @@ async fn new_vm_from_template(State(st): State<S>, Auth(s): Auth, Form(input): F
             if t.cloud_init() {
                 anyhow::bail!("{} is a cloud image: tick \"Set up the guest\" and give a user to log in as, with a password or an SSH key", t.name);
             }
-            return st2.hv.create_from_template(&t, name, i.start.is_some(), &l.images_pool, grow);
+            let uuid = st2.hv.create_from_template(&t, name, i.start.is_some(), &l.images_pool, grow)?;
+            inherit_distro(&st2, &uuid, &t.name);
+            return Ok(uuid);
         }
         let (mut g, secret) = i.guest.settings(&user)?;
         g.hostname.get_or_insert_with(|| crate::customize::hostname_for(name));
@@ -1942,7 +2013,13 @@ async fn new_vm(State(st): State<S>, Auth(s): Auth, Form(input): Form<NewVmInput
             give_back: i.give_back.is_some(),
         }
         .normalized();
-        hv.create_vm(&spec, i.start.is_some(), &location(&st2, &user, &i.storage)?.images_pool)
+        let uuid = hv.create_vm(&spec, i.start.is_some(), &location(&st2, &user, &i.storage)?.images_pool)?;
+        let distro = spec.iso.as_deref().and_then(crate::distro::from_name);
+        if let Some(d) = distro.or(spec.os.slug().starts_with("windows").then_some("windows")) {
+            let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
+            let _ = crate::distro::set_vm(&db, &uuid, d, crate::distro::ORIGIN, crate::db::now());
+        }
+        Ok(uuid)
     })
     .await;
     let act = Act::new(&st, &s, "vm", "Create", input.name.trim());
@@ -1983,6 +2060,13 @@ async fn vm_guest(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) 
         Ok(g) => (g, None),
         Err(e) => (Default::default(), Some(format!("{e:#}"))),
     };
+    // (the guest's own word on its distribution is kept, for its icon)
+    if let Some(d) = g.os_id.as_deref().and_then(crate::distro::from_os_id) {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        if crate::distro::vm_entry(&db, &uuid) != Some((d.to_string(), crate::distro::GUEST.to_string())) {
+            let _ = crate::distro::set_vm(&db, &uuid, d, crate::distro::GUEST, crate::db::now());
+        }
+    }
     render(VmGuest { uuid, g, error })
 }
 
@@ -2165,7 +2249,11 @@ async fn vm_make_template(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<S
         let made = st2.hv.make_template(&u, &name, &location(&st2, &user, &f.storage)?.templates_pool, with)?;
         let recorded = {
             let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
-            crate::templates::insert(&db, &made.template, &user)
+            let r = crate::templates::insert(&db, &made.template, &user);
+            if r.is_ok() {
+                let _ = crate::distro::template_from_vm(&db, &name, &u, crate::db::now());
+            }
+            r
         };
         if let Err(e) = recorded {
             st2.hv.discard(&made);
@@ -2201,6 +2289,8 @@ struct TemplateList {
     /// Images being imported: (template, what is being done, percent).
     imports: Vec<(String, String, u64)>,
     may_import: bool,
+    /// Each template's distribution icon (HTML).
+    icons: Vec<String>,
     error: Option<String>,
     notice: Option<String>,
 }
@@ -2252,9 +2342,19 @@ async fn template_list(st: &S, user: User, mut notice: Option<String>, mut error
         .collect();
     let storages = location_choices(st, &user);
     let hv = st.hv.clone();
-    let items = blocking(move || Ok(all.into_iter().map(|t| hv.template_info(t)).collect())).await.unwrap_or_default();
+    let items: Vec<crate::templates::TemplateInfo> = blocking(move || Ok(all.into_iter().map(|t| hv.template_info(t)).collect())).await.unwrap_or_default();
     let may_import = may_import(&user);
-    TemplateList { user, items, places, storages, imports, may_import, error, notice }
+    let icons = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        items
+            .iter()
+            .map(|i: &crate::templates::TemplateInfo| {
+                let d = template_distro(&db, &i.t.name, Some(&i.t)).unwrap_or_else(|| "linux".into());
+                distro_img(&d, "small")
+            })
+            .collect()
+    };
+    TemplateList { user, items, places, storages, imports, may_import, icons, error, notice }
 }
 
 #[derive(Deserialize)]
@@ -2621,7 +2721,12 @@ async fn template_import(State(st): State<S>, Auth(s): Auth, mut mp: Multipart) 
                 let t = st2.hv.import_image(&st2.helper, &staged, &plan, tell)?;
                 let recorded = {
                     let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
-                    crate::templates::insert(&db, &t, &user)
+                    let r = crate::templates::insert(&db, &t, &user);
+                    let distro = crate::distro::from_name(&plan.source).or(plan.spec.os.slug().starts_with("windows").then_some("windows"));
+                    if let (Ok(()), Some(d)) = (&r, distro) {
+                        let _ = crate::distro::set_template(&db, &t.name, d, crate::db::now());
+                    }
+                    r
                 };
                 if let Err(e) = recorded {
                     let _ = st2.hv.delete_template_images(&t);
@@ -2713,6 +2818,7 @@ async fn template_delete(State(st): State<S>, Auth(s): Auth, Form(f): Form<Templ
         st2.hv.delete_template_images(&t)?;
         let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
         crate::templates::remove(&db, &t.name)?;
+        let _ = crate::distro::forget_template(&db, &t.name);
         Ok(t.name)
     })
     .await;
@@ -3013,7 +3119,7 @@ fn grow_pool(st: &S, pool: &str, count: u32, start: bool, secret: Option<Secret>
         let r = match &g {
             Some(g) => make_customized(st, &t, &name, false, &l.images_pool, None, &g.named(&name), secret.clone()),
             None if t.cloud_init() => Err(anyhow::anyhow!("{} is a cloud image: its VMs need settings for their guests (a user to log in as)", t.name)),
-            None => st.hv.create_from_template(&t, &name, false, &l.images_pool, None),
+            None => st.hv.create_from_template(&t, &name, false, &l.images_pool, None).inspect(|uuid| inherit_distro(st, uuid, &t.name)),
         };
         // (made shut off: the pool's settings are there when it starts)
         let r = r.and_then(|uuid| {
@@ -4031,6 +4137,41 @@ async fn account_page(State(st): State<S>, Auth(s): Auth) -> Response {
     render(AccountPage { c: chrome(&st, s, "account").await, level, since, pw, profile, notes })
 }
 
+// ---- distribution icons ----
+
+/// A distribution's icon: the administrator's own logo from the logos
+/// folder, or VMpire's badge. (For anyone logged in: they are the same
+/// for everyone. The page policy, set for every response, keeps any
+/// script in an SVG from running, should one be opened on its own.)
+async fn distro_icon(Auth(_s): Auth, State(st): State<S>, Path(key): Path<String>) -> Response {
+    let key = key.trim_end_matches(".svg");
+    if !crate::distro::known(key) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let (bytes, kind) = match crate::distro::own_logo(&st.logos_dir, key).and_then(|(p, k)| std::fs::read(p).ok().map(|b| (b, k))) {
+        Some((b, k)) if b.len() <= 1 << 20 => (b, k),
+        _ => (crate::distro::badge(key).unwrap_or_default().into_bytes(), "image/svg+xml"),
+    };
+    (
+        [
+            (header::CONTENT_TYPE, kind.to_string()),
+            (header::CACHE_CONTROL, "private, max-age=3600".to_string()),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
+/// The icon of a distribution, as HTML (for templates).
+pub(crate) fn distro_img(key: &str, class: &str) -> String {
+    if !crate::distro::known(key) {
+        return String::new();
+    }
+    let name = crate::distro::name(key);
+    format!("<img class=\"distro {class}\" src=\"/distro/{key}\" alt=\"{name}\" title=\"{name}\">")
+}
+
 // ---- profiles and notes ----
 
 /// A user's profile, as they or an administrator see it.
@@ -4423,6 +4564,7 @@ mod tests {
             post: None,
             helper: crate::helper::Helper { socket: PathBuf::new() },
             state_dir: PathBuf::new(),
+            logos_dir: PathBuf::new(),
         });
         let user = User { id: 1, username: "bob".into(), level: Level::User, can_create: false, created_at: 0 };
         let s = Session { user, csrf: String::new(), address: "192.0.2.7".into() };

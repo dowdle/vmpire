@@ -278,6 +278,7 @@ pub fn forget_vm(db: &Connection, uuid: &str) -> Result<()> {
     crate::desktop::forget_vm(db, uuid)?;
     crate::customize::keep_for_vm(db, uuid, None)?;
     crate::profiles::forget_vm(db, uuid)?;
+    crate::distro::forget_vm(db, uuid)?;
     Ok(())
 }
 
