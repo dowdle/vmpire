@@ -550,6 +550,16 @@ stop it say so and ask first.
 
 Below them:
 
+- **Notes:** what the VM is for, and anything worth knowing about it as
+  it ages: what was changed or upgraded, and who to ask. Those who manage
+  the VM change them; those who use it read them. Below them is who
+  changed them last, and when. As with a user's notes
+  ([section 4.3](#43-your-account)), a save over someone else's newer one
+  is refused and keeps your text. Notes stay through restarts, hardware
+  changes and **Reset to template**, and are deleted with the VM.
+
+  ![A VM's notes](images/vm-notes.png)
+
 - **Use:** the CPU, memory, disks and network the VM uses now, and graphs
   of the last hour, day and month; point at a graph for the values at a
   time. Those who manage the VM also see who has it open. The memory is
@@ -1639,8 +1649,9 @@ is for a VM that does not respond.
 
 ### 8.2 The VM's page
 
-A user sees the VM's ways in, guest information and hardware, without
-the controls for changing them:
+A user sees the VM's notes, ways in, guest information and hardware,
+without the controls for changing them. The notes are where those who
+manage the VM say what it is for:
 
 ![A VM's page, for a user who uses it](images/carol-vm.png)
 
@@ -2020,6 +2031,9 @@ running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
   distribution's page. **Fill in** puts one into the form, and **Check for
   newer images** asks the distributions' servers for newer releases and
   builds. The Checksum field also takes a checksum file's address.
+- **VM notes:** each VM's page has notes on what it is for and how it
+  has changed, kept by those who manage it and read by those who use it
+  ([§5.3](#53-a-vms-page)).
 - **Profiles and notes:** each user has a profile (picture, full name,
   email, description) and notes shared with the administrators, both on
   **My account**; administrators open them from the Users page

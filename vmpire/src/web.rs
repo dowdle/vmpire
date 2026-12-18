@@ -70,6 +70,7 @@ pub fn router(state: S) -> Router {
         .route("/vms/{uuid}/rdp", get(vm_rdp))
         .route("/vms/{uuid}/desktop", get(vm_desktop))
         .route("/vms/{uuid}/hw/{op}", post(vm_edit))
+        .route("/vms/{uuid}/notes", post(vm_notes_save))
         .route("/vms/{uuid}/delete", post(vm_delete))
         .route("/vms/{uuid}/access/{op}", post(vm_access_op))
         .route("/vms/{uuid}/template", post(vm_make_template))
@@ -1010,6 +1011,7 @@ struct VmPage {
     hw: VmHw,
     /// Who uses and manages the VM (for its managers).
     access: Option<VmAccess>,
+    notes: NotesPanel,
 }
 
 #[derive(Template)]
@@ -1221,7 +1223,51 @@ async fn vm_page(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) -
         Ok(t) => t,
         Err(r) => return r,
     };
-    render(VmPage { c: chrome(&st, s, "vms").await, name: hw.d.summary.name.clone(), uuid: hw.d.summary.uuid.clone(), status, hw, access })
+    let notes = vm_notes_panel(&st, role, &hw.d.summary.uuid, None, None, None);
+    render(VmPage { c: chrome(&st, s, "vms").await, name: hw.d.summary.name.clone(), uuid: hw.d.summary.uuid.clone(), status, hw, access, notes })
+}
+
+fn vm_notes_panel(st: &S, role: Role, uuid: &str, mine: Option<String>, notice: Option<String>, error: Option<String>) -> NotesPanel {
+    let notes = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::profiles::notes(&db, &crate::profiles::Of::Vm(uuid)).unwrap_or_default()
+    };
+    let can_edit = role.manages();
+    let hint = if can_edit {
+        "What this VM is for, and anything worth knowing about it as it ages: changes, upgrades, who to ask. Those who manage it can change the notes; those who use it can read them."
+    } else {
+        "What this VM is for, and anything worth knowing about it, from those who manage it."
+    };
+    NotesPanel {
+        id: "vm-notes",
+        title: "Notes",
+        hint: hint.into(),
+        action: format!("/vms/{uuid}/notes"),
+        can_edit,
+        last: last_change(&notes),
+        notes,
+        mine,
+        error,
+        notice,
+    }
+}
+
+async fn vm_notes_save(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>, Form(f): Form<NotesInput>) -> Response {
+    let role = match vm_role(&st, &s, &uuid) {
+        Ok(r) if r.manages() => r,
+        _ => return denied(),
+    };
+    let act = Act::on_vm(&st, &s, "vm", "Change notes", &uuid).await;
+    let r = {
+        let mut db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::profiles::save_notes(&mut db, &crate::profiles::Of::Vm(&uuid), &f.notes, f.rev, &s.user.username, crate::db::now())
+    };
+    let r = r.map(|_| "Saved the notes.".to_string()).map_err(|e| format!("{e:#}"));
+    act.end(&r);
+    match r {
+        Ok(m) => render(vm_notes_panel(&st, role, &uuid, None, Some(m), None)),
+        Err(e) => render(vm_notes_panel(&st, role, &uuid, Some(f.notes), None, Some(e))),
+    }
 }
 
 impl VmStatus {
