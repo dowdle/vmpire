@@ -43,6 +43,8 @@ pub struct AppState {
     pub people: Arc<crate::people::People>,
     /// Failed logins, to refuse guessing.
     pub guard: crate::guard::Guard,
+    /// Lists of people that were previewed.
+    pub lists: crate::roster::Waiting,
     /// How long the activity log goes back.
     pub log_days: u32,
     /// Where monthly reports are mailed, if anywhere.
@@ -85,6 +87,8 @@ pub fn router(state: S) -> Router {
         .route("/pools/{name}", get(pool_page))
         .route("/pools/{name}/bulk", get(pool_bulk))
         .route("/pools/{name}/rows", get(pool_rows))
+        .route("/pools/{name}/people", get(pool_people_page).post(pool_people).layer(DefaultBodyLimit::max(crate::roster::MAX_FILE + 65536)))
+        .route("/pools/{name}/people/apply", post(pool_people_apply))
         .route("/pools/{name}/{op}", post(pool_op))
         .route("/templates/delete", post(template_delete))
         .route("/vms/{uuid}/{action}", post(vm_action))
@@ -3776,6 +3780,262 @@ async fn pool_op(
     }
 }
 
+// ---- people from a list ----
+
+use crate::roster::{self, Passwords, Wish};
+
+#[derive(Template)]
+#[template(path = "pool_people.html")]
+struct PeoplePage {
+    c: Chrome,
+    pool: String,
+    body: PeopleBody,
+}
+
+struct Preview {
+    plan: roster::Plan,
+    ignored: Vec<String>,
+    /// To go ahead with; none if it has errors.
+    token: Option<String>,
+}
+
+struct PeopleDone {
+    /// Names and new passwords for VMpire's pages.
+    webs: Vec<(String, String)>,
+}
+
+#[derive(Template)]
+#[template(path = "people_body.html")]
+struct PeopleBody {
+    pool: String,
+    guest_user: Option<String>,
+    wish: Wish,
+    preview: Option<Preview>,
+    done: Option<PeopleDone>,
+    notice: Option<String>,
+    error: Option<String>,
+}
+
+impl PeopleBody {
+    fn vm_name(&self, n: &u32) -> String {
+        crate::pools::vm_name(&self.pool, *n)
+    }
+    fn vms(&self, n: usize) -> String {
+        vms(n)
+    }
+}
+
+const FIRST_WISH: Wish = Wish { passwords: Passwords::New, web: false, start: false };
+
+/// The pool, if a list can be used for it.
+fn people_pool(st: &S, name: &str) -> anyhow::Result<crate::pools::Pool> {
+    let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+    let p = crate::pools::get(&db, name)?;
+    if !p.assigned {
+        anyhow::bail!("tick \"Each VM belongs to one person\" on the pool's page first");
+    }
+    Ok(p)
+}
+
+fn pool_guest_user(st: &S, p: &crate::pools::Pool) -> Option<String> {
+    pool_settings(st, p).filter(|g| g.set_password && !g.user.is_empty()).map(|g| g.user)
+}
+
+/// What a list would do as things are now.
+fn people_plan(st: &S, p: &crate::pools::Pool, list: &roster::List, wish: Wish) -> anyhow::Result<roster::Plan> {
+    let mut f = roster::Facts { guest_user: pool_guest_user(st, p), ..Default::default() };
+    for (n, u) in &p.vms {
+        match st.hv.get(u) {
+            Ok(v) if v.state.is_active() => drop(f.running.insert(*n)),
+            Ok(_) => {}
+            Err(_) => drop(f.missing.insert(*n)),
+        }
+    }
+    {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        f.places = crate::pools::places(&db, p.id)?;
+        f.accounts = accounts::list_users(&db)?.into_iter().map(|u| (u.username.to_lowercase(), roster::Account { admin: u.is_admin(), name: u.username })).collect();
+    }
+    let mut plan = roster::plan(p, list, &f, wish.passwords);
+    if plan.resets() > 0 && let Some(why) = st.helper.missing() {
+        plan.problems.push(format!("the starting passwords cannot be put in: {why}"));
+    }
+    Ok(plan)
+}
+
+fn people_body(st: &S, name: &str, wish: Wish) -> PeopleBody {
+    let (guest_user, error) = match people_pool(st, name) {
+        Ok(p) => (pool_guest_user(st, &p), None),
+        Err(e) => (None, Some(format!("{e:#}"))),
+    };
+    PeopleBody { pool: name.into(), guest_user, wish, preview: None, done: None, notice: None, error }
+}
+
+async fn pool_people_page(State(st): State<S>, Auth(s): Auth, Path(name): Path<String>) -> Response {
+    if !s.user.is_admin() {
+        return denied();
+    }
+    let exists = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::pools::get(&db, &name)
+    };
+    let name = match exists {
+        Ok(p) => p.name,
+        Err(e) => return (StatusCode::NOT_FOUND, format!("{e:#}")).into_response(),
+    };
+    let body = people_body(&st, &name, FIRST_WISH);
+    render(PeoplePage { c: chrome(&st, s, "pools").await, pool: name, body })
+}
+
+/// Reads a list and shows what it would do. Changes nothing.
+async fn pool_people(State(st): State<S>, Auth(s): Auth, Path(name): Path<String>, mut mp: Multipart) -> Response {
+    if !s.user.is_admin() {
+        return denied();
+    }
+    let mut wish = FIRST_WISH;
+    let read: anyhow::Result<Vec<u8>> = async {
+        let mut bytes = Vec::new();
+        while let Some(mut field) = mp.next_field().await? {
+            match field.name().unwrap_or_default().to_string().as_str() {
+                "file" => {
+                    while let Some(chunk) = field.chunk().await? {
+                        bytes.extend_from_slice(&chunk);
+                        if bytes.len() > roster::MAX_FILE {
+                            anyhow::bail!("the file can be at most 1 MiB");
+                        }
+                    }
+                }
+                "passwords" => wish.passwords = Passwords::parse(&field.text().await?).ok_or_else(|| anyhow::anyhow!("choose whose starting passwords to put in"))?,
+                "web" => wish.web = field.text().await? == "yes",
+                "start" => wish.start = field.text().await? == "yes",
+                _ => {}
+            }
+        }
+        Ok(bytes)
+    }
+    .await;
+    let (st2, n2, user) = (st.clone(), name.clone(), s.user.id);
+    let r = blocking(move || {
+        let p = people_pool(&st2, &n2)?;
+        let list = roster::parse(&read?)?;
+        let plan = people_plan(&st2, &p, &list, wish)?;
+        let ignored = list.ignored.clone();
+        let token = plan.ok().then(|| st2.lists.put(user, &p.name, list, wish, plan.clone()));
+        Ok(Preview { plan, ignored, token })
+    })
+    .await;
+    let mut b = people_body(&st, &name, wish);
+    match r {
+        Ok(p) => b.preview = Some(p),
+        Err(e) => b.error = Some(format!("{e:#}")),
+    }
+    render(b)
+}
+
+/// Puts the starting passwords in, VM by VM, and starts the VMs.
+fn people_vms(st: &S, p: &crate::pools::Pool, work: Vec<(u32, Option<Secret>)>, start: bool, tell: &dyn Fn(&str, u64)) -> anyhow::Result<String> {
+    let (mut set, mut failed) = (0, Vec::new());
+    let all = work.len();
+    for (i, (n, secret)) in work.into_iter().enumerate() {
+        let vm = p.vm_name(n);
+        tell(&format!("setting up {vm}"), (i * 100 / all) as u64);
+        let r = (|| {
+            let u = p.vms.iter().find(|v| v.0 == n).map(|v| v.1.clone()).ok_or_else(|| anyhow::anyhow!("it is gone"))?;
+            if secret.is_some() {
+                reset_vm(st, &u, secret)?;
+                set += 1;
+            }
+            if start && !st.hv.get(&u)?.state.is_active() {
+                st.hv.act(&u, Action::Start).context("it did not start")?;
+            }
+            anyhow::Ok(())
+        })();
+        if let Err(e) = r {
+            failed.push(format!("{vm}: {e:#}"));
+        }
+    }
+    let said = format!("Put starting passwords into {}.", vms(set));
+    if !failed.is_empty() {
+        anyhow::bail!("{said} Failed: {}", failed.join("; "));
+    }
+    Ok(if set == 0 { format!("Started {}.", vms(all)) } else { said })
+}
+
+async fn pool_people_apply(State(st): State<S>, Auth(s): Auth, Path(name): Path<String>, Form(f): Form<std::collections::HashMap<String, String>>) -> Response {
+    if !s.user.is_admin() {
+        return denied();
+    }
+    let token = f.get("token").cloned().unwrap_or_default();
+    let Some(held) = st.lists.take(s.user.id, &name, &token) else {
+        let mut b = people_body(&st, &name, FIRST_WISH);
+        b.error = Some("That list is no longer here: choose the file again. Nothing was changed.".into());
+        return render(b);
+    };
+    let act = Act::new(&st, &s, "pool", "Give pool VMs to people from a list", &name);
+    let (st2, n2, act0, act2, user) = (st.clone(), name.clone(), act.clone(), act.clone(), s.user.id);
+    let wish = held.wish;
+    // (Err: things have changed, and this is what would be done now)
+    let r = blocking(move || -> anyhow::Result<Result<(String, Vec<(String, String)>), Preview>> {
+        let st = st2;
+        let key = crate::moves::pool_key(&n2);
+        st.hv.not_busy(&key)?;
+        let p = people_pool(&st, &n2)?;
+        let plan = people_plan(&st, &p, &held.list, wish)?;
+        if plan != held.plan {
+            let ignored = held.list.ignored.clone();
+            let token = plan.ok().then(|| st.lists.put(user, &p.name, held.list, wish, plan.clone()));
+            return Ok(Err(Preview { plan, ignored, token }));
+        }
+        // (hashing takes a while: before the database is locked)
+        let webs: Vec<(String, String)> = if wish.web {
+            let without = {
+                let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+                let ids = accounts::without_password(&db)?;
+                accounts::list_users(&db)?.into_iter().filter(|u| ids.contains(&u.id)).map(|u| u.username).collect::<Vec<_>>()
+            };
+            plan.lines.iter().filter(|l| l.new || without.contains(&l.username)).map(|l| (l.username.clone(), accounts::random_password())).collect()
+        } else {
+            vec![]
+        };
+        let hashes = webs.iter().map(|(n, p)| Ok((n.clone(), accounts::hash_password(p)?))).collect::<anyhow::Result<std::collections::HashMap<_, _>>>()?;
+        {
+            let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+            roster::apply(&db, &p, &plan, &hashes)?;
+        }
+        let work: Vec<(u32, Option<Secret>)> = plan
+            .lines
+            .iter()
+            .zip(held.list.rows)
+            .filter(|(l, _)| l.password || (wish.start && !l.had))
+            .filter_map(|(l, r)| Some((l.number?, r.password.filter(|_| l.password))))
+            .collect();
+        let mut said = format!("New accounts: {}. VMs given out: {}.", plan.accounts(), plan.given());
+        act.ok(&said);
+        if !work.is_empty() {
+            let st2 = st.clone();
+            let later = Act { e: log::Entry { what: "Set up pool VMs from a list".into(), ..act2.e.clone() }, ..act2 };
+            let more = if plan.resets() > 0 { " The starting passwords are being put into the VMs now; the pool's page shows how far that is." } else { " The VMs are being started." };
+            st.hv.in_background(&key, "setting up VMs", move |tell| people_vms(&st2, &p, work, wish.start, tell), move |r| later.end(r)).context("the accounts were made and the VMs given out, but the VMs were not set up")?;
+            said += more;
+        }
+        Ok(Ok((said, webs)))
+    })
+    .await;
+    let mut b = people_body(&st, &name, wish);
+    match r {
+        Ok(Ok((said, webs))) => (b.notice, b.done) = (Some(said), Some(PeopleDone { webs })),
+        Ok(Err(p)) => {
+            b.error = Some("Something has changed since you looked, so nothing was done yet. This is what would be done now.".into());
+            b.preview = Some(p);
+        }
+        Err(e) => {
+            act0.end(&Err::<String, _>(format!("{e:#}")));
+            b.error = Some(format!("{e:#}"));
+        }
+    }
+    render(b)
+}
+
 // ---- ISO images ----
 
 #[derive(Template)]
@@ -4092,6 +4352,8 @@ struct UserList {
     levels: [Level; 2],
     /// When each user's picture was set, for those with one.
     pictures: std::collections::HashMap<i64, i64>,
+    /// Who cannot log in, having no password yet.
+    without: Vec<i64>,
     error: Option<String>,
     notice: Option<String>,
 }
@@ -4137,7 +4399,8 @@ async fn user_list(st: &S, me_id: i64, notice: Option<String>, error: Option<Str
     vms.sort_by(|a, b| a.2.to_lowercase().cmp(&b.2.to_lowercase()));
     let groups = users.iter().map(|u| (u.id, crate::groups::of_user(&db, u).unwrap_or_default())).collect();
     let pictures = crate::profiles::pictures(&db).unwrap_or_default();
-    UserList { vms, groups, users, me_id, levels: Level::ALL, pictures, error, notice }
+    let without = accounts::without_password(&db).unwrap_or_default();
+    UserList { without, vms, groups, users, me_id, levels: Level::ALL, pictures, error, notice }
 }
 
 async fn users_page(State(st): State<S>, Auth(s): Auth) -> Response {
@@ -4776,7 +5039,7 @@ mod tests {
             live: Default::default(),
             metrics: Default::default(),
             people: Default::default(),
-            guard: Default::default(),
+            guard: Default::default(), lists: Default::default(),
             log_days: 90,
             post: None,
             helper: crate::helper::Helper { socket: PathBuf::new() },

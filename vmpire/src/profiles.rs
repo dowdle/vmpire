@@ -85,12 +85,18 @@ pub fn clean(s: &str, max: usize, what: &str, lines: bool) -> Result<String> {
     Ok(s)
 }
 
-pub fn set_details(db: &Connection, user_id: i64, full_name: &str, email: &str, about: &str) -> Result<()> {
+/// Returns the full name and email address, tidied.
+pub fn check_details(full_name: &str, email: &str) -> Result<(String, String)> {
     let full_name = clean(full_name, MAX_NAME, "full name", false)?;
     let email = clean(email, MAX_EMAIL, "email address", false)?;
     if !email.is_empty() && (!email.contains('@') || email.starts_with('@') || email.ends_with('@') || email.contains(char::is_whitespace)) {
         bail!("that does not look like an email address");
     }
+    Ok((full_name, email))
+}
+
+pub fn set_details(db: &Connection, user_id: i64, full_name: &str, email: &str, about: &str) -> Result<()> {
+    let (full_name, email) = check_details(full_name, email)?;
     let about = clean(about, MAX_ABOUT, "description", true)?;
     ensure(db, user_id)?;
     db.execute(

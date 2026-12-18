@@ -411,8 +411,8 @@ those who do not use it; pools shared by a group stay as they are.
    - A VM that somebody had is not given to the next person by itself
      until it is reset, as their files are in it.
 
-3. **People from a list.** Administrators upload a CSV file: user name,
-   and optionally full name, e-mail, VM number and starting password.
+3. **People from a list** (done). Administrators upload a CSV file: user
+   name, and optionally full name, e-mail, VM number and starting password.
    - **A preview first:** what would be made, and what looks wrong, such
      as a user name twice, a VM number that is taken, or a password
      shorter than all the others (spreadsheets drop leading zeros).
@@ -426,6 +426,8 @@ those who do not use it; pools shared by a group stay as they are.
      quickly guessed from a hash. After a reset they are given again:
      typed, or from the same file for several VMs at once. The guide
      advises changing them at the first login.
+   - They do not open VMpire's own pages. New accounts have no password
+     for those, or a random one that is shown once.
 
 4. **My VMs, on the host.** For hosts where people log in with SSH and go
    on to their VM from there:

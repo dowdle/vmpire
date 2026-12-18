@@ -117,6 +117,48 @@ pub fn add_user(db: &Connection, username: &str, password: &str, level: Level, c
     Ok(())
 }
 
+/// What is kept for an account without a password: no hash, so that
+/// nothing matches it.
+const NO_PASSWORD: &str = "!";
+
+/// Makes a user's account with a password already hashed, or without one:
+/// nobody can log in as them until an administrator sets one.
+pub fn add_user_hashed(db: &Connection, username: &str, hash: Option<&str>) -> Result<()> {
+    if !valid_username(username) {
+        bail!("user names may use letters, digits and . _ - @ (up to 64)");
+    }
+    let n = db.execute(
+        "INSERT OR IGNORE INTO users (username, password_hash, level, created_at, can_create) VALUES (?1, ?2, 'user', ?3, 0)",
+        params![username, hash.unwrap_or(NO_PASSWORD), now()],
+    )?;
+    if n == 0 {
+        bail!("there is already a user named {username}");
+    }
+    Ok(())
+}
+
+/// Gives an account without a password one; one that has a password keeps it.
+pub fn give_first_password(db: &Connection, user_id: i64, hash: &str) -> Result<()> {
+    db.execute("UPDATE users SET password_hash = ?2 WHERE id = ?1 AND password_hash = ?3", params![user_id, hash, NO_PASSWORD])?;
+    Ok(())
+}
+
+/// The ids of users without a password.
+pub fn without_password(db: &Connection) -> Result<Vec<i64>> {
+    let mut st = db.prepare("SELECT id FROM users WHERE password_hash = ?1")?;
+    let out = st.query_map(params![NO_PASSWORD], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    Ok(out)
+}
+
+/// A password that is easy to read and type, and hard to guess.
+pub fn random_password() -> String {
+    const CHARS: &[u8] = b"abcdefghijkmnpqrstuvwxyz23456789";
+    let mut b = [0u8; 16];
+    rand::rngs::OsRng.fill_bytes(&mut b);
+    let s: Vec<String> = b.chunks(4).map(|c| c.iter().map(|x| CHARS[*x as usize % CHARS.len()] as char).collect()).collect();
+    s.join("-")
+}
+
 pub fn set_password(db: &Connection, username: &str, password: &str) -> Result<()> {
     if password.len() < 8 {
         bail!("passwords need at least 8 characters");
@@ -229,7 +271,7 @@ pub fn list_users(db: &Connection) -> Result<Vec<User>> {
     Ok(out)
 }
 
-fn random_token() -> String {
+pub(crate) fn random_token() -> String {
     let mut b = [0u8; 32];
     rand::rngs::OsRng.fill_bytes(&mut b);
     b.iter().map(|x| format!("{x:02x}")).collect()
@@ -249,7 +291,7 @@ pub fn login(db: &Connection, username: &str, password: &str) -> Result<Option<S
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
-    let Some((id, hash)) = row else {
+    let Some((id, hash)) = row.filter(|r| r.1 != NO_PASSWORD) else {
         // Spend the same time as a real check, so names can't be probed.
         static DUMMY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
         let dummy = DUMMY.get_or_init(|| hash_password("not a real password").unwrap_or_default());

@@ -1,0 +1,8 @@
+{% extends "page.html" %}
+{% block title %}People from a list · {{ pool }} · Pools · VMpire{% endblock %}
+{% block content %}
+  <p class="crumbs"><a href="/pools">Pools</a> / <a href="/pools/{{ pool|urlencode }}">{{ pool }}</a> /</p>
+  <h1>People from a list</h1>
+  <p class="muted">Give each person in a CSV file a VM of {{ pool }}, and make the accounts that are missing. You see what would be done first.</p>
+  {{ body|safe }}
+{% endblock %}

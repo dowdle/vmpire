@@ -28,7 +28,7 @@
         {% if me %}<a href="/account">change yours</a>{% else %}
         <form class="mini" hx-post="/users/passwd" hx-target="#user-list">
           <input type="text" hidden name="name" value="{{ u.username }}" autocomplete="username">
-          <input name="password" type="password" minlength="8" required autocomplete="new-password" aria-label="New password for {{ u.username }}" placeholder="8 or more characters">
+          <input name="password" type="password" minlength="8" required autocomplete="new-password" aria-label="New password for {{ u.username }}" placeholder="{% if without.contains(u.id) %}none yet: cannot log in{% else %}8 or more characters{% endif %}">
           <button class="btn small" type="submit">Set</button>
         </form>{% endif %}
       </td>

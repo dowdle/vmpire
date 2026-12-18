@@ -26,6 +26,7 @@
       <label>VM <select name="number"><option value="">the next free one</option>{% for r in free %}<option value="{{ r.number }}">{{ r.name }}{% if let Some(u) = r.place.used_by %} (has {{ u }}'s files){% endif %}</option>{% endfor %}</select></label>
       <button class="btn" type="submit">Assign</button>
     </form>{% endif %}
+    <p><a class="btn" href="/pools/{{ p|urlencode }}/people">People from a list…</a> <span class="muted">many at once, from a CSV file, each with their own starting password</span></p>
     {% if !taken.is_empty() %}
     <form class="inline" hx-post="/pools/{{ p|urlencode }}/take-back" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="find button" hx-confirm="Take this VM back from its user? If you chose to reset it, everything changed on its template disks is lost.">
       <label>Take back <select name="number">{% for r in taken %}<option value="{{ r.number }}">{{ r.name }}{% if let Some(o) = r.place.owner %} from {{ o }}{% endif %}</option>{% endfor %}</select></label>

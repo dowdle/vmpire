@@ -239,3 +239,6 @@ a.user:hover strong { text-decoration: underline; }
 img.distro { vertical-align: middle; object-fit: contain; }
 img.distro.small { width: 18px; height: 18px; margin-right: 0.4em; vertical-align: -3px; }
 img.distro.big { width: 32px; height: 32px; margin-right: 0.35em; vertical-align: -4px; }
+
+.error-text { color: var(--bad); }
+#people textarea { font: 13px/1.45 ui-monospace, "DejaVu Sans Mono", monospace; width: 100%; box-sizing: border-box; padding: 7px 10px; }

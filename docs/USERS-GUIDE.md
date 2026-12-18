@@ -1441,6 +1441,52 @@ VMpire cannot tell who used a pool's VMs before you ticked this: reset them
 first if others did. Unticking it brings back the pool's own roles for all
 its VMs.
 
+#### People from a list
+
+**People from a list…** on the pool's page gives VMs to many people at once,
+each with a starting password of their own, from a CSV file (any spreadsheet
+saves one):
+
+```
+username,full_name,email,vm_number,password
+a12b345,Jane Example,jane.example@example.edu,101,01234567
+```
+
+Only `username` is needed. Without a `vm_number`, people get the next free
+VMs in the order of the list. Columns with other names are left out.
+
+1. Make the pool with enough VMs, and tick **Set up the guests** with **Ask
+   for this user's password each time**, naming the user in the VMs whose
+   password the list has. Leave the VMs shut off.
+2. Choose the file and click **Show what would be done**. This changes
+   nothing. It shows who gets which VM and which accounts are made, and
+   points out mistakes, such as a name twice, a VM that is taken, or a
+   password shorter than the rest: spreadsheets drop leading zeros, so
+   format that column as text.
+3. Click **Do this**. The accounts are made and the VMs given out at once.
+   Putting the passwords in takes some seconds for each VM, and goes on if
+   you leave the page.
+
+Good to know:
+
+- **There are two passwords.** The one in the list is for the user inside
+  the VM. It does not open VMpire's own web pages. For those, tick **Make a
+  password for VMpire's web pages**: each account without one gets a random
+  one, shown once for you to pass on. Otherwise people cannot log in to
+  VMpire until you set a password on the Users page.
+- **A password is put in by resetting the VM to its template.** Normally
+  that is done only for people who get a VM by this list. **For everyone in
+  it** also resets VMs that people have already, and their work is lost: for
+  that, use a list of only those who need it.
+- **A newer list** gives VMs to the new people and leaves the others as they
+  are. It shows who has a VM but is not in the list, and removes nobody.
+- VMpire does not keep the starting passwords. Keep the file somewhere safe,
+  or delete it. Numbers such as a student ID are easy to guess: have people
+  change the password when they first log in (`passwd`).
+- For logging in with SSH, tick **Allow SSH logins with a password** too. To
+  log in as `root`, the template's SSH server must also allow that
+  (`PermitRootLogin yes`); most do not by themselves.
+
 ### 6.6 Example: a classroom
 
 1. Make a desktop VM, install Entanglement and the class's software, and
@@ -1455,7 +1501,8 @@ its VMs.
    desktops ([section 3.1](#31-open-vmpires-port)).
 5. For one VM per person, tick **Each VM belongs to one person** instead
    and assign the group `class`: each student gets one
-   ([section 6.5](#a-vm-for-each-person)).
+   ([section 6.5](#a-vm-for-each-person)). Or skip step 3 and use a CSV
+   file of the students ([People from a list](#people-from-a-list)).
 6. After the course, **Shut down all** and **Reset all to template**: the
    next class starts fresh.
 7. When the software needs updating, make `class-desktop-v2` from a clone
@@ -2857,8 +2904,8 @@ those who do not use it; pools shared by a group stay as they are.
     - A VM that somebody had is not given to the next person by itself
       until it is reset, as their files are in it.
 
-3. **People from a list.** Administrators upload a CSV file: user name,
-    and optionally full name, e-mail, VM number and starting password.
+3. **People from a list** (done). Administrators upload a CSV file: user
+    name, and optionally full name, e-mail, VM number and starting password.
     - **A preview first:** what would be made, and what looks wrong, such
       as a user name twice, a VM number that is taken, or a password
       shorter than all the others (spreadsheets drop leading zeros).
@@ -2872,6 +2919,8 @@ those who do not use it; pools shared by a group stay as they are.
       quickly guessed from a hash. After a reset they are given again:
       typed, or from the same file for several VMs at once. The guide
       advises changing them at the first login.
+    - They do not open VMpire's own pages. New accounts have no password
+      for those, or a random one that is shown once.
 
 4. **My VMs, on the host.** For hosts where people log in with SSH and go
     on to their VM from there:
