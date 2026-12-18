@@ -2501,7 +2501,7 @@ user manages the VMs they create and may upload ISO images.
       CPU, memory, disk and network, each linking to its page.
     - **Needs attention:** a location that is missing or low on space,
       memory nearly used up, VMs that crashed. Nothing to report shows
-      as just that. (Stage 7 adds backups.)
+      as just that. (Stage 8 adds backups.)
     - **Graphs** of the last hour first, kept in memory; then of the last
       day and month, in a small fixed amount of database space.
     - **On each VM's page,** the same figures for that VM, for everyone
@@ -2511,7 +2511,7 @@ user manages the VMs they create and may upload ISO images.
       everyone looking, not once per browser. It shows and links; it is
       not a monitoring system (no alerts by mail, only the
       monthly report of part 8; no agents). The same
-      figures are to be available from the JSON API (stage 8), for tools
+      figures are to be available from the JSON API (stage 9), for tools
       that are.
 
 5. **Storage locations** (done). Several folders for VM disks, such as one on a
@@ -2528,7 +2528,7 @@ user manages the VMs they create and may upload ISO images.
       for new VMs; rename one; remove an empty one. The folders set
       now become the first location.
     - **Choosing one:** in the New VM form, when adding a disk, making a
-      template or a pool, and (stage 7) restoring a backup. Administrators
+      template or a pool, and (stage 8) restoring a backup. Administrators
       choose which locations users who create VMs may use. A VM's disks
       may be in different locations, and a linked clone need not be
       beside its template.
@@ -2591,7 +2591,7 @@ user manages the VMs they create and may upload ISO images.
     - **What:** a plain-text summary of the month: VMs and pools made and
       deleted, hours run and use of CPU, memory and disk; storage used
       and how it grew; logins and failed logins for each user; changes
-      to accounts and access; and (stage 7) backups made and failed.
+      to accounts and access; and (stage 8) backups made and failed.
       The month's whole log is attached as CSV, if wanted.
     - The last reports are also kept on the host, to read or download
       from the Log page, and one can be made at any time. A report that
@@ -2729,7 +2729,102 @@ What until now is done by hand on the host with `virt-sysprep`,
       who manage the VM. (Importing one is part 4.)
     - Export of a linked clone's disk includes what it shares with its template.
 
-### 13.7 Stage 7: snapshots and backups
+### 13.7 Stage 7: assigned VMs and host logins
+
+For hosts where many people each have a VM of their own: staff desktops,
+developers' VMs, a class. Every part is optional and changes nothing for
+those who do not use it; pools shared by a group stay as they are.
+
+1. **Fixed addresses.** A VM on one of libvirt's own NAT or routed
+    networks can be given an address that stays the same, also after a
+    reset.
+    - It is a DHCP reservation in the libvirt network, for the VM's MAC
+      address: nothing is set up inside the guest, which only has to use
+      DHCP. It goes when the VM is deleted.
+    - **For a pool:** the first VM's number and address are chosen, and
+      the rest follow, so that a pool `kvm` starting at 101 has `kvm-101`
+      at 192.168.122.101, `kvm-102` at .102 and so on. VMpire refuses
+      addresses that are outside the network or already taken.
+    - Not on bridged networks, where the LAN's own DHCP server gives out
+      the addresses; the page says so.
+    - **To settle first:** changing a running network without
+      interrupting its VMs; whether addresses should be kept out of the
+      network's DHCP range; and stopping a guest from taking another
+      VM's address (libvirt's network filters).
+
+2. **Assigned pools.** A choice for a pool: each of its VMs belongs to
+    one person, instead of everyone with a role on the pool having all
+    of them.
+    - The person uses their VM (console, power, ways in) and sees no
+      others. Resetting it, changing its hardware and deleting it stay
+      with those who manage the pool.
+    - The pool's page lists who has which VM. Administrators assign the
+      next free VM or a certain one, and take it back, with the choice of
+      resetting it for the next person. Nothing is reset or deleted by
+      itself.
+
+3. **People from a list.** Administrators upload a CSV file: user name,
+    and optionally full name, e-mail, VM number and starting password.
+    - **A preview first:** what would be made, and what looks wrong, such
+      as a user name twice, a VM number that is taken, or a password
+      shorter than all the others (spreadsheets drop leading zeros).
+    - It makes the accounts that are missing and assigns the VMs, the
+      next free one where no number is given. A newer list adds the new
+      people and shows who is no longer on it; it removes nobody by
+      itself.
+    - **Starting passwords** are for a user inside the VM, a different
+      one for each VM, where pools now have one for all. VMpire uses them
+      once and does not keep them, not even hashed, since short ones are
+      quickly guessed from a hash. After a reset they are given again:
+      typed, or from the same file for several VMs at once. The guide
+      advises changing them at the first login.
+
+4. **My VMs, on the host.** For hosts where people log in with SSH and go
+    on to their VM from there:
+    - **A command** for anyone logged in to the host, which lists their
+      own VMs with state and address and the `ssh` command for each, and
+      a line of text the administrator can set. It asks vmpired, which
+      knows from the system who is asking; it can be run at login. It
+      shows no passwords.
+    - **VM names** that work on the host, such as `ssh root@kvm-101`.
+    - The guide explains reaching a VM through the host in one step
+      (`ssh -J`).
+    - This needs a VMpire account to name the host account it belongs to,
+      which part 5 uses too.
+
+5. **Host logins.** People log in to VMpire with the account they have on
+    the host, whatever it comes from: Active Directory or FreeIPA (through
+    SSSD, as set up by `realm join`), LDAP, or the host itself. VMpire asks
+    the host's login system (PAM) and knows nothing of directories.
+    - **Both kinds of account, side by side.** VMpire's own accounts, with
+      a VMpire password, stay and remain the default; each account is one
+      kind or the other, and levels, groups and roles are the same for
+      both. Administrators can change an account from one kind to the
+      other, and it keeps its VMs and notes. An administrator with a
+      VMpire password can log in when the directory cannot be reached.
+    - **Off by default.** This is a change to the decision that VMpire's
+      accounts are separate from the host's: they still are, unless an
+      administrator turns this on.
+    - **Who may log in:** only people who have a VMpire account marked for
+      host login, such as those from a list (part 3); later, perhaps,
+      members of chosen host groups, whose accounts are made at their
+      first login. Levels and roles are always VMpire's own. Root never
+      logs in this way.
+    - VMpire never stores these passwords.
+    - **A limit on failed logins,** by user name and by address, for
+      VMpire's own accounts too: now a wrong password is logged and
+      answered a second late, but may be tried again without end. It
+      stops guessing, and stops others from locking people out of their
+      directory accounts through VMpire.
+    - **To settle first:** checking passwords without giving the web
+      service more rights (a small separate service, like the helper, if
+      it must); SELinux; names with a domain (`user@example.org`) and with
+      several domains; and a test with a real Active Directory.
+
+The guide's classroom example then shows all of it together: a course
+server that students reach with SSH, and from there their own VMs.
+
+### 13.8 Stage 8: snapshots and backups
 
 1. **Snapshots.** A Snapshots section on a VM's page, for those who
     manage it: take one (name and description), list them with their
@@ -2795,7 +2890,7 @@ What until now is done by hand on the host with `virt-sysprep`,
     last backup of each VM; and under Needs attention, failed or overdue
     backups and templates without one.
 
-### 13.8 Stage 8: JSON API
+### 13.9 Stage 9: JSON API
 
 For scripts, monitoring tools, a command-line tool and later the cluster
 manager, under `/api/v1/` on the same HTTPS port.
@@ -2817,14 +2912,14 @@ manager, under `/api/v1/` on the same HTTPS port.
     VMs. Tokens are read-only unless made otherwise. Long jobs (a
     backup, moving a disk) answer at once with a job to ask about.
 
-### 13.9 Later
+### 13.10 Later
 
 - **LXC containers** (to be decided), once the VM side is reasonably
    complete.
 - **Connection broker** (if decided), like VMware Horizon: users log in to
-   VMpire and are connected to a desktop VM from their pools (assigned or
-   next free), with VMs started on demand and sessions tracked. It would
-   hand out Entanglement or RDP connections.
+   VMpire and are connected to a desktop VM from their pools (assigned,
+   as in stage 7, or next free), with VMs started on demand and sessions
+   tracked. It would hand out Entanglement or RDP connections.
 - **RDP in the browser** for Windows VMs through Apache Guacamole (much
    later; linked from VMpire, not rebuilt).
 - **Cluster manager** for several VM hosts: offline and online (live)
