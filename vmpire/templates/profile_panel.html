@@ -1,0 +1,32 @@
+<section class="panel profile" id="profile">
+  <h2>Profile</h2>
+  {% if let Some(e) = error %}<div class="notice error">{{ e }}</div>{% endif %}
+  {% if let Some(n) = notice %}<div class="notice ok">{{ n }}</div>{% endif %}
+  <div class="profile-head">
+    {% if p.has_picture() %}<img class="avatar big" src="/users/{{ uid }}/picture?v={{ p.picture_at }}" alt="Picture of {{ username }}">{% else %}<div class="avatar big none" aria-hidden="true">{{ initial }}</div>{% endif %}
+    <div>
+      <div class="profile-name">{% if p.full_name.is_empty() %}{{ username }}{% else %}{{ p.full_name }} <span class="muted">({{ username }})</span>{% endif %}</div>
+      {% if !p.email.is_empty() %}<div><a href="mailto:{{ p.email }}">{{ p.email }}</a></div>{% endif %}
+      {% if !p.about.is_empty() %}<div class="notes-text">{{ p.about }}</div>{% else %}<div class="muted">No description yet.</div>{% endif %}
+    </div>
+  </div>
+  <details{% if error.is_some() %} open{% endif %}>
+    <summary>Change the profile</summary>
+    <form class="form" hx-post="/users/{{ uid }}/profile" hx-target="#profile" hx-swap="outerHTML" hx-disabled-elt="find button">
+      <div class="row2">
+        <label>Full name <input name="full_name" value="{{ p.full_name }}" maxlength="100" autocomplete="name"></label>
+        <label>Email <input name="email" type="email" value="{{ p.email }}" maxlength="254" autocomplete="email">
+          <small>Shown on the profile; VMpire sends no mail to it.</small></label>
+      </div>
+      <label>About <textarea name="about" rows="4" maxlength="4000">{{ p.about }}</textarea>
+        <small>Who {% if own %}you are{% else %}they are{% endif %}, what {% if own %}you use{% else %}they use{% endif %} VMpire for: anything worth knowing.</small></label>
+      <div><button class="btn primary" type="submit">Save</button></div>
+    </form>
+    <form class="form upload" hx-post="/users/{{ uid }}/picture" hx-encoding="multipart/form-data" hx-target="#profile" hx-swap="outerHTML" hx-disabled-elt="find button">
+      <label>Picture <input type="file" name="picture" accept="image/png,image/jpeg,image/webp" required>
+        <small>PNG, JPEG or WebP, at most 2 MiB; a square one looks best. Administrators can see it too.</small></label>
+      <div><button class="btn" type="submit">Upload picture</button>
+      {% if p.has_picture() %} <button class="btn danger" type="button" hx-post="/users/{{ uid }}/picture/remove" hx-target="#profile" hx-swap="outerHTML">Remove picture</button>{% endif %}</div>
+    </form>
+  </details>
+</section>

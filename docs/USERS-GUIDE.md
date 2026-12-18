@@ -411,10 +411,25 @@ starts turns green without reloading.
 ### 4.3 Your account
 
 **My account** (click your name) shows your level and whether you can
-create VMs, and changes your password. Changing it logs you out
-everywhere else.
+create VMs, your profile and notes, and changes your password. Changing
+it logs you out everywhere else.
 
 ![My account](images/account.png)
+
+- **Profile:** **Change the profile** sets your full name, an email
+  address and a few words about yourself, and uploads a picture (PNG,
+  JPEG or WebP, at most 2 MiB; a square one looks best). The picture also
+  shows beside your name at the top of every page. VMpire sends no mail
+  to the address: it is there for the administrators to reach you.
+- **Notes:** a text you share with VMpire's administrators. Both of you
+  can read and change it: ask for something, and find the answer there.
+  Below it is who changed it last, and when.
+- If someone else saved the notes while you were writing, your save is
+  refused rather than overwriting theirs: their text is shown, and yours
+  stays below it to copy from. The same goes for any other reason a save
+  fails.
+- Only you and the administrators see your profile and notes. The
+  activity log records that they changed, never what they say.
 
 ---
 
@@ -643,8 +658,14 @@ new ones:
 - Change a user's level, whether they can create VMs, or set a new
   password (**Set**) in their row. A new password ends that user's
   sessions.
-- **Remove** deletes an account. The last administrator cannot be
-  removed or made a user.
+- **Remove** deletes an account, with its profile and notes. The last
+  administrator cannot be removed or made a user.
+- **A user's name** opens their profile: their picture, name, email
+  address and description, which you can change for them, and the notes
+  you share with them ([section 4.3](#43-your-account)). Leave a user a
+  note there, such as which VMs are theirs; they answer in the same text.
+
+![A user's profile and notes](images/user-profile.png)
 
 ### 5.7 Groups
 
@@ -1999,6 +2020,10 @@ running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
   distribution's page. **Fill in** puts one into the form, and **Check for
   newer images** asks the distributions' servers for newer releases and
   builds. The Checksum field also takes a checksum file's address.
+- **Profiles and notes:** each user has a profile (picture, full name,
+  email, description) and notes shared with the administrators, both on
+  **My account**; administrators open them from the Users page
+  ([§4.3](#43-your-account), [§5.6](#56-users)).
 - **Installer ISOs:** administrators can have VMpire download an ISO on
   the host, from an address, with its checksum compared
   ([§5.1](#51-iso-images)). The ISO page lists the newest installers of

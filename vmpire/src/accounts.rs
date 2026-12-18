@@ -167,6 +167,16 @@ pub fn get_user(db: &Connection, username: &str) -> Result<User> {
     find(db, username)
 }
 
+pub fn get_user_by_id(db: &Connection, id: i64) -> Result<User> {
+    let u = db
+        .query_row("SELECT id, username, level, can_create, created_at FROM users WHERE id = ?1", params![id], row_user)
+        .optional()?;
+    match u {
+        Some(Some(u)) => Ok(u),
+        _ => bail!("no such user"),
+    }
+}
+
 pub fn remove_user(db: &Connection, username: &str) -> Result<()> {
     let u = find(db, username)?;
     if u.is_admin() && admins(db)? <= 1 {

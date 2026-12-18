@@ -1,0 +1,18 @@
+<section class="panel notes" id="{{ id }}">
+  <h2>{{ title }}</h2>
+  <p class="muted">{{ hint }}</p>
+  {% if let Some(e) = error %}<div class="notice error">{{ e }}</div>{% endif %}
+  {% if let Some(n) = notice %}<div class="notice ok">{{ n }}</div>{% endif %}
+  {% if can_edit %}
+  <form class="form" hx-post="{{ action }}" hx-target="#{{ id }}" hx-swap="outerHTML" hx-disabled-elt="find button">
+    <input type="hidden" name="rev" value="{{ notes.rev }}">
+    <textarea name="notes" rows="10" maxlength="20000" aria-label="{{ title }}">{{ notes.text }}</textarea>
+    <div><button class="btn primary" type="submit">Save notes</button> <small class="muted">{{ last }}</small></div>
+  </form>
+  {% if let Some(m) = mine %}<form class="form"><label>Your text, not saved: copy what you need into the notes above, and save again
+    <textarea rows="6" readonly>{{ m }}</textarea></label></form>{% endif %}
+  {% else %}
+  {% if notes.text.is_empty() %}<p class="empty">No notes yet.</p>{% else %}<div class="notes-text">{{ notes.text }}</div>{% endif %}
+  <small class="muted">{{ last }}</small>
+  {% endif %}
+</section>

@@ -10,5 +10,7 @@
       <dt>Account since</dt><dd>{{ since }}</dd>
     </dl>
   </section>
+  {{ profile|safe }}
+  {{ notes|safe }}
   <div id="pw">{{ pw|safe }}</div>
 {% endblock %}

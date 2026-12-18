@@ -12,6 +12,7 @@ pub mod helper;
 pub mod hv;
 pub mod images;
 pub mod isocatalog;
+pub mod profiles;
 pub mod service_user;
 pub mod spec;
 pub mod guest;

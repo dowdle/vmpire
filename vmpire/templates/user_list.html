@@ -6,7 +6,7 @@
   {% for u in users %}
     {% let me = u.id == me_id %}
     <tr>
-      <td><strong>{{ u.username }}</strong>{% if me %} <span class="muted">(you)</span>{% endif %}</td>
+      <td><a class="user" href="/users/{{ u.id }}/profile">{% if let Some(pic) = picture_of(u.id) %}<img class="avatar small" src="{{ pic }}" alt="">{% endif %}<strong>{{ u.username }}</strong></a>{% if me %} <span class="muted">(you)</span>{% endif %}</td>
       <td>
         {% if me %}{{ u.level.label() }}{% else %}
         <form class="mini" hx-post="/users/level" hx-target="#user-list" hx-trigger="change">

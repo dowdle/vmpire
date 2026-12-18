@@ -170,6 +170,29 @@ const SCHEMA: &[&str] = &[
     ALTER TABLE pools ADD COLUMN never_share INTEGER;",
     // version 13: pools whose VMs have no CD drive
     "ALTER TABLE pools ADD COLUMN no_cd INTEGER NOT NULL DEFAULT 0;",
+    // version 14: users' profiles and notes, and VMs' notes (notes_rev
+    // counts changes, so that a save over someone else's newer one is
+    // refused)
+    "CREATE TABLE profiles (
+        user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        full_name TEXT NOT NULL DEFAULT '',
+        email TEXT NOT NULL DEFAULT '',
+        about TEXT NOT NULL DEFAULT '',
+        picture BLOB,
+        picture_type TEXT,
+        picture_at INTEGER NOT NULL DEFAULT 0,
+        notes TEXT NOT NULL DEFAULT '',
+        notes_by TEXT NOT NULL DEFAULT '',
+        notes_at INTEGER NOT NULL DEFAULT 0,
+        notes_rev INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE vm_notes (
+        vm_uuid TEXT PRIMARY KEY,
+        notes TEXT NOT NULL DEFAULT '',
+        notes_by TEXT NOT NULL DEFAULT '',
+        notes_at INTEGER NOT NULL DEFAULT 0,
+        notes_rev INTEGER NOT NULL DEFAULT 0
+    );",
 ];
 
 /// Opens (creating if needed) the database and brings its schema up to date.

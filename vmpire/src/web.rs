@@ -88,6 +88,10 @@ pub fn router(state: S) -> Router {
         .route("/novnc/{*path}", get(novnc_file))
         .route("/users", get(users_page))
         .route("/users/{op}", post(users_op))
+        .route("/users/{id}/profile", get(user_page).post(user_profile_save))
+        .route("/users/{id}/picture", get(user_picture).post(user_picture_upload).layer(DefaultBodyLimit::max(crate::profiles::MAX_PICTURE + 65536)))
+        .route("/users/{id}/picture/remove", post(user_picture_remove))
+        .route("/users/{id}/notes", post(user_notes_save))
         .route("/groups", get(groups_page))
         .route("/groups/{op}", post(groups_op))
         .route("/account", get(account_page))
@@ -678,12 +682,19 @@ pub struct Chrome {
     pub admin: bool,
     pub may_create: bool,
     pub may_upload: bool,
+    /// The address of the user's picture, if they have one.
+    pub picture: Option<String>,
 }
 
 pub(crate) async fn chrome(st: &S, s: Session, nav: &'static str) -> Chrome {
     let hv = st.hv.clone();
     let host = blocking(move || hv.host_name()).await.unwrap_or_else(|_| "this host".into());
+    let picture = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::profiles::get(&db, s.user.id).ok().filter(|p| p.has_picture()).map(|p| format!("/users/{}/picture?v={}", s.user.id, p.picture_at))
+    };
     Chrome {
+        picture,
         admin: s.user.is_admin(),
         may_create: s.user.may_create(),
         may_upload: s.user.may_upload(),
@@ -3718,6 +3729,8 @@ struct UserList {
     users: Vec<User>,
     me_id: i64,
     levels: [Level; 2],
+    /// When each user's picture was set, for those with one.
+    pictures: std::collections::HashMap<i64, i64>,
     error: Option<String>,
     notice: Option<String>,
 }
@@ -3731,6 +3744,9 @@ struct UsersPage {
 }
 
 impl UserList {
+    fn picture_of(&self, id: &i64) -> Option<String> {
+        self.pictures.get(id).map(|t| format!("/users/{id}/picture?v={t}"))
+    }
     fn groups_of(&self, id: &i64) -> Vec<String> {
         self.groups.iter().find(|g| g.0 == *id).map(|g| g.1.clone()).unwrap_or_default()
     }
@@ -3759,7 +3775,8 @@ async fn user_list(st: &S, me_id: i64, notice: Option<String>, error: Option<Str
     }
     vms.sort_by(|a, b| a.2.to_lowercase().cmp(&b.2.to_lowercase()));
     let groups = users.iter().map(|u| (u.id, crate::groups::of_user(&db, u).unwrap_or_default())).collect();
-    UserList { vms, groups, users, me_id, levels: Level::ALL, error, notice }
+    let pictures = crate::profiles::pictures(&db).unwrap_or_default();
+    UserList { vms, groups, users, me_id, levels: Level::ALL, pictures, error, notice }
 }
 
 async fn users_page(State(st): State<S>, Auth(s): Auth) -> Response {
@@ -3956,12 +3973,223 @@ struct AccountPage {
     level: &'static str,
     since: String,
     pw: PasswordForm,
+    profile: ProfilePanel,
+    notes: NotesPanel,
 }
 
 async fn account_page(State(st): State<S>, Auth(s): Auth) -> Response {
     let (level, since) = (s.user.level.label(), s.user.created());
     let pw = PasswordForm { username: s.user.username.clone(), error: None, notice: None };
-    render(AccountPage { c: chrome(&st, s, "account").await, level, since, pw })
+    let profile = profile_panel(&st, &s.user, &s.user, None, None);
+    let notes = user_notes_panel(&st, &s.user, &s.user, None, None, None);
+    render(AccountPage { c: chrome(&st, s, "account").await, level, since, pw, profile, notes })
+}
+
+// ---- profiles and notes ----
+
+/// A user's profile, as they or an administrator see it.
+#[derive(Template)]
+#[template(path = "profile_panel.html")]
+struct ProfilePanel {
+    uid: i64,
+    username: String,
+    initial: String,
+    /// The viewer's own profile.
+    own: bool,
+    p: crate::profiles::Profile,
+    error: Option<String>,
+    notice: Option<String>,
+}
+
+fn profile_panel(st: &S, viewer: &User, of: &User, notice: Option<String>, error: Option<String>) -> ProfilePanel {
+    let p = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::profiles::get(&db, of.id).unwrap_or_default()
+    };
+    ProfilePanel {
+        uid: of.id,
+        username: of.username.clone(),
+        initial: of.username.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default(),
+        own: viewer.id == of.id,
+        p,
+        error,
+        notice,
+    }
+}
+
+/// Notes kept by two sides: a user and the administrators, or a VM's
+/// managers (and read by those who use it).
+#[derive(Template)]
+#[template(path = "notes_panel.html")]
+struct NotesPanel {
+    id: &'static str,
+    title: &'static str,
+    hint: String,
+    action: String,
+    can_edit: bool,
+    notes: crate::profiles::Notes,
+    last: String,
+    /// What was typed but not saved, because the notes changed meanwhile.
+    mine: Option<String>,
+    error: Option<String>,
+    notice: Option<String>,
+}
+
+fn last_change(n: &crate::profiles::Notes) -> String {
+    if n.at == 0 { "Not saved yet.".into() } else { format!("Last changed by {} on {}.", n.by, n.when()) }
+}
+
+fn user_notes_panel(st: &S, viewer: &User, of: &User, mine: Option<String>, notice: Option<String>, error: Option<String>) -> NotesPanel {
+    let notes = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::profiles::notes(&db, &crate::profiles::Of::User(of.id)).unwrap_or_default()
+    };
+    let hint = if viewer.id == of.id {
+        "Notes between you and VMpire's administrators: both can read and change them. Add to them rather than rewrite what the other wrote.".to_string()
+    } else {
+        format!("Notes between {} and the administrators: both can read and change them.", of.username)
+    };
+    NotesPanel { id: "notes", title: "Notes", hint, action: format!("/users/{}/notes", of.id), can_edit: true, last: last_change(&notes), notes, mine, error, notice }
+}
+
+/// The user a profile request is about, if the viewer may see and change
+/// it: their own, or anyone's for administrators.
+fn profile_user(st: &S, viewer: &User, id: i64) -> Option<User> {
+    if viewer.id != id && !viewer.is_admin() {
+        return None;
+    }
+    let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+    accounts::get_user_by_id(&db, id).ok()
+}
+
+#[derive(Template)]
+#[template(path = "user_page.html")]
+struct UserPage {
+    c: Chrome,
+    username: String,
+    profile: ProfilePanel,
+    notes: NotesPanel,
+}
+
+async fn user_page(State(st): State<S>, Auth(s): Auth, Path(id): Path<i64>) -> Response {
+    if s.user.id == id {
+        return Redirect::to("/account").into_response();
+    }
+    let Some(of) = profile_user(&st, &s.user, id) else { return denied() };
+    let profile = profile_panel(&st, &s.user, &of, None, None);
+    let notes = user_notes_panel(&st, &s.user, &of, None, None, None);
+    render(UserPage { c: chrome(&st, s, "users").await, username: of.username.clone(), profile, notes })
+}
+
+#[derive(Deserialize)]
+struct ProfileInput {
+    full_name: String,
+    email: String,
+    about: String,
+}
+
+async fn user_profile_save(State(st): State<S>, Auth(s): Auth, Path(id): Path<i64>, Form(f): Form<ProfileInput>) -> Response {
+    let Some(of) = profile_user(&st, &s.user, id) else { return denied() };
+    let act = Act::new(&st, &s, "account", "Change profile", &of.username);
+    let r = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::profiles::set_details(&db, of.id, &f.full_name, &f.email, &f.about)
+    };
+    let r = r.map(|()| "Saved the profile.".to_string()).map_err(|e| format!("{e:#}"));
+    act.end(&r);
+    match r {
+        Ok(m) => render(profile_panel(&st, &s.user, &of, Some(m), None)),
+        Err(e) => render(profile_panel(&st, &s.user, &of, None, Some(e))),
+    }
+}
+
+async fn user_picture_upload(State(st): State<S>, Auth(s): Auth, Path(id): Path<i64>, mut mp: Multipart) -> Response {
+    let Some(of) = profile_user(&st, &s.user, id) else { return denied() };
+    let act = Act::new(&st, &s, "account", "Change picture", &of.username);
+    let r: anyhow::Result<String> = async {
+        while let Some(mut field) = mp.next_field().await? {
+            if field.name() != Some("picture") {
+                continue;
+            }
+            let mut bytes = Vec::new();
+            while let Some(chunk) = field.chunk().await? {
+                bytes.extend_from_slice(&chunk);
+                if bytes.len() > crate::profiles::MAX_PICTURE {
+                    anyhow::bail!("the picture can be at most 2 MiB");
+                }
+            }
+            let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+            crate::profiles::set_picture(&db, of.id, &bytes, crate::db::now())?;
+            return Ok("Saved the picture.".to_string());
+        }
+        anyhow::bail!("choose a picture")
+    }
+    .await;
+    let r = r.map_err(|e| format!("{e:#}"));
+    act.end(&r);
+    match r {
+        Ok(m) => render(profile_panel(&st, &s.user, &of, Some(m), None)),
+        Err(e) => render(profile_panel(&st, &s.user, &of, None, Some(e))),
+    }
+}
+
+async fn user_picture_remove(State(st): State<S>, Auth(s): Auth, Path(id): Path<i64>) -> Response {
+    let Some(of) = profile_user(&st, &s.user, id) else { return denied() };
+    let act = Act::new(&st, &s, "account", "Remove picture", &of.username);
+    let r = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::profiles::remove_picture(&db, of.id)
+    };
+    let r = r.map(|()| "Removed the picture.".to_string()).map_err(|e| format!("{e:#}"));
+    act.end(&r);
+    match r {
+        Ok(m) => render(profile_panel(&st, &s.user, &of, Some(m), None)),
+        Err(e) => render(profile_panel(&st, &s.user, &of, None, Some(e))),
+    }
+}
+
+/// A user's picture, for them and administrators.
+async fn user_picture(State(st): State<S>, Auth(s): Auth, Path(id): Path<i64>) -> Response {
+    if s.user.id != id && !s.user.is_admin() {
+        return denied();
+    }
+    let pic = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::profiles::picture(&db, id)
+    };
+    match pic {
+        Ok(Some((bytes, kind))) => (
+            [
+                (header::CONTENT_TYPE, kind),
+                (header::CACHE_CONTROL, "private, max-age=31536000".to_string()),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+            ],
+            bytes,
+        )
+            .into_response(),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct NotesInput {
+    notes: String,
+    rev: i64,
+}
+
+async fn user_notes_save(State(st): State<S>, Auth(s): Auth, Path(id): Path<i64>, Form(f): Form<NotesInput>) -> Response {
+    let Some(of) = profile_user(&st, &s.user, id) else { return denied() };
+    let act = Act::new(&st, &s, "account", "Change notes", &of.username);
+    let r = {
+        let mut db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::profiles::save_notes(&mut db, &crate::profiles::Of::User(of.id), &f.notes, f.rev, &s.user.username, crate::db::now())
+    };
+    let r = r.map(|_| "Saved the notes.".to_string()).map_err(|e| format!("{e:#}"));
+    act.end(&r);
+    match r {
+        Ok(m) => render(user_notes_panel(&st, &s.user, &of, None, Some(m), None)),
+        Err(e) => render(user_notes_panel(&st, &s.user, &of, Some(f.notes), None, Some(e))),
+    }
 }
 
 #[derive(Deserialize)]
