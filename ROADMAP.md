@@ -442,7 +442,7 @@ those who do not use it; pools shared by a group stay as they are.
    - This needs a VMpire account to name the host account it belongs to,
      which part 5 uses too.
 
-5. **Host logins.** People log in to VMpire with the account they have on
+5. **Host logins** (done). People log in to VMpire with the account they have on
    the host, whatever it comes from: Active Directory or FreeIPA (through
    SSSD, as set up by `realm join`), LDAP, or the host itself. VMpire asks
    the host's login system (PAM) and knows nothing of directories.
@@ -464,12 +464,12 @@ those who do not use it; pools shared by a group stay as they are.
    - **The limit on failed logins** (0.7.1) holds for these too, and is
      set below the directory's own, so that nobody can lock others out
      of their directory accounts through VMpire.
-   - **To settle first:** checking passwords without giving the web
-     service more rights (a small separate service, like the helper, if
-     it must); SELinux; names with a domain (`user@example.org`) and with
-     several domains; and a test with a real Active Directory.
+   - A small separate service, `vmpire-login`, asks PAM, so that the web
+     service needs no more rights. Tried with SELinux enforcing, names with
+     a domain, and a Samba Active Directory domain; not yet with
+     Microsoft's own.
 
-The guide's classroom example then shows all of it together: a course
+The guide's chapter on this then shows all of it together: a course
 server that students reach with SSH, and from there their own VMs.
 
 ## Stage 8: snapshots and backups

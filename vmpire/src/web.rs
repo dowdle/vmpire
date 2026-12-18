@@ -45,6 +45,8 @@ pub struct AppState {
     pub guard: crate::guard::Guard,
     /// Lists of people that were previewed.
     pub lists: crate::roster::Waiting,
+    /// Logins with the host's passwords.
+    pub host: crate::host::HostLogins,
     /// How long the activity log goes back.
     pub log_days: u32,
     /// Where monthly reports are mailed, if anywhere.
@@ -624,48 +626,87 @@ struct LoginForm {
     password: String,
 }
 
-async fn login(State(st): State<S>, ConnectInfo(addr): ConnectInfo<SocketAddr>, jar: CookieJar, Form(f): Form<LoginForm>) -> Response {
-    let r = blocking({
-        let st = st.clone();
-        move || {
-            let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
-            let name = f.username.trim();
-            let from = peer(Some(&ConnectInfo(addr)));
-            // (refused: the password is not even looked at)
-            let tried = st.guard.begin(name, &from);
-            let r = match &tried {
-                Ok(_) => accounts::login(&db, name, &f.password),
-                Err(_) => Ok(None),
-            };
-            if let (Ok(Some(token)), Ok(a)) = (&r, &tried) {
-                st.guard.succeeded(a);
-                let _ = accounts::touch(&db, token, &from);
+/// How a login ended.
+enum Entry {
+    In(String),
+    No(String),
+    TooMany(crate::guard::Refused),
+}
+
+/// Checks a login and logs it. Takes as long as the host takes, for an
+/// account that logs in with the host's password; the database is not
+/// locked meanwhile.
+fn enter(st: &S, typed: &str, password: &str, from: &str) -> anyhow::Result<Entry> {
+    let typed = typed.trim();
+    let db = || st.db.lock().unwrap_or_else(|p| p.into_inner());
+    let known = accounts::who(&db(), typed);
+    let host = known.as_ref().filter(|u| u.host);
+    let write = |ok: bool, detail: &str| {
+        let e = log::Entry {
+            user: known.as_ref().map(|u| u.username.clone()).unwrap_or_else(|| log::UNKNOWN.into()),
+            address: from.into(),
+            kind: "login".into(),
+            what: "Log in".into(),
+            ok,
+            detail: detail.into(),
+            ..Default::default()
+        };
+        log::write(&db(), &e, log::to_stderr);
+    };
+    // (counted by the account's name, however it was typed)
+    let name = known.as_ref().map_or(typed, |u| &u.username);
+    let tried = if host.is_some() { st.guard.begin_host(name, from) } else { st.guard.begin(name, from) };
+    let tried = match tried {
+        Ok(a) => a,
+        // (refused: the password is not even looked at)
+        Err(no) => {
+            if no.first {
+                write(false, "refused: too many failed logins");
             }
-            if tried.as_ref().is_err_and(|no| !no.first) {
-                return Ok((None, tried.err()));
-            }
-            let known = accounts::get_user(&db, name).ok();
-            let mut e = log::Entry {
-                user: known.map(|u| u.username).unwrap_or_else(|| log::UNKNOWN.into()),
-                address: from,
-                kind: "login".into(),
-                what: "Log in".into(),
-                ok: matches!(r, Ok(Some(_))),
-                ..Default::default()
-            };
-            match &r {
-                Ok(Some(_)) => {}
-                Ok(None) if tried.is_err() => e.detail = "refused: too many failed logins".into(),
-                Ok(None) => e.detail = "wrong user name or password".into(),
-                Err(x) => e.detail = format!("{x:#}"),
-            }
-            log::write(&db, &e, log::to_stderr);
-            r.map(|token| (token, tried.err()))
+            return Ok(Entry::TooMany(no));
         }
-    })
-    .await;
+    };
+    let token = match host {
+        None => accounts::login(&db(), name, password)?,
+        Some(u) => {
+            let a = st.host.ask(&u.username, password, from);
+            match &a {
+                // (unless the account was changed or removed meanwhile)
+                crate::host::Answer::Yes => {
+                    let db = db();
+                    match accounts::get_user_by_id(&db, u.id) {
+                        Ok(now) if now.host => Some(accounts::start_session(&db, u.id)?),
+                        _ => None,
+                    }
+                }
+                crate::host::Answer::Wrong => None,
+                a => {
+                    // (only a wrong password is a guess)
+                    st.guard.undo(&tried);
+                    write(false, &match a {
+                        crate::host::Answer::Failed(e) => format!("the host's login system: {e}"),
+                        crate::host::Answer::Expired => "the host's password has expired".into(),
+                        _ => "the host does not let this account log in".into(),
+                    });
+                    return Ok(Entry::No(a.message().into()));
+                }
+            }
+        }
+    };
+    let Some(token) = token else {
+        write(false, "wrong user name or password");
+        return Ok(Entry::No("Wrong user name or password.".into()));
+    };
+    st.guard.succeeded(&tried);
+    let _ = accounts::touch(&db(), &token, from);
+    write(true, if host.is_some() { "with the host's password" } else { "" });
+    Ok(Entry::In(token))
+}
+
+async fn login(State(st): State<S>, ConnectInfo(addr): ConnectInfo<SocketAddr>, jar: CookieJar, Form(f): Form<LoginForm>) -> Response {
+    let r = blocking(move || enter(&st, &f.username, &f.password, &peer(Some(&ConnectInfo(addr))))).await;
     match r {
-        Ok((Some(token), _)) => {
+        Ok(Entry::In(token)) => {
             let c = Cookie::build((COOKIE, token))
                 .path("/")
                 .secure(true)
@@ -674,12 +715,12 @@ async fn login(State(st): State<S>, ConnectInfo(addr): ConnectInfo<SocketAddr>, 
                 .build();
             (jar.add(c), Redirect::to("/")).into_response()
         }
-        Ok((None, Some(no))) => {
+        Ok(Entry::TooMany(no)) => {
             (StatusCode::TOO_MANY_REQUESTS, render(LoginPage { error: Some(no.message()) })).into_response()
         }
-        Ok((None, None)) => {
+        Ok(Entry::No(why)) => {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            render(LoginPage { error: Some("Wrong user name or password.".into()) })
+            render(LoginPage { error: Some(why) })
         }
         Err(e) => render(LoginPage { error: Some(format!("Cannot log in: {e}")) }),
     }
@@ -3782,7 +3823,7 @@ async fn pool_op(
 
 // ---- people from a list ----
 
-use crate::roster::{self, Passwords, Wish};
+use crate::roster::{self, Passwords, Web, Wish};
 
 #[derive(Template)]
 #[template(path = "pool_people.html")]
@@ -3809,6 +3850,7 @@ struct PeopleDone {
 struct PeopleBody {
     pool: String,
     guest_user: Option<String>,
+    host_on: bool,
     wish: Wish,
     preview: Option<Preview>,
     done: Option<PeopleDone>,
@@ -3825,7 +3867,11 @@ impl PeopleBody {
     }
 }
 
-const FIRST_WISH: Wish = Wish { passwords: Passwords::New, web: false, start: false };
+const FIRST_WISH: Wish = Wish { passwords: Passwords::New, web: Web::Nothing, start: false };
+
+fn first_wish(st: &S) -> Wish {
+    Wish { web: if st.host.on { Web::Host } else { Web::Nothing }, ..FIRST_WISH }
+}
 
 /// The pool, if a list can be used for it.
 fn people_pool(st: &S, name: &str) -> anyhow::Result<crate::pools::Pool> {
@@ -3856,6 +3902,18 @@ fn people_plan(st: &S, p: &crate::pools::Pool, list: &roster::List, wish: Wish) 
         f.places = crate::pools::places(&db, p.id)?;
         f.accounts = accounts::list_users(&db)?.into_iter().map(|u| (u.username.to_lowercase(), roster::Account { admin: u.is_admin(), name: u.username })).collect();
     }
+    if wish.web == Web::Host {
+        // (a directory may be slow, or far away: not for longer than this)
+        let begun = std::time::Instant::now();
+        for r in &list.rows {
+            if begun.elapsed() > std::time::Duration::from_secs(20) {
+                break;
+            }
+            if accounts::valid_username(&r.username) && crate::host::uid(&r.username).is_none() {
+                f.strangers.insert(r.username.to_lowercase());
+            }
+        }
+    }
     let mut plan = roster::plan(p, list, &f, wish.passwords);
     if plan.resets() > 0 && let Some(why) = st.helper.missing() {
         plan.problems.push(format!("the starting passwords cannot be put in: {why}"));
@@ -3868,7 +3926,7 @@ fn people_body(st: &S, name: &str, wish: Wish) -> PeopleBody {
         Ok(p) => (pool_guest_user(st, &p), None),
         Err(e) => (None, Some(format!("{e:#}"))),
     };
-    PeopleBody { pool: name.into(), guest_user, wish, preview: None, done: None, notice: None, error }
+    PeopleBody { host_on: st.host.on, pool: name.into(), guest_user, wish, preview: None, done: None, notice: None, error }
 }
 
 async fn pool_people_page(State(st): State<S>, Auth(s): Auth, Path(name): Path<String>) -> Response {
@@ -3883,7 +3941,7 @@ async fn pool_people_page(State(st): State<S>, Auth(s): Auth, Path(name): Path<S
         Ok(p) => p.name,
         Err(e) => return (StatusCode::NOT_FOUND, format!("{e:#}")).into_response(),
     };
-    let body = people_body(&st, &name, FIRST_WISH);
+    let body = people_body(&st, &name, first_wish(&st));
     render(PeoplePage { c: chrome(&st, s, "pools").await, pool: name, body })
 }
 
@@ -3892,7 +3950,7 @@ async fn pool_people(State(st): State<S>, Auth(s): Auth, Path(name): Path<String
     if !s.user.is_admin() {
         return denied();
     }
-    let mut wish = FIRST_WISH;
+    let mut wish = first_wish(&st);
     let read: anyhow::Result<Vec<u8>> = async {
         let mut bytes = Vec::new();
         while let Some(mut field) = mp.next_field().await? {
@@ -3906,7 +3964,7 @@ async fn pool_people(State(st): State<S>, Auth(s): Auth, Path(name): Path<String
                     }
                 }
                 "passwords" => wish.passwords = Passwords::parse(&field.text().await?).ok_or_else(|| anyhow::anyhow!("choose whose starting passwords to put in"))?,
-                "web" => wish.web = field.text().await? == "yes",
+                "web" => wish.web = Web::parse(&field.text().await?).filter(|w| *w != Web::Host || st.host.on).ok_or_else(|| anyhow::anyhow!("choose how new accounts log in"))?,
                 "start" => wish.start = field.text().await? == "yes",
                 _ => {}
             }
@@ -3967,7 +4025,7 @@ async fn pool_people_apply(State(st): State<S>, Auth(s): Auth, Path(name): Path<
     }
     let token = f.get("token").cloned().unwrap_or_default();
     let Some(held) = st.lists.take(s.user.id, &name, &token) else {
-        let mut b = people_body(&st, &name, FIRST_WISH);
+        let mut b = people_body(&st, &name, first_wish(&st));
         b.error = Some("That list is no longer here: choose the file again. Nothing was changed.".into());
         return render(b);
     };
@@ -3987,7 +4045,7 @@ async fn pool_people_apply(State(st): State<S>, Auth(s): Auth, Path(name): Path<
             return Ok(Err(Preview { plan, ignored, token }));
         }
         // (hashing takes a while: before the database is locked)
-        let webs: Vec<(String, String)> = if wish.web {
+        let webs: Vec<(String, String)> = if wish.web == Web::Random {
             let without = {
                 let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
                 let ids = accounts::without_password(&db)?;
@@ -4000,7 +4058,7 @@ async fn pool_people_apply(State(st): State<S>, Auth(s): Auth, Path(name): Path<
         let hashes = webs.iter().map(|(n, p)| Ok((n.clone(), accounts::hash_password(p)?))).collect::<anyhow::Result<std::collections::HashMap<_, _>>>()?;
         {
             let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
-            roster::apply(&db, &p, &plan, &hashes)?;
+            roster::apply(&db, &p, &plan, &hashes, wish.web == Web::Host)?;
         }
         let work: Vec<(u32, Option<Secret>)> = plan
             .lines
@@ -4354,6 +4412,8 @@ struct UserList {
     pictures: std::collections::HashMap<i64, i64>,
     /// Who cannot log in, having no password yet.
     without: Vec<i64>,
+    /// Accounts can log in with the host's passwords.
+    host_on: bool,
     error: Option<String>,
     notice: Option<String>,
 }
@@ -4364,6 +4424,7 @@ struct UsersPage {
     c: Chrome,
     list: UserList,
     levels: [Level; 2],
+    host_on: bool,
 }
 
 impl UserList {
@@ -4400,7 +4461,7 @@ async fn user_list(st: &S, me_id: i64, notice: Option<String>, error: Option<Str
     let groups = users.iter().map(|u| (u.id, crate::groups::of_user(&db, u).unwrap_or_default())).collect();
     let pictures = crate::profiles::pictures(&db).unwrap_or_default();
     let without = accounts::without_password(&db).unwrap_or_default();
-    UserList { without, vms, groups, users, me_id, levels: Level::ALL, pictures, error, notice }
+    UserList { host_on: st.host.on, without, vms, groups, users, me_id, levels: Level::ALL, pictures, error, notice }
 }
 
 async fn users_page(State(st): State<S>, Auth(s): Auth) -> Response {
@@ -4408,7 +4469,12 @@ async fn users_page(State(st): State<S>, Auth(s): Auth) -> Response {
         return denied();
     }
     let list = user_list(&st, s.user.id, None, None).await;
-    render(UsersPage { c: chrome(&st, s, "users").await, list, levels: Level::ALL })
+    render(UsersPage { host_on: st.host.on, c: chrome(&st, s, "users").await, list, levels: Level::ALL })
+}
+
+/// What to add if the host has no such user.
+fn stranger(name: &str) -> String {
+    if crate::host::uid(name).is_some() { String::new() } else { format!(" But the host knows no user {name} now: names must be as whoami shows them there.") }
 }
 
 async fn users_op(
@@ -4427,6 +4493,7 @@ async fn users_op(
         "level" => "Change level",
         "can-create" => "Change right to create VMs",
         "passwd" => "Set password",
+        "host-login" => "Change how a user logs in",
         "remove" => "Remove user",
         _ => "Change user",
     };
@@ -4441,8 +4508,16 @@ async fn users_op(
                 let can_create = get("can_create") == "yes";
                 // (the password is taken as typed: spaces count)
                 let password = f.get("password").cloned().unwrap_or_default();
-                accounts::add_user(&db, &name, &password, level, can_create)?;
-                Ok(format!("Added {} {name}.", level.label().to_lowercase()))
+                if get("host") != "yes" {
+                    accounts::add_user(&db, &name, &password, level, can_create)?;
+                    return Ok(format!("Added {} {name}.", level.label().to_lowercase()));
+                }
+                if !st2.host.on {
+                    anyhow::bail!("host logins are turned off");
+                }
+                accounts::add_host_user(&db, &name, level, can_create)?;
+                drop(db);
+                Ok(format!("Added {} {name}, who logs in with the host's password.{}", level.label().to_lowercase(), stranger(&name)))
             }
             "level" => {
                 if me {
@@ -4468,6 +4543,19 @@ async fn users_op(
                 accounts::set_password(&db, &name, &password)?;
                 st2.guard.forget(&name);
                 Ok(format!("Set a new password for {name}; their sessions have ended."))
+            }
+            "host-login" => {
+                if me {
+                    anyhow::bail!("you cannot change how you log in yourself");
+                }
+                let on = get("on") == "yes";
+                if on && !st2.host.on {
+                    anyhow::bail!("host logins are turned off");
+                }
+                accounts::set_host_login(&db, &name, on)?;
+                st2.guard.forget(&name);
+                drop(db);
+                Ok(if on { format!("{name} logs in with the host's password from now on.{}", stranger(&name)) } else { format!("{name} no longer logs in with the host's password. Set a VMpire password for them below.") })
             }
             "remove" => {
                 if me {
@@ -4587,6 +4675,8 @@ async fn groups_op(
 #[template(path = "password_form.html")]
 struct PasswordForm {
     username: String,
+    /// They log in with the host's password, which is not changed here.
+    host: bool,
     error: Option<String>,
     notice: Option<String>,
 }
@@ -4604,7 +4694,7 @@ struct AccountPage {
 
 async fn account_page(State(st): State<S>, Auth(s): Auth) -> Response {
     let (level, since) = (s.user.level.label(), s.user.created());
-    let pw = PasswordForm { username: s.user.username.clone(), error: None, notice: None };
+    let pw = PasswordForm { username: s.user.username.clone(), host: s.user.host, error: None, notice: None };
     let profile = profile_panel(&st, &s.user, &s.user, None, None);
     let notes = user_notes_panel(&st, &s.user, &s.user, None, None, None);
     render(AccountPage { c: chrome(&st, s, "account").await, level, since, pw, profile, notes })
@@ -4862,8 +4952,9 @@ struct PasswordInput {
 async fn account_password(State(st): State<S>, Auth(s): Auth, jar: CookieJar, Form(f): Form<PasswordInput>) -> Response {
     let username = s.user.username.clone();
     let act = Act::new(&st, &s, "account", "Change own password", &username);
+    let host = s.user.host;
     if f.new != f.again {
-        return render(PasswordForm { username, error: Some("The new passwords do not match.".into()), notice: None });
+        return render(PasswordForm { username, host, error: Some("The new passwords do not match.".into()), notice: None });
     }
     let token = jar.get(COOKIE).map(|c| c.value().to_string()).unwrap_or_default();
     let st2 = st.clone();
@@ -4880,10 +4971,10 @@ async fn account_password(State(st): State<S>, Auth(s): Auth, jar: CookieJar, Fo
     .await;
     act.end(&r.as_ref().map(|_| String::new()));
     match r {
-        Ok(()) => render(PasswordForm { username, error: None, notice: Some("Your password is changed.".into()) }),
+        Ok(()) => render(PasswordForm { username, host, error: None, notice: Some("Your password is changed.".into()) }),
         Err(e) => {
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-            render(PasswordForm { username, error: Some(format!("{e:#}.")), notice: None })
+            render(PasswordForm { username, host, error: Some(format!("{e:#}.")), notice: None })
         }
     }
 }
@@ -5039,14 +5130,14 @@ mod tests {
             live: Default::default(),
             metrics: Default::default(),
             people: Default::default(),
-            guard: Default::default(), lists: Default::default(),
+            guard: Default::default(), lists: Default::default(), host: crate::host::HostLogins { on: false, socket: "/nonexistent".into() },
             log_days: 90,
             post: None,
             helper: crate::helper::Helper { socket: PathBuf::new() },
             state_dir: PathBuf::new(),
             logos_dir: PathBuf::new(),
         });
-        let user = User { id: 1, username: "bob".into(), level: Level::User, can_create: false, created_at: 0 };
+        let user = User { id: 1, username: "bob".into(), level: Level::User, can_create: false, created_at: 0, host: false };
         let s = Session { user, csrf: String::new(), address: "192.0.2.7".into() };
         let open = |vm: &str| connected(&st, Act::new(&st, &s, "connection", "Open desktop", vm).vm(vm), "Close desktop");
         let log = || log::find(&st.db.lock().unwrap(), &Default::default(), 10).unwrap().iter().map(|e| format!("{} {}", e.what, e.object)).collect::<Vec<_>>();

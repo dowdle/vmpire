@@ -1,0 +1,38 @@
+[Unit]
+Description=VMpire's host logins (asks PAM about a password)
+Documentation=file:///usr/share/doc/vmpire/INSTALL.md
+CollectMode=inactive-or-failed
+
+# One is started for each question of the web service, and ends with its
+# answer. It does nothing unless host_logins is set in vmpire.conf. It runs
+# as root, as PAM's modules expect of a program that checks passwords.
+[Service]
+Type=exec
+ExecStart=/usr/libexec/vmpire-login
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+SyslogIdentifier=vmpire-login
+RuntimeMaxSec=90
+UMask=0077
+
+NoNewPrivileges=yes
+# Read /etc/shadow, keep count of failures (pam_faillock), tell the audit log.
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE CAP_CHOWN CAP_FOWNER CAP_SETUID CAP_SETGID CAP_AUDIT_WRITE
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service

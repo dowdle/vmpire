@@ -11,11 +11,17 @@ use vmpire::log;
 
 const USAGE: &str = "usage: vmpire-admin [--config FILE] COMMAND
 commands:
-  add NAME [--user] [--can-create]
+  add NAME [--user] [--can-create] [--host]
                        create an account (asks for a password): an
                        administrator, or with --user an ordinary user
-                       (--can-create: one who may create VMs)
+                       (--can-create: one who may create VMs; --host: one
+                       who logs in with their password on this host)
   passwd NAME          set a new password (ends that user's sessions)
+  host-login NAME yes|no
+                       have a user log in with their password on this host,
+                       or with one of VMpire's (set it with passwd)
+  test-login NAME      ask for a password and tell whether this host takes
+                       it for VMpire; changes nothing
   level NAME admin|user
                        change an account's level
   can-create NAME yes|no
@@ -34,7 +40,7 @@ commands:
                        that is mounted already); needs root
   --help, --version    show this, or the version
 The password is read from the terminal, or from standard input if it is not one.
-The last administrator cannot be removed or made a user.";
+The last administrator with a VMpire password cannot be removed or made a user.";
 
 fn main() {
     if let Err(e) = run() {
@@ -82,6 +88,9 @@ fn run() -> Result<()> {
     // as root: work as vmpired's user, so the database stays the service's
     vmpire::service_user::become_service_user()?;
     let db = vmpire::db::open(&config.database())?;
+    if let ["test-login", name] = words.as_slice() {
+        return test_login(&db, &config, name);
+    }
     let r = command(&db, &words);
     // (what only looks is not logged)
     if let Some((kind, what, object)) = change(&words) {
@@ -111,6 +120,7 @@ fn change(words: &[&str]) -> Option<(&'static str, &'static str, String)> {
         ["level", name, _] => ("account", "Change level", name),
         ["can-create", name, _] => ("account", "Change right to create VMs", name),
         ["passwd", name] => ("account", "Set password", name),
+        ["host-login", name, _] => ("account", "Change how a user logs in", name),
         ["remove", name] => ("account", "Remove user", name),
         ["group", "add", name] => ("group", "Add group", name),
         ["group", "remove", name] => ("group", "Remove group", name),
@@ -127,10 +137,12 @@ fn command(db: &Connection, words: &[&str]) -> Result<String> {
         ["add", name, flags @ ..] => {
             let mut level = Level::Admin;
             let mut can_create = false;
+            let mut host = false;
             for f in flags {
                 match *f {
                     "--user" => level = Level::User,
                     "--can-create" => can_create = true,
+                    "--host" => host = true,
                     _ => {
                         eprintln!("{USAGE}");
                         std::process::exit(2);
@@ -139,6 +151,10 @@ fn command(db: &Connection, words: &[&str]) -> Result<String> {
             }
             if !accounts::valid_username(name) {
                 bail!("user names may use letters, digits and . _ - @ (up to 64)");
+            }
+            if host {
+                accounts::add_host_user(db, name, level, can_create)?;
+                return Ok(format!("added {} {name}, who logs in with the password of this host's user {name}{}", level.label().to_lowercase(), stranger(name)));
             }
             let p = new_password()?;
             accounts::add_user(db, name, &p, level, can_create)?;
@@ -157,6 +173,10 @@ fn command(db: &Connection, words: &[&str]) -> Result<String> {
             } else {
                 format!("{name} {} create VMs", if u.can_create { "may" } else { "may not" })
             });
+        }
+        ["host-login", name, yn @ ("yes" | "no")] => {
+            accounts::set_host_login(db, name, *yn == "yes")?;
+            return Ok(if *yn == "yes" { format!("{name} logs in with the password of this host's user {name}{}", stranger(name)) } else { format!("{name} no longer logs in with this host's password; set one: vmpire-admin passwd {name}") });
         }
         ["passwd", name] => {
             let p = new_password()?;
@@ -208,10 +228,12 @@ fn command(db: &Connection, words: &[&str]) -> Result<String> {
         ["list"] => {
             let users = accounts::list_users(db)?;
             let w = users.iter().map(|u| u.username.len()).max().unwrap_or(4).max(4);
-            println!("{:w$}  {:6}  {:10}  CREATED", "NAME", "LEVEL", "CREATE VMS");
+            println!("{:w$}  {:6}  {:10}  {:10}  LOGIN", "NAME", "LEVEL", "CREATE VMS", "CREATED");
+            let without = accounts::without_password(db)?;
             for u in users {
                 let create = if u.may_create() { "yes" } else { "no" };
-                println!("{:w$}  {:6}  {:10}  {}", u.username, u.level.as_str(), create, u.created());
+                let login = if u.host { "host" } else if without.contains(&u.id) { "none yet" } else { "VMpire" };
+                println!("{:w$}  {:6}  {:10}  {:10}  {login}", u.username, u.level.as_str(), create, u.created());
             }
         }
         _ => {
@@ -222,11 +244,45 @@ fn command(db: &Connection, words: &[&str]) -> Result<String> {
     Ok(String::new())
 }
 
+/// What to add if this host has no such user.
+fn stranger(name: &str) -> &'static str {
+    if vmpire::host::uid(name).is_some() { "" } else { "\n(this host knows no such user now: names must be as whoami shows them)" }
+}
+
+/// Asks the host as the web service does, step by step.
+fn test_login(db: &Connection, config: &Config, name: &str) -> Result<()> {
+    use vmpire::host::{Answer, HostLogins};
+    let Some(service) = &config.host_logins else { bail!("host logins are turned off: set host_logins in vmpire.conf") };
+    println!("PAM service: {service}");
+    match vmpire::host::uid(name) {
+        Some(n) => println!("user on this host: {name}, number {n}"),
+        None => println!("user on this host: none called {name}; names must be as whoami shows them"),
+    }
+    match accounts::who(db, name) {
+        Some(u) if u.host => println!("VMpire account: {}, logs in with the host's password", u.username),
+        Some(u) => println!("VMpire account: {}, logs in with a VMpire password (change it: vmpire-admin host-login {} yes)", u.username, u.username),
+        None => println!("VMpire account: none yet (make one: vmpire-admin add {name} --user --host)"),
+    }
+    let p = if std::io::stdin().is_terminal() { read_hidden("Password on this host: ")? } else { read_line()? };
+    match (HostLogins { on: true, socket: config.login_socket.clone() }).ask(name, &p, "localhost") {
+        Answer::Yes => println!("The host takes this password."),
+        Answer::Wrong => bail!("the host says: wrong user name or password"),
+        Answer::Refused => bail!("the password is right, but the host does not let this account in for {service}; see: journalctl -t vmpire-login"),
+        Answer::Expired => bail!("the password is right, but has expired"),
+        Answer::Failed(e) => bail!("no answer: {e}"),
+    }
+    Ok(())
+}
+
+fn read_line() -> Result<String> {
+    let mut line = String::new();
+    std::io::stdin().lock().read_line(&mut line)?;
+    Ok(line.trim_end_matches(['\n', '\r']).to_string())
+}
+
 fn new_password() -> Result<String> {
     if !std::io::stdin().is_terminal() {
-        let mut line = String::new();
-        std::io::stdin().lock().read_line(&mut line)?;
-        return Ok(line.trim_end_matches(['\n', '\r']).to_string());
+        return read_line();
     }
     let a = read_hidden("New password: ")?;
     let b = read_hidden("Again: ")?;

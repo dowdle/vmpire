@@ -1,0 +1,14 @@
+[Unit]
+Description=VMpire's host logins (asks PAM about passwords)
+
+[Socket]
+ListenStream=/run/vmpire-login.sock
+SocketUser=root
+SocketGroup=vmpire
+SocketMode=0660
+Accept=yes
+MaxConnections=32
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

@@ -3,7 +3,7 @@
 # packaging/build-rpm.sh makes both and runs rpmbuild.
 
 Name:           vmpire
-Version:        0.7.1
+Version:        0.8.0
 Release:        0.1.test%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
@@ -17,6 +17,8 @@ BuildRequires:  rust >= 1.88
 BuildRequires:  cargo-rpm-macros
 BuildRequires:  gcc
 BuildRequires:  pkgconfig(libvirt)
+# vmpire-login is linked to libpam.so.0 by that name: no headers needed
+BuildRequires:  pam-libs
 BuildRequires:  systemd-rpm-macros
 
 Requires:       libvirt-daemon-driver-qemu
@@ -52,8 +54,8 @@ Recommends:     openssh-clients
 %description
 VMpire manages KVM virtual machines from a web browser: create, start,
 stop and delete them, change their hardware, upload installation ISOs and
-use each VM's console in the browser. It has its own accounts, unrelated
-to the system's. Off until enabled: systemctl enable --now vmpired
+use each VM's console in the browser. It has its own accounts, which
+can log in with the system's passwords if that is turned on. Off until enabled: systemctl enable --now vmpired
 
 %prep
 %autosetup -p1
@@ -83,7 +85,7 @@ cargo test --release --frozen --offline
 # (Newer rpm makes the user from the sysusers file itself; this covers older.)
 systemd-sysusers %{_sysusersdir}/vmpire.conf >/dev/null 2>&1 || :
 systemd-tmpfiles --create %{_tmpfilesdir}/vmpire.conf >/dev/null 2>&1 || :
-%systemd_post vmpired.service vmpire-helper.socket vmpire-helper.service
+%systemd_post vmpired.service vmpire-helper.socket vmpire-helper.service vmpire-login.socket
 %if 0%{?rhel}
 # libvirt does not notice QEMU modules installed after it last looked at
 # QEMU (the virtio display above): make it look again. Restarting
@@ -93,11 +95,11 @@ systemctl try-restart virtqemud.service libvirtd.service >/dev/null 2>&1 || :
 %endif
 
 %preun
-%systemd_preun vmpired.service vmpire-helper.socket vmpire-helper.service
+%systemd_preun vmpired.service vmpire-helper.socket vmpire-helper.service vmpire-login.socket
 
 %postun
 %systemd_postun_with_restart vmpired.service
-%systemd_postun vmpire-helper.socket vmpire-helper.service
+%systemd_postun vmpire-helper.socket vmpire-helper.service vmpire-login.socket
 
 %posttrans
 # A helper from before 0.6.0 does not hand over to a new version by
@@ -129,6 +131,10 @@ fi
 %{_unitdir}/vmpire-helper.service
 %{_unitdir}/vmpire-helper.socket
 %{_libexecdir}/vmpire-helper
+%{_unitdir}/vmpire-login@.service
+%{_unitdir}/vmpire-login.socket
+%{_libexecdir}/vmpire-login
+%config(noreplace) %{_sysconfdir}/pam.d/vmpire
 %{_sysusersdir}/vmpire.conf
 %{_tmpfilesdir}/vmpire.conf
 %dir %{_prefix}/lib/firewalld
@@ -139,6 +145,13 @@ fi
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
+* Fri Dec 18 2026 VMpire developers - 0.8.0-0.1.test
+- Pools can give each VM to one person, also from a list (CSV) that makes
+  the accounts and puts a starting password into each VM.
+- VMs and pools can have fixed addresses on libvirt's own networks.
+- Accounts can log in with the password they have on the host, such as
+  Active Directory's (host_logins in vmpire.conf; off by default).
+
 * Fri Dec 18 2026 VMpire developers - 0.7.1-0.1.test
 - Guest settings can allow SSH logins with a password, which most cloud
   images turn off and Entanglement needs.

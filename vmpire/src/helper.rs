@@ -192,7 +192,7 @@ pub struct Service {
 }
 
 /// An account's user and group.
-fn account(name: &str) -> Result<(u32, u32)> {
+pub fn account(name: &str) -> Result<(u32, u32)> {
     let c = std::ffi::CString::new(name)?;
     // SAFETY: called before there are threads; the result is copied at once.
     let pw = unsafe { libc::getpwnam(c.as_ptr()) };
@@ -618,10 +618,15 @@ fn operations(keep: &[Keep]) -> String {
 }
 
 fn peer(s: &UnixStream) -> Result<u32> {
+    peer_of(s.as_raw_fd())
+}
+
+/// The user at the other end of a connection, by its descriptor.
+pub fn peer_of(fd: i32) -> Result<u32> {
     let mut c = libc::ucred { pid: 0, uid: u32::MAX, gid: u32::MAX };
     let mut len = size_of::<libc::ucred>() as libc::socklen_t;
     // SAFETY: c is as large as len says.
-    let r = unsafe { libc::getsockopt(s.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, (&raw mut c).cast(), &mut len) };
+    let r = unsafe { libc::getsockopt(fd, libc::SOL_SOCKET, libc::SO_PEERCRED, (&raw mut c).cast(), &mut len) };
     if r != 0 {
         bail!("cannot tell who is asking: {}", std::io::Error::last_os_error());
     }

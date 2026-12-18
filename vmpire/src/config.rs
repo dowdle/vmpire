@@ -38,6 +38,11 @@ pub struct Config {
     pub novnc_dir: PathBuf,
     /// Where the helper service listens (systemd's socket unit says the same).
     pub helper_socket: PathBuf,
+    /// People may log in with their account on the host, by the rules of
+    /// this PAM service; None: only with VMpire's own passwords.
+    pub host_logins: Option<String>,
+    /// Where vmpire-login listens.
+    pub login_socket: PathBuf,
     /// A certificate and key to use instead of the self-signed one (PEM).
     pub certificate: Option<PathBuf>,
     pub key: Option<PathBuf>,
@@ -61,6 +66,8 @@ impl Default for Config {
             templates_dir: "/var/lib/libvirt/images/vmpire-templates".into(),
             novnc_dir: "/usr/share/novnc".into(),
             helper_socket: crate::helper::SOCKET.into(),
+            host_logins: None,
+            login_socket: crate::host::SOCKET.into(),
             certificate: None,
             key: None,
         }
@@ -138,6 +145,15 @@ impl Config {
                 "templates_dir" => c.templates_dir = v.into(),
                 "novnc_dir" => c.novnc_dir = v.into(),
                 "helper_socket" => c.helper_socket = v.into(),
+                "login_socket" => c.login_socket = v.into(),
+                "host_logins" => {
+                    c.host_logins = match v {
+                        "no" | "off" => None,
+                        "yes" | "on" => Some(crate::host::SERVICE.into()),
+                        v if crate::host::valid_service(v) => Some(v.into()),
+                        _ => bail!("line {}: host_logins is yes, no, or the name of a PAM service such as sshd", n + 1),
+                    }
+                }
                 "certificate" => c.certificate = Some(v.into()),
                 "key" => c.key = Some(v.into()),
                 _ => bail!("line {}: unknown setting {k}", n + 1),
@@ -190,6 +206,10 @@ mod tests {
         assert_eq!(c.port, 8000);
         assert_eq!(c.libvirt_uri, "test:///default");
         assert!(Config::parse("bogus = 1").is_err());
+        assert_eq!(c.host_logins, None);
+        assert_eq!(Config::parse("host_logins = yes").unwrap().host_logins.as_deref(), Some("vmpire"));
+        assert_eq!(Config::parse("host_logins = sshd").unwrap().host_logins.as_deref(), Some("sshd"));
+        assert!(Config::parse("host_logins = ../x").is_err());
         assert!(Config::parse("certificate = /a").is_err());
         assert_eq!(c.desktop_ports, Some(9500..=9599));
         assert_eq!(Config::parse("desktop_ports = 9700 - 9710").unwrap().desktop_ports, Some(9700..=9710));

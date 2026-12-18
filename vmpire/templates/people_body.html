@@ -54,7 +54,10 @@
         <option value="all"{% if wish.passwords == Passwords::All %} selected{% endif %}>for everyone in it: resets the VMs they have, too</option>
         <option value="nobody"{% if wish.passwords == Passwords::Nobody %} selected{% endif %}>do not put any in</option></select>
         <small>{% if let Some(u) = guest_user %}For the user <strong>{{ u }}</strong> in each VM.{% else %}The pool's guest settings name no user to give them to.{% endif %} A VM is reset to the template to put one in, and must be shut off. VMpire does not keep them.</small></label>
-      <label class="check"><input type="checkbox" name="web" value="yes"{% if wish.web %} checked{% endif %}> Make a password for VMpire's web pages for each account without one, shown once. Otherwise they cannot log in here until you set one</label>
+      <label>To log in to VMpire's web pages, accounts without a password get <select name="web">
+        {% if host_on %}<option value="host"{% if wish.web == Web::Host %} selected{% endif %}>the password they have on the host</option>{% endif %}
+        <option value="random"{% if wish.web == Web::Random %} selected{% endif %}>a random password, shown to you once</option>
+        <option value="nothing"{% if wish.web == Web::Nothing %} selected{% endif %}>nothing: they cannot log in here until you set one</option></select></label>
       <label class="check"><input type="checkbox" name="start" value="yes"{% if wish.start %} checked{% endif %}> Start the VMs that are given out or reset</label>
       <div><button class="btn{% if preview.is_none() %} primary{% endif %}" type="submit">Show what would be done</button></div>
     </form>

@@ -2,17 +2,18 @@
 {% block title %}Users · VMpire{% endblock %}
 {% block content %}
   <h1>Users</h1>
-  <p class="muted">VMpire's own accounts. <strong>Administrators</strong> can do everything. <strong>Users</strong> see only the VMs assigned to them; one who <em>can create VMs</em> manages the VMs they create and may upload ISO images.</p>
+  <p class="muted">VMpire's accounts. <strong>Administrators</strong> can do everything. <strong>Users</strong> see only the VMs assigned to them; one who <em>can create VMs</em> manages the VMs they create and may upload ISO images.</p>
   <div id="user-list">{{ list|safe }}</div>
   <form data-clear-after="#user-list" class="panel form adduser" hx-post="/users/add" hx-target="#user-list" hx-disabled-elt="find button">
     <h2>Add a user</h2>
     <div class="row4">
       <label>User name <input name="name" required maxlength="64" pattern="[A-Za-z0-9._@\-]+" autocomplete="username"></label>
-      <label>Password <input name="password" type="password" required minlength="8" autocomplete="new-password"></label>
+      <label>Password <input name="password" type="password"{% if !host_on %} required{% endif %} minlength="8" autocomplete="new-password"></label>
       <label>Level
         <select name="level">{% for l in levels %}<option value="{{ l.as_str() }}"{% if l.as_str() == "user" %} selected{% endif %}>{{ l.label() }}</option>{% endfor %}</select></label>
       <label class="check"><input type="checkbox" name="can_create" value="yes"> Can create VMs</label>
     </div>
+    {% if host_on %}<label class="check"><input type="checkbox" name="host" value="yes"> <span>Logs in with the host's password: leave the password empty, and give the name as <code>whoami</code> shows it on the host</span></label>{% endif %}
     <div><button class="btn primary" type="submit">Add user</button></div>
   </form>
 {% endblock %}

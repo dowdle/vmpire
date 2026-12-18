@@ -25,11 +25,16 @@
       <td class="vmlist">{% if u.is_admin() %}<span class="muted">all</span>{% else %}{% let vs = vms_of(u.id) %}{% if vs.is_empty() %}<span class="muted">none</span>{% else %}{% for v in vs %}<a href="/vms/{{ v.0 }}">{{ v.1 }}</a>{% if v.2 %} <span class="muted">(manages)</span>{% endif %}{% if !loop.last %}, {% endif %}{% endfor %}{% endif %}{% endif %}</td>
       <td class="muted nowrap">{{ u.created() }}</td>
       <td>
-        {% if me %}<a href="/account">change yours</a>{% else %}
+        {% if me %}{% if u.host %}<span class="muted">the host's</span>{% else %}<a href="/account">change yours</a>{% endif %}{% else if u.host %}
+        <form class="mini" hx-post="/users/host-login" hx-target="#user-list" hx-confirm="Stop {{ u.username }} logging in with the host's password? They are logged out, and need a VMpire password from you.">
+          <input type="hidden" name="name" value="{{ u.username }}"><input type="hidden" name="on" value="no">
+          <span class="muted">the host's{% if !host_on %} (turned off){% endif %}</span> <button class="btn small" type="submit">Change</button>
+        </form>{% else %}
         <form class="mini" hx-post="/users/passwd" hx-target="#user-list">
           <input type="text" hidden name="name" value="{{ u.username }}" autocomplete="username">
           <input name="password" type="password" minlength="8" required autocomplete="new-password" aria-label="New password for {{ u.username }}" placeholder="{% if without.contains(u.id) %}none yet: cannot log in{% else %}8 or more characters{% endif %}">
           <button class="btn small" type="submit">Set</button>
+          {% if host_on %}<button class="btn small" type="button" hx-post="/users/host-login" hx-vals='{"name": "{{ u.username }}", "on": "yes"}' hx-params="name,on" hx-target="#user-list" hx-confirm="Have {{ u.username }} log in with the host's password? Their VMpire password is removed, and they are logged out.">Use the host's</button>{% endif %}
         </form>{% endif %}
       </td>
       <td class="actions">{% if !me %}<button class="btn small danger" hx-post="/users/remove" hx-vals='{"name": "{{ u.username }}"}' hx-target="#user-list" hx-confirm="Remove the account {{ u.username }}? Their VMs stay.">Remove</button>{% endif %}</td>

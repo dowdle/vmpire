@@ -12,6 +12,7 @@ pub mod edit;
 pub mod groups;
 pub mod guard;
 pub mod helper;
+pub mod host;
 pub mod hv;
 pub mod images;
 pub mod isocatalog;

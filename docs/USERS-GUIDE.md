@@ -2,7 +2,7 @@
 
 # VMpire User's Guide
 
-Version 0.7.1 · December 2026
+Version 0.8.0 · December 2026
 
 VMpire is free software under the GNU General Public License, version 3
 or later.
@@ -18,10 +18,11 @@ or later.
 7. [Users who can create VMs](#7-users-who-can-create-vms)
 8. [Users who use VMs](#8-users-who-use-vms)
 9. [Remote desktops with Entanglement](#9-remote-desktops-with-entanglement)
-10. [Troubleshooting](#10-troubleshooting)
-11. [How it works](#11-how-it-works)
-12. [Release notes](#12-release-notes)
-13. [Roadmap](#13-roadmap)
+10. [A VM for each person: classes and labs](#10-a-vm-for-each-person-classes-and-labs)
+11. [Troubleshooting](#11-troubleshooting)
+12. [How it works](#12-how-it-works)
+13. [Release notes](#13-release-notes)
+14. [Roadmap](#14-roadmap)
 
 ---
 
@@ -97,7 +98,7 @@ to the VM. VMpire shows them where to connect.
 Templates are read-only disk images; a VM made from one gets a small disk
 of its own that stores only what it changes. A pool is a set of such VMs.
 
-[Section 11](#11-how-it-works) explains all of this in more depth.
+[Section 12](#12-how-it-works) explains all of this in more depth.
 
 ### 1.4 Who does what
 
@@ -362,41 +363,6 @@ sudo firewall-cmd --reload
 
 Entanglement's own guide lists everything its server and clients need.
 
-### 3.5 Fixed addresses
-
-On libvirt's default network, a VM gets any free address, and may get
-another one later. Administrators can give it one that stays the same, for
-VMs that people reach by address from the host:
-
-- **One VM:** type the address under **Network** on its page and click
-  **Set**. Empty makes it automatic again.
-- **A pool:** give the first VM's number and address when making it. A
-  pool `kvm` with the first number 101 and the address `192.168.122.101`
-  has `kvm-101` at `.101`, `kvm-102` at `.102` and so on. **Fixed
-  addresses** on the pool's page changes them later, for all its VMs.
-
-VMpire reserves the address in libvirt's DHCP server, so there is nothing to
-set in the guest: it must use DHCP, as most do. The address stays through
-**Reset to template** and goes when the VM is deleted. Other VMs are not
-interrupted.
-
-Good to know:
-
-- A running guest takes a new address when it next asks for one, at the
-  latest at its next start.
-- When a pool's addresses are moved, a VM whose new address another VM of
-  the pool still has gets a different one until that one has moved too.
-  Shutting all of them down, waiting an hour and starting them avoids it.
-- VMpire refuses an address that is not on the network, is another VM's, or
-  is in use. The DHCP server keeps an address for up to an hour after its
-  VM is shut off. VMs of a new pool take over those of VMs deleted
-  before it without waiting (unless vmpired was restarted in between).
-- It works on libvirt's own networks only. On a bridged network, the LAN's
-  DHCP server gives out the addresses: reserve them there, by the card's
-  MAC address.
-- It does not stop someone who is root in a VM from setting another
-  address there by hand.
-
 ---
 
 ## 4. Using the web interface
@@ -512,7 +478,7 @@ links to each ISO, its checksum file and the distribution's page:
   above. An ISO that is already there says so instead.
 - **Check for newer ISOs** (administrators) asks the distributions'
   servers for their newest releases, as **Check for newer images** does
-  for cloud images ([section 6.7](#67-templates-from-disk-images)). The
+  for cloud images ([section 6.6](#66-templates-from-disk-images)). The
   list is kept in `/var/lib/vmpire/iso-images.json`.
 - **Windows 11** is only a link to Microsoft's download page, which makes
   a download link for each visitor: download it there and upload it.
@@ -709,7 +675,7 @@ new ones:
   password (**Set**) in their row. A new password ends that user's
   sessions.
 - **Remove** deletes an account, with its profile and notes. The last
-  administrator cannot be removed or made a user.
+  administrator with a VMpire password cannot be removed or made a user.
 - **A user's name** opens their profile: their picture, name, email
   address and description, which you can change for them, and the notes
   you share with them ([section 4.3](#43-your-account)). Leave a user a
@@ -750,6 +716,7 @@ user, while the service runs.
 | `vmpire-admin level NAME LEVEL` | makes an account an administrator (`admin`) or a user (`user`) |
 | `vmpire-admin can-create NAME yes` | lets a user create VMs (`no` stops them) |
 | `vmpire-admin remove NAME` | deletes an account |
+| `vmpire-admin host-login`, `test-login` | logins with the host's password ([section 10.5](#105-logging-in-with-the-hosts-password)) |
 | `vmpire-admin groups` | lists the groups and their members |
 | `vmpire-admin group add NAME` | makes a group |
 | `vmpire-admin group remove NAME` | deletes a group (its members keep their accounts) |
@@ -812,6 +779,8 @@ changing it, `sudo systemctl restart vmpired`.
   (`virsh pool-destroy vmpire-iso; virsh pool-undefine vmpire-iso`).
   To add a disk for VMs, use a storage location instead
   ([section 5.12](#512-storage-locations)).
+- **Logins with the host's passwords:** `host_logins` (off;
+  [section 10.5](#105-logging-in-with-the-hosts-password)).
 - **The activity log:** `log_days`, the days it keeps (default 90).
 - **libvirt:** `libvirt_uri` (default `qemu:///system`).
 
@@ -1178,7 +1147,7 @@ sudo cp fedora-logo.svg /etc/vmpire/logos/fedora.svg
 
 A **template** is a VM turned into read-only disk images, or a disk
 image imported from elsewhere, such as a distribution's cloud image
-([section 6.7](#67-templates-from-disk-images)). VMs made from it, called
+([section 6.6](#66-templates-from-disk-images)). VMs made from it, called
 **clones** here, start as exact copies of it, are ready in a moment, and
 store only their own changes. A **pool** is a numbered set of clones
 handed out together.
@@ -1287,7 +1256,7 @@ A template cannot be deleted while VMs use it.
 **Disk size**, left empty, gives the VM a first disk as large as the
 template's. A larger size gives it more room: a guest from a cloud image
 grows its file system to fill it at the first start
-([section 6.8](#68-cloud-init-explained)); in other guests, grow the
+([section 6.7](#67-cloud-init-explained)); in other guests, grow the
 partition and file system yourself, as after **Grow to** on a VM's page
 ([section 5.3](#53-a-vms-page)).
 
@@ -1366,8 +1335,7 @@ set of clones in one step: a pool named `lab` with 3 VMs has `lab-01`,
 ![Making a pool of 3 VMs](images/pool-new.png)
 
 Choose a name, a template, how many VMs and whether to start them, and
-click **Create pool**. The VMs are numbered from 1, or from another **First
-number**. The Pools page lists the pools:
+click **Create pool**. The Pools page lists the pools:
 
 ![Pools](images/pools.png)
 
@@ -1382,8 +1350,6 @@ The pool's page controls all its VMs together:
 - **Size:** growing adds VMs with the lowest free numbers (filling gaps);
   shrinking deletes the highest-numbered ones with their disks (they must
   be shut off).
-- **Fixed addresses:** the same address for each VM always, in the order of
-  their numbers ([section 3.5](#35-fixed-addresses)).
 - **Memory:** **Give memory they have freed back to the host** and **Never
   share their memory with other VMs**
   ([section 5.16](#516-sharing-memory-between-vms)) for all its VMs at
@@ -1402,8 +1368,6 @@ The pool's page controls all its VMs together:
   time**, there is a field for it beside **Reset all to template** and
   under Size. Settings given to one VM on its own page last until it is
   reset.
-- **One person for each VM:** tick this, here or when making the pool, for
-  VMs that each belong to one person ([below](#a-vm-for-each-person)).
 - **Access:** a role on the pool is that role on each of its VMs. Here
   the group `class` uses every VM in `lab`. Single pool VMs can still be
   assigned on their own pages.
@@ -1413,107 +1377,10 @@ The pool's page controls all its VMs together:
 Setting up guests takes some seconds for each VM. The page shows how far it
 is; you can leave it meanwhile.
 
-#### A VM for each person
+For a class or a lab, a pool can also give each person a VM of their own, at
+a fixed address: see [chapter 10](#10-a-vm-for-each-person-classes-and-labs).
 
-With **Each VM belongs to one person** ticked, a role of **use the VMs** on
-the pool has no effect. Instead, each person is assigned one VM of the pool:
-they open its console and desktop and start, stop, reboot and pause it, and
-do not see the others. They cannot reset it, change its hardware or delete
-it: that is for administrators, and for those with the role **manage the
-VMs** on the pool.
-
-- **Assign** gives a user the next free VM, or the one you choose. For a
-  group, every member who has none yet gets the next free one; if there are
-  too few, nobody gets any. Add VMs under **Size** first. People who join
-  the group later get theirs when you click it again.
-- **Take back** ends it: an open console or desktop closes within half a
-  minute. Tick **Reset it to the template** to remove what they changed
-  (the VM must be shut off; disks added to it later are not reset). Accounts
-  inside the VM are separate: without a reset, they still work.
-- The list shows whose each VM is. When somebody's VM is taken back, or
-  their VMpire account removed, without a reset, it says who had it: their
-  files are still there. Such a VM is never the next free one until it is
-  reset; you can still choose it by name.
-- Shrinking the pool stops at VMs that belong to someone. Take them back
-  first. **Reset all to template** resets everyone's, after a warning.
-
-VMpire cannot tell who used a pool's VMs before you ticked this: reset them
-first if others did. Unticking it brings back the pool's own roles for all
-its VMs.
-
-#### People from a list
-
-**People from a list…** on the pool's page gives VMs to many people at once,
-each with a starting password of their own, from a CSV file (any spreadsheet
-saves one):
-
-```
-username,full_name,email,vm_number,password
-a12b345,Jane Example,jane.example@example.edu,101,01234567
-```
-
-Only `username` is needed. Without a `vm_number`, people get the next free
-VMs in the order of the list. Columns with other names are left out.
-
-1. Make the pool with enough VMs, and tick **Set up the guests** with **Ask
-   for this user's password each time**, naming the user in the VMs whose
-   password the list has. Leave the VMs shut off.
-2. Choose the file and click **Show what would be done**. This changes
-   nothing. It shows who gets which VM and which accounts are made, and
-   points out mistakes, such as a name twice, a VM that is taken, or a
-   password shorter than the rest: spreadsheets drop leading zeros, so
-   format that column as text.
-3. Click **Do this**. The accounts are made and the VMs given out at once.
-   Putting the passwords in takes some seconds for each VM, and goes on if
-   you leave the page.
-
-Good to know:
-
-- **There are two passwords.** The one in the list is for the user inside
-  the VM. It does not open VMpire's own web pages. For those, tick **Make a
-  password for VMpire's web pages**: each account without one gets a random
-  one, shown once for you to pass on. Otherwise people cannot log in to
-  VMpire until you set a password on the Users page.
-- **A password is put in by resetting the VM to its template.** Normally
-  that is done only for people who get a VM by this list. **For everyone in
-  it** also resets VMs that people have already, and their work is lost: for
-  that, use a list of only those who need it.
-- **A newer list** gives VMs to the new people and leaves the others as they
-  are. It shows who has a VM but is not in the list, and removes nobody.
-- VMpire does not keep the starting passwords. Keep the file somewhere safe,
-  or delete it. Numbers such as a student ID are easy to guess: have people
-  change the password when they first log in (`passwd`).
-- For logging in with SSH, tick **Allow SSH logins with a password** too. To
-  log in as `root`, the template's SSH server must also allow that
-  (`PermitRootLogin yes`); most do not by themselves.
-
-### 6.6 Example: a classroom
-
-1. Make a desktop VM, install Entanglement and the class's software, and
-   generalize it ([section 6.1](#61-preparing-a-vm-to-become-a-template)).
-2. Make it a template called `class-desktop`.
-3. Make a group `class` with the students (**Groups** page, or
-   `vmpire-admin group add class` and `group join`).
-4. Make a pool `lab` from `class-desktop`, one VM per student, and give
-   the group `class` the role **use the VMs**. The default NAT network will
-   do: students use **Open desktop** ([section 9.3](#93-connecting)), and
-   only the host needs an address they can reach. Open its ports for
-   desktops ([section 3.1](#31-open-vmpires-port)).
-5. For one VM per person, tick **Each VM belongs to one person** instead
-   and assign the group `class`: each student gets one
-   ([section 6.5](#a-vm-for-each-person)). Or skip step 3 and use a CSV
-   file of the students ([People from a list](#people-from-a-list)).
-6. After the course, **Shut down all** and **Reset all to template**: the
-   next class starts fresh.
-7. When the software needs updating, make `class-desktop-v2` from a clone
-   ([section 6.4](#64-changing-a-template)) and the next pool from that.
-
-Each student also needs an account **inside** the VMs to log in to the
-desktop (VMpire's accounts are separate from the guests' accounts): put
-the accounts in the template, or use central logins (FreeIPA, LDAP,
-Active Directory) in the template.
-
-### 6.7 Templates from disk images
+### 6.6 Templates from disk images
 
 A template does not have to start as one of your VMs. It can also be made
 from a **disk image** with a system already installed:
@@ -1521,7 +1388,7 @@ from a **disk image** with a system already installed:
 - a **cloud image**: a small, ready-to-run Linux system that a
   distribution publishes for clouds and VM hosts, with no passwords and no
   users of its own. It sets itself up the first time it starts, with
-  **cloud-init** ([section 6.8](#68-cloud-init-explained));
+  **cloud-init** ([section 6.7](#67-cloud-init-explained));
 - a **VM's disk from another host**: from virt-manager, VirtualBox,
   VMware or Hyper-V, say.
 
@@ -1651,7 +1518,7 @@ from a VM. Mind that:
   often has no network: its cloud-init finds no settings and turns itself
   off. Always tick **It is a cloud image** for cloud images.
 
-### 6.8 cloud-init, explained
+### 6.7 cloud-init, explained
 
 **cloud-init** is a program in nearly every Linux cloud image. It runs
 early each time the system starts. The **first** time a system starts as a
@@ -1824,7 +1691,7 @@ Such a user:
 - **makes templates** from the VMs they manage, clones included, and
   deletes the templates they made;
 - **imports disk images** as templates, by uploading them
-  ([section 6.7](#67-templates-from-disk-images));
+  ([section 6.6](#66-templates-from-disk-images));
 - puts their VMs on any network VMpire offers, the host's bridges (and so
   your LAN) included.
 
@@ -1906,7 +1773,7 @@ Entanglement's User's Guide has the details for each system.
 In a VM from a **cloud image**, the SSH server usually takes only keys, and
 Entanglement then refuses every password. Tick **Allow SSH logins with a
 password** when making the VM, or later under its **Guest settings**
-([section 6.8](#68-cloud-init-explained)).
+([section 6.7](#67-cloud-init-explained)).
 
 Do this in a template's VM before making the template, and every VM made
 from it has Entanglement.
@@ -1971,7 +1838,247 @@ Desktop*; Windows Pro, Enterprise or Server), and **Ways in** offers an
 
 ---
 
-## 10. Troubleshooting
+## 10. A VM for each person: classes and labs
+
+This chapter is for hosts where many people each get a VM of their own, such
+as a course in which every student runs a server. **You can skip it
+otherwise:** everything in it is optional, and nothing changes until you turn
+it on.
+
+### 10.1 A course server, from start to end
+
+Students log in to the host with SSH, with their directory account, and go on
+to their own VM from there. They can also open VMpire, with the same
+password, to start their VM or use its console.
+
+1. Make a VM with what the course needs and make it a template
+   ([chapter 6](#6-templates-clones-and-pools)).
+2. Let people log in to VMpire with the host's password
+   ([section 10.5](#105-logging-in-with-the-hosts-password)), and try it with
+   `vmpire-admin test-login`.
+3. Make a pool, for example `kvm`, with a VM for each student:
+   - **First number** 101 and **Fixed address of the first VM**
+     `192.168.122.101`, so that `kvm-101` is always at `.101`
+     ([section 10.4](#104-fixed-addresses));
+   - **Each VM belongs to one person**
+     ([section 10.2](#102-a-pool-with-one-person-for-each-vm));
+   - **Set up the guests**, with the user whose password the list has, and
+     **Ask for this user's password each time**. Leave the VMs shut off.
+4. Upload the list of students, with a starting password for each VM
+   ([section 10.3](#103-people-from-a-list)).
+5. Students log in to the host and from there to their VM
+   (`ssh root@192.168.122.101`, or the user you chose), and change the
+   starting password.
+6. A student's VM is broken: an administrator resets it, or the student
+   repairs it on its console. Students cannot reset it themselves.
+7. After the course, take the VMs back with a reset, or delete the pool.
+
+### 10.2 A pool with one person for each VM
+
+Tick **Each VM belongs to one person** when making a pool, or later on its
+page. A role of **use the VMs** on
+the pool has no effect. Instead, each person is assigned one VM of the pool:
+they open its console and desktop and start, stop, reboot and pause it, and
+do not see the others. They cannot reset it, change its hardware or delete
+it: that is for administrators, and for those with the role **manage the
+VMs** on the pool.
+
+- **Assign** gives a user the next free VM, or the one you choose. For a
+  group, every member who has none yet gets the next free one; if there are
+  too few, nobody gets any. Add VMs under **Size** first. People who join
+  the group later get theirs when you click it again.
+- **Take back** ends it: an open console or desktop closes within half a
+  minute. Tick **Reset it to the template** to remove what they changed
+  (the VM must be shut off; disks added to it later are not reset). Accounts
+  inside the VM are separate: without a reset, they still work.
+- The list shows whose each VM is. When somebody's VM is taken back, or
+  their VMpire account removed, without a reset, it says who had it: their
+  files are still there. Such a VM is never the next free one until it is
+  reset; you can still choose it by name.
+- Shrinking the pool stops at VMs that belong to someone. Take them back
+  first. **Reset all to template** resets everyone's, after a warning.
+
+VMpire cannot tell who used a pool's VMs before you ticked this: reset them
+first if others did. Unticking it brings back the pool's own roles for all
+its VMs.
+
+### 10.3 People from a list
+
+**People from a list…** on the pool's page gives VMs to many people at once,
+each with a starting password of their own, from a CSV file (any spreadsheet
+saves one):
+
+```
+username,full_name,email,vm_number,password
+a12b345,Jane Example,jane.example@example.edu,101,01234567
+```
+
+Only `username` is needed. Without a `vm_number`, people get the next free
+VMs in the order of the list. Columns with other names are left out.
+
+1. Make the pool with enough VMs, and tick **Set up the guests** with **Ask
+   for this user's password each time**, naming the user in the VMs whose
+   password the list has. Leave the VMs shut off.
+2. Choose the file and click **Show what would be done**. This changes
+   nothing. It shows who gets which VM and which accounts are made, and
+   points out mistakes, such as a name twice, a VM that is taken, or a
+   password shorter than the rest: spreadsheets drop leading zeros, so
+   format that column as text.
+3. Click **Do this**. The accounts are made and the VMs given out at once.
+   Putting the passwords in takes some seconds for each VM, and goes on if
+   you leave the page.
+
+Good to know:
+
+- **There are two passwords.** The one in the list is for the user inside
+  the VM. It does not open VMpire's own web pages. For those, choose what
+  accounts without a password get: the password people have on the host
+  ([section 10.5](#105-logging-in-with-the-hosts-password)), a random one
+  that is shown to you once, or nothing until you set one on the Users page.
+- **A password is put in by resetting the VM to its template.** Normally
+  that is done only for people who get a VM by this list. **For everyone in
+  it** also resets VMs that people have already, and their work is lost: for
+  that, use a list of only those who need it.
+- **A newer list** gives VMs to the new people and leaves the others as they
+  are. It shows who has a VM but is not in the list, and removes nobody.
+- VMpire does not keep the starting passwords. Keep the file somewhere safe,
+  or delete it. Numbers such as a student ID are easy to guess: have people
+  change the password when they first log in (`passwd`).
+- For logging in with SSH, tick **Allow SSH logins with a password** too. To
+  log in as `root`, the template's SSH server must also allow that
+  (`PermitRootLogin yes`); most do not by themselves.
+
+### 10.4 Fixed addresses
+
+On libvirt's default network, a VM gets any free address, and may get
+another one later. Administrators can give it one that stays the same, for
+VMs that people reach by address from the host:
+
+- **One VM:** type the address under **Network** on its page and click
+  **Set**. Empty makes it automatic again.
+- **A pool:** give the first VM's number and address when making it. A
+  pool `kvm` with the **First number** 101 and the address `192.168.122.101`
+  has `kvm-101` at `.101`, `kvm-102` at `.102` and so on. **Fixed
+  addresses** on the pool's page changes them later, for all its VMs.
+
+VMpire reserves the address in libvirt's DHCP server, so there is nothing to
+set in the guest: it must use DHCP, as most do. The address stays through
+**Reset to template** and goes when the VM is deleted. Other VMs are not
+interrupted.
+
+Good to know:
+
+- A running guest takes a new address when it next asks for one, at the
+  latest at its next start.
+- When a pool's addresses are moved, a VM whose new address another VM of
+  the pool still has gets a different one until that one has moved too.
+  Shutting all of them down, waiting an hour and starting them avoids it.
+- VMpire refuses an address that is not on the network, is another VM's, or
+  is in use. The DHCP server keeps an address for up to an hour after its
+  VM is shut off. VMs of a new pool take over those of VMs deleted
+  before it without waiting (unless vmpired was restarted in between).
+- It works on libvirt's own networks only. On a bridged network, the LAN's
+  DHCP server gives out the addresses: reserve them there, by the card's
+  MAC address.
+- It does not stop someone who is root in a VM from setting another
+  address there by hand.
+
+### 10.5 Logging in with the host's password
+
+People can log in to VMpire with the name and password they have on the host
+itself, whatever they come from: Active Directory or FreeIPA (a host joined
+with `realm join`), LDAP, or the host's own users. VMpire asks the host's
+login system (PAM), as SSH does. It never keeps these passwords.
+
+**Turn it on** in `/etc/vmpire/vmpire.conf`, then
+`sudo systemctl restart vmpired`:
+
+```
+host_logins = sshd
+```
+
+This uses the rules of the host's SSH server: whoever may log in to the host
+with a password there can log in here, **if they also have a VMpire account
+that is set to it**. Nobody else can, and VMpire makes no accounts by itself.
+`host_logins = yes` uses rules of VMpire's own instead, in
+`/etc/pam.d/vmpire`. On a host joined to Active Directory, SSSD refuses
+services it does not know, so those also need this line in the domain's part
+of `/etc/sssd/sssd.conf`, and a restart of `sssd`:
+
+```
+ad_gpo_map_remote_interactive = +vmpire
+```
+
+**Try it** before anyone needs it, with any account of the host. This
+changes nothing, and says what is wrong if it does not work:
+
+```
+sudo vmpire-admin test-login a12b345@student.example.org
+```
+
+**Accounts.** The name in VMpire must be the one `whoami` shows on the host.
+After `realm join`, that is usually the long form, with the domain. At the
+login page, the part before the `@` is enough, unless two accounts share it.
+
+- **From a list:** choose **the password they have on the host**
+  ([section 10.3](#103-people-from-a-list)).
+- **One at a time:** tick **Logs in with the host's password** when adding a
+  user, or click **Use the host's** in their row of the Users page.
+  **Change** there goes back to a VMpire password. They keep their VMs either
+  way. On the host: `vmpire-admin add NAME --user --host`, and
+  `vmpire-admin host-login NAME yes` (or `no`).
+
+Good to know:
+
+- VMpire's own passwords keep working beside these. There is always one
+  administrator with a VMpire password, for when the directory cannot be
+  reached. `root` cannot log in with the host's password.
+- **Wrong passwords** count in the directory too, and many directories lock
+  an account after five. VMpire passes on at most three for an account in
+  half an hour, or four where someone has logged in from that computer
+  before, and then refuses more until the time is up. So nobody can lock
+  others out of the directory through VMpire. Those passed on do add to
+  mistakes made elsewhere.
+- A password that has expired, or must be changed first, is refused with a
+  message that says so. Change it elsewhere, such as with SSH.
+- Logins that need a code as well as a password do not work here.
+- Someone whose account is closed on the host cannot log in again, but stays
+  logged in here while they keep using VMpire. Remove their VMpire account
+  to end that at once.
+
+**How it is done.** The web service has no right to check passwords. For each
+login, systemd starts a small program as root, `vmpire-login`, which asks PAM,
+answers only yes or no and why, and ends. It answers only VMpire, and only
+while `host_logins` is on. What it refuses is in the journal:
+`journalctl -t vmpire-login`.
+
+### 10.6 Simpler: one pool that a class shares
+
+When it does not matter who uses which VM, none of the above is needed:
+
+1. Make a desktop VM, install Entanglement and the class's software, and
+   generalize it ([section 6.1](#61-preparing-a-vm-to-become-a-template)).
+2. Make it a template called `class-desktop`.
+3. Make a group `class` with the students (**Groups** page, or
+   `vmpire-admin group add class` and `group join`).
+4. Make a pool `lab` from `class-desktop`, one VM per student, and give
+   the group `class` the role **use the VMs**. The default NAT network will
+   do: students use **Open desktop** ([section 9.3](#93-connecting)), and
+   only the host needs an address they can reach. Open its ports for
+   desktops ([section 3.1](#31-open-vmpires-port)).
+5. After the course, **Shut down all** and **Reset all to template**: the
+   next class starts fresh.
+6. When the software needs updating, make `class-desktop-v2` from a clone
+   ([section 6.4](#64-changing-a-template)) and the next pool from that.
+
+Each student also needs an account **inside** the VMs to log in to the
+desktop (VMpire's accounts are separate from the guests' accounts): put
+the accounts in the template, or use central logins (FreeIPA, LDAP,
+Active Directory) in the template.
+
+---
+
+## 11. Troubleshooting
 
 - **"authentication unavailable" or "permission denied" connecting to
   libvirt:** the `vmpire` account must be in the `libvirt` group
@@ -2015,7 +2122,7 @@ Desktop*; Windows Pro, Enterprise or Server), and **Ways in** offers an
   the VM ([section 5.5](#55-guest-information-and-ways-in)).
 - **Entanglement refuses the right password:** the VM's SSH server may take
   only keys, as in most cloud images. Turn on **Allow SSH logins with a
-  password** ([section 6.8](#68-cloud-init-explained)).
+  password** ([section 6.7](#67-cloud-init-explained)).
 - **A bridge is not among the network choices:** it must have a network
   card, bond or VLAN of the host in it. A bridge that a running
   libvirt network uses is offered under that network's name
@@ -2026,7 +2133,7 @@ Desktop*; Windows Pro, Enterprise or Server), and **Ways in** offers an
   in VMpire's storage, and there must be room for a full copy of them.
 - **Importing a disk image fails:** the Templates page says why. Unpack
   compressed files first, and convert images made of several files into
-  one ([section 6.7](#67-templates-from-disk-images)). "There is no
+  one ([section 6.6](#66-templates-from-disk-images)). "There is no
   cloud-init in this image": untick **It is a cloud image**. A download
   that fails says what the server answered; the address must be the
   image itself, not its download page.
@@ -2044,7 +2151,7 @@ Desktop*; Windows Pro, Enterprise or Server), and **Ways in** offers an
   the guest**, not as the image's usual user (`fedora`, `debian`, …),
   which is not made. On the console, `cloud-init status --long` and
   `/var/log/cloud-init.log` say what happened
-  ([section 6.8](#68-cloud-init-explained)).
+  ([section 6.7](#67-cloud-init-explained)).
 - **A VM from a cloud image has no network:** the network must hand out
   addresses by DHCP. If the template was imported without cloud-init, its
   VMs get no network setup at all: import it again with **It is a cloud
@@ -2055,12 +2162,12 @@ Desktop*; Windows Pro, Enterprise or Server), and **Ways in** offers an
 
 ---
 
-## 11. How it works
+## 12. How it works
 
 This section explains what happens behind the pages, for administrators
 who want to know.
 
-### 11.1 The pieces
+### 12.1 The pieces
 
 ![How the pieces fit together](images/architecture.png)
 
@@ -2085,7 +2192,7 @@ what libvirt does not: accounts (with Argon2 password hashes), login
 sessions, groups, roles on VMs and pools, templates and pools, and the
 settings for guests, without their passwords.
 
-### 11.2 A click, from browser to VM
+### 12.2 A click, from browser to VM
 
 1. The browser sends the request with the login cookie and a token that
    protects against cross-site requests.
@@ -2097,7 +2204,7 @@ settings for guests, without their passwords.
 4. The page section is sent back and replaced in place; other people's
    VM lists show the change within a few seconds.
 
-### 11.3 Storage, templates and clones
+### 12.3 Storage, templates and clones
 
 Every VM disk is a **qcow2** file. A new VM's disk starts almost empty
 and grows as the guest writes.
@@ -2130,9 +2237,9 @@ first; the hidden file is deleted afterwards, whatever happened. For a
 cloud image, the helper also writes `90-vmpire.cfg` into the image with
 `virt-customize`, and, for each VM made from it, meta-data and user-data
 into the VM's own disk, before it first starts
-([section 6.8](#68-cloud-init-explained)).
+([section 6.7](#67-cloud-init-explained)).
 
-### 11.4 The console
+### 12.4 The console
 
 Each VM has a VNC display that QEMU serves only to libvirt: it listens on
 no network port. When you open the console, the browser's noVNC opens a
@@ -2141,7 +2248,7 @@ origin, asks libvirt for a direct connection to the VM's display, and
 passes the data back and forth. The picture travels inside VMpire's HTTPS
 connection.
 
-### 11.5 Guest information and Ways in
+### 12.5 Guest information and Ways in
 
 The **guest agent** talks to QEMU over a private channel (a virtio
 serial port), not the network. VMpire asks libvirt for the guest's
@@ -2160,7 +2267,7 @@ RDP protocol and looks for the answer. Because the guest reports its own
 addresses, VMpire only connects to addresses on the subnet the host has
 on that VM's network or bridge, and never to the host's own.
 
-### 11.6 Figures and activity
+### 12.6 Figures and activity
 
 vmpired reads the host's `/proc` and asks libvirt for all VMs' counters
 every ten seconds, once for everyone looking. The last hour is kept in
@@ -2169,7 +2276,7 @@ and go when they are too old. Who is logged in inside VMs (from the guest
 agent) and on the host (from systemd's `loginctl`) is asked once a minute,
 and only while someone looks at the dashboard or a pool.
 
-### 11.7 Security in brief
+### 12.7 Security in brief
 
 - Accounts are VMpire's own; passwords are stored as Argon2 hashes, and
   a session cookie is stored only as a hash.
@@ -2217,7 +2324,7 @@ and only while someone looks at the dashboard or a pool.
 
 ---
 
-## 12. Release notes
+## 13. Release notes
 
 What each version brought, newest first. Every version so far is a
 pre-release. The packages are on GitHub, at
@@ -2225,13 +2332,21 @@ https://github.com/dowdle/vmpire/releases, with SHA-256 checksums in
 `SHA256SUMS`; they are not signed. Upgrading restarts VMpire, but VMs keep
 running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
 
+### 0.8.0 (in test)
+
+- **A VM for each person,** for classes and labs: pools whose VMs each belong
+  to one person, people and starting passwords from a list, fixed addresses,
+  and logging in to VMpire with the host's password, such as Active
+  Directory's. All of it is optional, and has a chapter of its own
+  ([chapter 10](#10-a-vm-for-each-person-classes-and-labs)).
+
 ### 0.7.1 (December 18, 2026)
 
 - **SSH logins with a password:** **Allow SSH logins with a password**, in the
   settings for a guest, turns them on in the VM. Most cloud images take
   only SSH keys, so that Entanglement refused every password. It works for
   new VMs, for shut-off ones under **Guest settings**, and for pools
-  ([§6.3](#63-vms-from-a-template-clones), [§6.8](#68-cloud-init-explained)).
+  ([§6.3](#63-vms-from-a-template-clones), [§6.7](#67-cloud-init-explained)).
 - **A limit on failed logins:** after five wrong passwords for a name from one
   computer, VMpire refuses more for up to 15 minutes
   ([§4.1](#41-logging-in)). Before, passwords could be tried without end.
@@ -2240,7 +2355,7 @@ running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
 
 - **Templates from disk images:** **Import a disk image** on the Templates
   page makes a template from a disk image instead of from an installed VM
-  ([§6.7](#67-templates-from-disk-images)). Users who can create VMs upload
+  ([§6.6](#66-templates-from-disk-images)). Users who can create VMs upload
   one; administrators can also give an address for VMpire to download, with
   its SHA-256 or SHA-512 checksum compared. qcow2, raw, VMDK, VHD and VHDX
   images are checked by `qemu-img` as an account without rights, and
@@ -2251,7 +2366,7 @@ running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
   Debian, Ubuntu, AlmaLinux and others. Each VM made from one gets its
   user, password, SSH keys, packages and script through cloud-init at its
   first start, and its disk grows to the size chosen. The guide explains
-  cloud-init ([§6.8](#68-cloud-init-explained)).
+  cloud-init ([§6.7](#67-cloud-init-explained)).
 - **Where to get cloud images:** the import page lists the newest x86_64
   cloud image of Fedora, Debian, Ubuntu, AlmaLinux, Rocky Linux and
   CentOS Stream, with links to the image, its checksum file and the
@@ -2485,18 +2600,18 @@ browser (noVNC); administrator accounts, made with `vmpire-admin`.
 
 ---
 
-## 13. Roadmap
+## 14. Roadmap
 
 What is planned, and how much of it is done: a copy of `ROADMAP.md` in
 VMpire's repository, as it was for this version. Done parts name the
 version that brought them, from 0.6.0 on; the release notes in
-[chapter 12](#12-release-notes) say more about each. Plans change as the
+[chapter 13](#13-release-notes) say more about each. Plans change as the
 work goes on.
 
 The order of the work. VMs come first; containers and clustering wait until
 the VM side is reasonably complete.
 
-### 13.1 Stage 1: single-host VM management
+### 14.1 Stage 1: single-host VM management
 
 - Web interface and service on one KVM host.
 - Create, start, stop, reboot, pause and delete VMs; edit CPU, memory,
@@ -2525,7 +2640,7 @@ Parts:
 5. **Packaging** (done). systemd service, RPMs, firewall notes, a short
     guide.
 
-### 13.2 Stage 2: users and permissions
+### 14.2 Stage 2: users and permissions
 
 Two account levels: **administrators** (everything: all VMs, accounts,
 ISO images) and **users** (only the VMs assigned to them). A user's role
@@ -2550,7 +2665,7 @@ user manages the VMs they create and may upload ISO images.
     role, managers assign users); VMs a user creates are theirs to manage;
     assignments go when a VM is deleted.
 
-### 13.3 Stage 3: groups, templates and pools
+### 14.3 Stage 3: groups, templates and pools
 
 1. **Groups** (done). Administrators make groups of users (a Groups page, and
     vmpire-admin). A group can be given either role on a VM, like a user;
@@ -2575,7 +2690,7 @@ user manages the VMs they create and may upload ISO images.
     can be assigned too. The pool's page grows or shrinks it, starts or
     shuts down all its VMs, resets them, and deletes it with its VMs.
 
-### 13.4 Stage 4: guest awareness
+### 14.4 Stage 4: guest awareness
 
 1. **Guest information** (done). A Guest section on a running VM's page, read
     through the QEMU guest agent (libvirt's guest-info call, no raw agent
@@ -2598,7 +2713,7 @@ user manages the VMs they create and may upload ISO images.
     of its own on the host (`desktop_ports`), where VMpire checks the
     login and the role, and goes on checking while the desktop is open.
 
-### 13.5 Stage 5: hardware, dashboard, storage and activity
+### 14.5 Stage 5: hardware, dashboard, storage and activity
 
 1. **CPU type** (done). A choice in the New VM form and on a VM's hardware page;
     before, every VM got libvirt's `host-model`. The choices:
@@ -2762,7 +2877,7 @@ user manages the VMs they create and may upload ISO images.
       Bash completes its commands, options and the names of running pools
       and VMs.
 
-### 13.6 Stage 6: guest preparation
+### 14.6 Stage 6: guest preparation
 
 What until now is done by hand on the host with `virt-sysprep`,
 `virt-customize` and `qemu-img`, from the web pages.
@@ -2867,7 +2982,7 @@ What until now is done by hand on the host with `virt-sysprep`,
       who manage the VM. (Importing one is part 4.)
     - Export of a linked clone's disk includes what it shares with its template.
 
-### 13.7 Stage 7: assigned VMs and host logins
+### 14.7 Stage 7: assigned VMs and host logins
 
 For hosts where many people each have a VM of their own: staff desktops,
 developers' VMs, a class. Every part is optional and changes nothing for
@@ -2935,7 +3050,7 @@ those who do not use it; pools shared by a group stay as they are.
     - This needs a VMpire account to name the host account it belongs to,
       which part 5 uses too.
 
-5. **Host logins.** People log in to VMpire with the account they have on
+5. **Host logins** (done). People log in to VMpire with the account they have on
     the host, whatever it comes from: Active Directory or FreeIPA (through
     SSSD, as set up by `realm join`), LDAP, or the host itself. VMpire asks
     the host's login system (PAM) and knows nothing of directories.
@@ -2957,15 +3072,15 @@ those who do not use it; pools shared by a group stay as they are.
     - **The limit on failed logins** (0.7.1) holds for these too, and is
       set below the directory's own, so that nobody can lock others out
       of their directory accounts through VMpire.
-    - **To settle first:** checking passwords without giving the web
-      service more rights (a small separate service, like the helper, if
-      it must); SELinux; names with a domain (`user@example.org`) and with
-      several domains; and a test with a real Active Directory.
+    - A small separate service, `vmpire-login`, asks PAM, so that the web
+      service needs no more rights. Tried with SELinux enforcing, names with
+      a domain, and a Samba Active Directory domain; not yet with
+      Microsoft's own.
 
-The guide's classroom example then shows all of it together: a course
+The guide's chapter on this then shows all of it together: a course
 server that students reach with SSH, and from there their own VMs.
 
-### 13.8 Stage 8: snapshots and backups
+### 14.8 Stage 8: snapshots and backups
 
 1. **Snapshots.** A Snapshots section on a VM's page, for those who
     manage it: take one (name and description), list them with their
@@ -3031,7 +3146,7 @@ server that students reach with SSH, and from there their own VMs.
     last backup of each VM; and under Needs attention, failed or overdue
     backups and templates without one.
 
-### 13.9 Stage 9: JSON API
+### 14.9 Stage 9: JSON API
 
 For scripts, monitoring tools, a command-line tool and later the cluster
 manager, under `/api/v1/` on the same HTTPS port.
@@ -3053,7 +3168,7 @@ manager, under `/api/v1/` on the same HTTPS port.
     VMs. Tokens are read-only unless made otherwise. Long jobs (a
     backup, moving a disk) answer at once with a job to ask about.
 
-### 13.10 Later
+### 14.10 Later
 
 - **LXC containers** (to be decided), once the VM side is reasonably
    complete.

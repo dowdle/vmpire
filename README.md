@@ -90,7 +90,9 @@ page (live where QEMU allows it, otherwise at its next start). See [ROADMAP.md](
 - **libvirt** manages KVM/QEMU; VMpire does not drive QEMU directly.
 - **License: GPL-3.0-or-later** (see [LICENSE](LICENSE)).
 - **Accounts are internal to VMpire,** separate from the host's operating
-  system accounts. A VMpire user has no Linux login on the host.
+  system accounts. A VMpire user has no Linux login on the host. If an
+  administrator turns it on, chosen accounts can log in with the password
+  they have on the host, such as a directory's.
 - **SQLite database** for VMpire's own data: accounts, levels, VM and pool
   assignments, templates and settings. It is embedded in the service, so
   there's no separate database server to install or run. libvirt remains the

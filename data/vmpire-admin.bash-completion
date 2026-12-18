@@ -63,7 +63,7 @@ _vmpire_admin()
     local me=${words[0]} n=${#args[@]}
 
     if ((n == 0)); then
-        local commands="add passwd level can-create remove list groups group storage"
+        local commands="add passwd host-login test-login level can-create remove list groups group storage"
         ((${#conf[@]})) || commands+=" --config --help --version"
         COMPREPLY=($(compgen -W "$commands" -- "$cur"))
         return
@@ -74,13 +74,19 @@ _vmpire_admin()
             # A new name first, then the flags, each once.
             ((n == 1)) && return
             local f left=
-            for f in --user --can-create; do
+            for f in --user --can-create --host; do
                 [[ " ${args[*]:2} " == *" $f "* ]] || left+=" $f"
             done
             COMPREPLY=($(compgen -W "$left" -- "$cur"))
             ;;
-        passwd | remove)
+        passwd | remove | test-login)
             ((n == 1)) && COMPREPLY=($(compgen -W "$(_vmpire_admin_users "$me" "" "${conf[@]}")" -- "$cur"))
+            ;;
+        host-login)
+            case $n in
+                1) COMPREPLY=($(compgen -W "$(_vmpire_admin_users "$me" "" "${conf[@]}")" -- "$cur")) ;;
+                2) COMPREPLY=($(compgen -W "yes no" -- "$cur")) ;;
+            esac
             ;;
         level)
             case $n in

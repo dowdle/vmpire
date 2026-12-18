@@ -1,4 +1,4 @@
-.TH VMPIRE.CONF 5 2026-12 "VMpire 0.7.1" "File Formats"
+.TH VMPIRE.CONF 5 2026-12 "VMpire 0.8.0" "File Formats"
 .nr HY 0
 .nh
 .SH NAME
@@ -134,6 +134,19 @@ Where the system's noVNC is (the
 .B novnc
 package), for the console in the browser:
 .IR /usr/share/novnc .
+.SH LOGINS WITH THE HOST'S PASSWORDS
+.TP
+.B host_logins
+Let people log in with the password they have on this host, if their VMpire
+account is set to that (see
+.BR vmpire-admin (8)).
+.B sshd
+uses the rules of the host's SSH server,
+.B yes
+those in
+.IR /etc/pam.d/vmpire ;
+any other PAM service can be named.
+.BR no .
 .SH THE ACTIVITY LOG AND MONTHLY REPORTS
 .TP
 .B log_days

@@ -20,6 +20,12 @@ const PAIR: usize = 5;
 const NAME: usize = 20;
 /// One address, any name. (High: many people may share an address.)
 const ADDRESS: usize = 100;
+/// One account of the host, from anywhere, over a longer time. Directories
+/// lock an account after some failures, often five: fewer reach them, so
+/// that nobody can have others locked out there. Someone who has logged in
+/// from their address before can try once more.
+const HOST: usize = 3;
+const HOST_WINDOW: Duration = Duration::from_secs(30 * 60);
 /// The most that is remembered of each kind.
 const MOST: usize = 20_000;
 
@@ -28,6 +34,7 @@ enum Key {
     Pair(String, String),
     Name(String),
     Address(String),
+    Host(String),
 }
 
 impl Key {
@@ -36,7 +43,11 @@ impl Key {
             Key::Pair(..) => PAIR,
             Key::Name(_) => NAME,
             Key::Address(_) => ADDRESS,
+            Key::Host(_) => HOST,
         }
+    }
+    fn window(&self) -> Duration {
+        if matches!(self, Key::Host(_)) { HOST_WINDOW } else { WINDOW }
     }
 }
 
@@ -59,6 +70,7 @@ pub struct Attempt {
     name: String,
     address: String,
     at: Instant,
+    host: bool,
 }
 
 /// Too many failures: how long to wait, and whether this is the first time
@@ -96,26 +108,38 @@ impl Guard {
         self.begin_at(user, from, Instant::now())
     }
 
+    /// The same for an account that logs in with the host's password.
+    pub fn begin_host(&self, user: &str, from: &str) -> Result<Attempt, Refused> {
+        self.start(user, from, Instant::now(), true)
+    }
+
     fn begin_at(&self, user: &str, from: &str, now: Instant) -> Result<Attempt, Refused> {
+        self.start(user, from, now, false)
+    }
+
+    fn start(&self, user: &str, from: &str, now: Instant, host: bool) -> Result<Attempt, Refused> {
         let (name, address) = (name(user), address(from));
         let mut seen = self.0.lock().unwrap_or_else(|p| p.into_inner());
         let seen = &mut *seen;
         if seen.failed.len() > MOST {
-            seen.failed.retain(|_, f| f.back().is_some_and(|t| now.duration_since(*t) < WINDOW));
+            seen.failed.retain(|k, f| f.back().is_some_and(|t| now.duration_since(*t) < k.window()));
         }
         seen.told.retain(|_, until| *until > now);
-        let mut keys = vec![Key::Pair(name.clone(), address.clone()), Key::Address(address.clone())];
-        if !seen.known.contains(&(name.clone(), address.clone())) {
-            keys.push(Key::Name(name.clone()));
-        }
+        let known = seen.known.contains(&(name.clone(), address.clone()));
+        let keys = match (host, known) {
+            (true, _) => vec![Key::Host(name.clone()), Key::Address(address.clone())],
+            (_, true) => vec![Key::Pair(name.clone(), address.clone()), Key::Address(address.clone())],
+            _ => vec![Key::Pair(name.clone(), address.clone()), Key::Address(address.clone()), Key::Name(name.clone())],
+        };
         let mut refused: Option<(Duration, Key)> = None;
         for k in keys {
             let Some(f) = seen.failed.get_mut(&k) else { continue };
-            while f.front().is_some_and(|t| now.duration_since(*t) >= WINDOW) {
+            while f.front().is_some_and(|t| now.duration_since(*t) >= k.window()) {
                 f.pop_front();
             }
-            if f.len() >= k.limit() {
-                let wait = WINDOW.saturating_sub(now.duration_since(f[f.len() - k.limit()]));
+            let limit = k.limit() + usize::from(host && known && matches!(k, Key::Host(_)));
+            if f.len() >= limit {
+                let wait = k.window().saturating_sub(now.duration_since(f[f.len() - limit]));
                 if refused.as_ref().is_none_or(|r| wait > r.0) {
                     refused = Some((wait, k));
                 }
@@ -125,17 +149,32 @@ impl Guard {
             let first = seen.told.insert(k, now + wait).is_none();
             return Err(Refused { wait, first });
         }
-        for k in [Key::Pair(name.clone(), address.clone()), Key::Name(name.clone()), Key::Address(address.clone())] {
+        let count = if host { vec![Key::Host(name.clone()), Key::Address(address.clone())] } else { vec![Key::Pair(name.clone(), address.clone()), Key::Name(name.clone()), Key::Address(address.clone())] };
+        for k in count {
             seen.failed.entry(k).or_default().push_back(now);
         }
-        Ok(Attempt { name, address, at: now })
+        Ok(Attempt { name, address, at: now, host })
     }
 
     /// The password was right (or never looked at).
     pub fn succeeded(&self, a: &Attempt) {
+        self.undo(a);
         let mut seen = self.0.lock().unwrap_or_else(|p| p.into_inner());
         seen.failed.remove(&Key::Pair(a.name.clone(), a.address.clone()));
-        for k in [Key::Name(a.name.clone()), Key::Address(a.address.clone())] {
+        // (directories start counting anew, too)
+        if a.host {
+            seen.failed.remove(&Key::Host(a.name.clone()));
+        }
+        if seen.known.len() >= MOST {
+            seen.known.clear();
+        }
+        seen.known.insert((a.name.clone(), a.address.clone()));
+    }
+
+    /// Nobody could tell whether the password was right: it does not count.
+    pub fn undo(&self, a: &Attempt) {
+        let mut seen = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        for k in [Key::Pair(a.name.clone(), a.address.clone()), Key::Name(a.name.clone()), Key::Host(a.name.clone()), Key::Address(a.address.clone())] {
             if let Some(f) = seen.failed.get_mut(&k) {
                 if let Some(i) = f.iter().position(|t| *t == a.at) {
                     f.remove(i);
@@ -145,18 +184,14 @@ impl Guard {
                 }
             }
         }
-        if seen.known.len() >= MOST {
-            seen.known.clear();
-        }
-        seen.known.insert((a.name.clone(), a.address.clone()));
     }
 
     /// An administrator has given the user a new password: they may try it.
     pub fn forget(&self, user: &str) {
         let n = name(user);
         let mut seen = self.0.lock().unwrap_or_else(|p| p.into_inner());
-        seen.failed.retain(|k, _| !matches!(k, Key::Pair(u, _) | Key::Name(u) if *u == n));
-        seen.told.retain(|k, _| !matches!(k, Key::Pair(u, _) | Key::Name(u) if *u == n));
+        seen.failed.retain(|k, _| !matches!(k, Key::Pair(u, _) | Key::Name(u) | Key::Host(u) if *u == n));
+        seen.told.retain(|k, _| !matches!(k, Key::Pair(u, _) | Key::Name(u) | Key::Host(u) if *u == n));
     }
 }
 
@@ -185,6 +220,28 @@ mod tests {
         assert!(g.begin_at("alice", "10.0.0.1", t + MINUTE * 15).unwrap_err().first);
         g.forget("ALICE");
         g.begin_at("alice", "10.0.0.1", t + MINUTE * 15).unwrap();
+    }
+
+    #[test]
+    fn the_hosts_accounts() {
+        let (g, t) = (Guard::default(), Instant::now());
+        let a = g.start("Ann@x.org", "10.0.0.1", t, true).unwrap();
+        g.succeeded(&a);
+        // few reach the directory, from however many places, and for longer
+        for i in 0..HOST {
+            g.start("ann@x.org", &format!("198.51.100.{i}"), t + MINUTE, true).unwrap();
+        }
+        assert_eq!(g.start("ann@x.org", "198.51.100.9", t + MINUTE * 20, true).unwrap_err().wait, MINUTE * 11);
+        // she herself still can, once
+        g.start("ann@x.org", "10.0.0.1", t + MINUTE * 2, true).unwrap();
+        assert!(g.start("ann@x.org", "10.0.0.1", t + MINUTE * 2, true).is_err());
+        assert!(g.start("ann@x.org", "10.0.0.1", t + MINUTE * 31, true).is_ok());
+        // when the host does not answer, nothing is counted
+        let g = Guard::default();
+        for _ in 0..20 {
+            g.undo(&g.start("bob", "10.0.0.1", t, true).unwrap());
+        }
+        assert!(g.0.lock().unwrap().failed.is_empty());
     }
 
     #[test]

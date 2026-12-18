@@ -1,0 +1,6 @@
+#%PAM-1.0
+# Who may log in to VMpire with their account on this host, when host_logins
+# is on in /etc/vmpire/vmpire.conf. No session is opened.
+auth       substack     password-auth
+account    required     pam_nologin.so
+account    include      password-auth

@@ -32,11 +32,11 @@ DOCS = pathlib.Path(__file__).resolve().parent
 SOURCE = DOCS / "USERS-GUIDE.md"
 README = DOCS.parent / "README.md"
 ROADMAP = DOCS.parent / "ROADMAP.md"
-ROADMAP_HEADING = "## 13. Roadmap"
+ROADMAP_HEADING = "## 14. Roadmap"
 ROADMAP_INTRO = """What is planned, and how much of it is done: a copy of `ROADMAP.md` in
 VMpire's repository, as it was for this version. Done parts name the
 version that brought them, from 0.6.0 on; the release notes in
-[chapter 12](#12-release-notes) say more about each. Plans change as the
+[chapter 13](#13-release-notes) say more about each. Plans change as the
 work goes on."""
 NAME = "VMpire-Users-Guide"
 
@@ -96,7 +96,7 @@ def roadmap_chapter():
     for line in lines[1:]:
         if line.startswith("## "):
             section += 1
-            line = f"### 13.{section} {line[3:]}"
+            line = f"### 14.{section} {line[3:]}"
         elif line.startswith(" "):
             line = " " + line
         out.append(line)

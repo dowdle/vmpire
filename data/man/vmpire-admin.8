@@ -1,4 +1,4 @@
-.TH VMPIRE-ADMIN 8 2026-12 "VMpire 0.7.1" "System Administration"
+.TH VMPIRE-ADMIN 8 2026-12 "VMpire 0.8.0" "System Administration"
 .nr HY 0
 .nh
 .SH NAME
@@ -26,7 +26,8 @@ It then works as the
 user, the one the web service runs as, so that VMpire's database keeps its
 owner. Changes take effect at once; the web service need not be restarted.
 .PP
-The accounts are VMpire's own, unrelated to the host's users. A name may
+The accounts are VMpire's own, unrelated to the host's users, unless one is
+set to log in with the host's password. A name may
 have letters, digits and
 .B . _ \- @
 (up to 64 characters). An
@@ -36,31 +37,48 @@ can do everything; a
 sees only the VMs and pools given to them, and may create VMs if allowed to.
 .SH COMMANDS
 .TP
-\fBadd\fR \fINAME\fR [\fB\-\-user\fR] [\fB\-\-can\-create\fR]
+\fBadd\fR \fINAME\fR [\fB\-\-user\fR] [\fB\-\-can\-create\fR] [\fB\-\-host\fR]
 Create an account, and ask for its password. Without
 .B \-\-user
 it is an administrator.
 .B \-\-can\-create
 lets a user create VMs (and upload ISO images); they then manage the VMs
 they make.
+With
+.B \-\-host
+the user logs in with the password of the host's user of that name, and no
+password is asked for.
 .TP
 .BI passwd " NAME"
 Set a new password. The account's open logins end.
 .TP
+.BI host\-login " NAME " yes | no
+Have the user log in with the password of the host's user of that name, or
+stop that: they then need a VMpire password (see
+.BR passwd ).
+Needs
+.B host_logins
+in
+.BR vmpire.conf (5).
+.TP
+.BI test\-login " NAME"
+Ask for a password, and tell whether the host takes it for VMpire, or why
+not. Changes nothing; the user needs no VMpire account.
+.TP
 .BI level " NAME " admin | user
-Make the account an administrator or a user. The last administrator cannot
-be made a user.
+Make the account an administrator or a user. The last administrator with a
+VMpire password cannot be made a user.
 .TP
 .BI can\-create " NAME " yes | no
 Allow a user to create VMs, or stop them. Administrators always may.
 .TP
 .BI remove " NAME"
 Delete an account, with its logins and its roles on VMs and pools. The VMs stay. The last
-administrator cannot be removed.
+administrator with a VMpire password cannot be removed.
 .TP
 .B list
-The accounts: name, level, whether they may create VMs, and when they were
-made.
+The accounts: name, level, whether they may create VMs, when they were
+made, and which password they log in with.
 .TP
 .B groups
 The groups and their members. A role on a VM or a pool given to a group is

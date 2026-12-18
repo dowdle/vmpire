@@ -1,5 +1,7 @@
 //! VMpire accounts and login sessions. Accounts belong to VMpire only:
-//! they have nothing to do with the host's operating-system accounts.
+//! they have nothing to do with the host's operating-system accounts, but
+//! one can be set to log in with the password of the host's account of the
+//! same name (host.rs). It has no password here then.
 
 use crate::db::now;
 use anyhow::{Result, bail};
@@ -49,6 +51,8 @@ pub struct User {
     /// May create VMs (administrators always may).
     pub can_create: bool,
     pub created_at: i64,
+    /// Logs in with the password of the host's account of this name.
+    pub host: bool,
 }
 
 impl User {
@@ -137,15 +141,26 @@ pub fn add_user_hashed(db: &Connection, username: &str, hash: Option<&str>) -> R
     Ok(())
 }
 
-/// Gives an account without a password one; one that has a password keeps it.
-pub fn give_first_password(db: &Connection, user_id: i64, hash: &str) -> Result<()> {
-    db.execute("UPDATE users SET password_hash = ?2 WHERE id = ?1 AND password_hash = ?3", params![user_id, hash, NO_PASSWORD])?;
+/// Makes an account that logs in with the host's password.
+pub fn add_host_user(db: &Connection, username: &str, level: Level, can_create: bool) -> Result<()> {
+    let tx = db.unchecked_transaction()?;
+    add_user_hashed(&tx, username, None)?;
+    set_host_login(&tx, username, true)?;
+    set_level(&tx, username, level)?;
+    set_can_create(&tx, username, can_create)?;
+    tx.commit()?;
     Ok(())
 }
 
-/// The ids of users without a password.
+/// Gives an account without a password one; one that has a password keeps it.
+pub fn give_first_password(db: &Connection, user_id: i64, hash: &str) -> Result<()> {
+    db.execute("UPDATE users SET password_hash = ?2 WHERE id = ?1 AND password_hash = ?3 AND host_login = 0", params![user_id, hash, NO_PASSWORD])?;
+    Ok(())
+}
+
+/// The ids of users who cannot log in: without a password, here or the host's.
 pub fn without_password(db: &Connection) -> Result<Vec<i64>> {
-    let mut st = db.prepare("SELECT id FROM users WHERE password_hash = ?1")?;
+    let mut st = db.prepare("SELECT id FROM users WHERE password_hash = ?1 AND host_login = 0")?;
     let out = st.query_map(params![NO_PASSWORD], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
     Ok(out)
 }
@@ -163,6 +178,9 @@ pub fn set_password(db: &Connection, username: &str, password: &str) -> Result<(
     if password.len() < 8 {
         bail!("passwords need at least 8 characters");
     }
+    if find(db, username).is_ok_and(|u| u.host) {
+        bail!("{username} logs in with the host's password; change that first");
+    }
     let hash = hash_password(password)?;
     let n = db.execute("UPDATE users SET password_hash = ?1 WHERE username = ?2", params![hash, username])?;
     if n == 0 {
@@ -179,7 +197,7 @@ pub fn set_password(db: &Connection, username: &str, password: &str) -> Result<(
 fn find(db: &Connection, username: &str) -> Result<User> {
     let u = db
         .query_row(
-            "SELECT id, username, level, can_create, created_at FROM users WHERE username = ?1",
+            "SELECT id, username, level, can_create, created_at, host_login FROM users WHERE username = ?1",
             params![username],
             row_user,
         )
@@ -198,11 +216,48 @@ fn row_user(r: &rusqlite::Row) -> rusqlite::Result<Option<User>> {
         level,
         can_create: r.get(3).unwrap_or_default(),
         created_at: r.get(4).unwrap_or_default(),
+        host: r.get(5).unwrap_or_default(),
     }))
 }
 
-fn admins(db: &Connection) -> Result<i64> {
-    Ok(db.query_row("SELECT count(*) FROM users WHERE level = 'admin'", [], |r| r.get(0))?)
+/// Whether this is the last administrator who can log in by VMpire alone.
+/// There is always one: a directory may be out of reach.
+fn is_last_admin(db: &Connection, u: &User) -> Result<bool> {
+    let own = "level = 'admin' AND host_login = 0 AND password_hash <> '!'";
+    let one: bool = db.query_row(&format!("SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1 AND {own})"), params![u.id], |r| r.get(0))?;
+    Ok(one && db.query_row(&format!("SELECT count(*) FROM users WHERE {own}"), [], |r| r.get::<_, i64>(0))? <= 1)
+}
+
+/// Sets whether an account logs in with the host's password. Either way it
+/// has no VMpire password afterwards, and its sessions end.
+pub fn set_host_login(db: &Connection, username: &str, on: bool) -> Result<()> {
+    let u = find(db, username)?;
+    if u.host == on {
+        return Ok(());
+    }
+    if on && u.username.eq_ignore_ascii_case("root") {
+        bail!("root does not log in with the host's password");
+    }
+    if on && is_last_admin(db, &u)? {
+        bail!("{} is the last administrator with a VMpire password, who can log in when the host's login system does not work; make another one first", u.username);
+    }
+    db.execute("UPDATE users SET host_login = ?2, password_hash = ?3 WHERE id = ?1", params![u.id, on, NO_PASSWORD])?;
+    db.execute("DELETE FROM sessions WHERE user_id = ?1", params![u.id])?;
+    Ok(())
+}
+
+/// Who a name typed at the login is: an account's, or the part before the @
+/// of a single account that logs in with the host's password.
+pub fn who(db: &Connection, typed: &str) -> Option<User> {
+    let typed = typed.trim();
+    if let Ok(u) = find(db, typed) {
+        return Some(u);
+    }
+    if typed.is_empty() || typed.contains('@') {
+        return None;
+    }
+    let mut all = list_users(db).ok()?.into_iter().filter(|u| u.host && u.username.split_once('@').is_some_and(|(n, _)| n.eq_ignore_ascii_case(typed)));
+    all.next().filter(|_| all.next().is_none())
 }
 
 pub fn get_user(db: &Connection, username: &str) -> Result<User> {
@@ -211,7 +266,7 @@ pub fn get_user(db: &Connection, username: &str) -> Result<User> {
 
 pub fn get_user_by_id(db: &Connection, id: i64) -> Result<User> {
     let u = db
-        .query_row("SELECT id, username, level, can_create, created_at FROM users WHERE id = ?1", params![id], row_user)
+        .query_row("SELECT id, username, level, can_create, created_at, host_login FROM users WHERE id = ?1", params![id], row_user)
         .optional()?;
     match u {
         Some(Some(u)) => Ok(u),
@@ -221,7 +276,7 @@ pub fn get_user_by_id(db: &Connection, id: i64) -> Result<User> {
 
 pub fn remove_user(db: &Connection, username: &str) -> Result<()> {
     let u = find(db, username)?;
-    if u.is_admin() && admins(db)? <= 1 {
+    if is_last_admin(db, &u)? {
         bail!("{} is the last administrator; make another one first", u.username);
     }
     db.execute("DELETE FROM users WHERE id = ?1", params![u.id])?;
@@ -230,7 +285,7 @@ pub fn remove_user(db: &Connection, username: &str) -> Result<()> {
 
 pub fn set_level(db: &Connection, username: &str, level: Level) -> Result<()> {
     let u = find(db, username)?;
-    if u.is_admin() && level != Level::Admin && admins(db)? <= 1 {
+    if level != Level::Admin && is_last_admin(db, &u)? {
         bail!("{} is the last administrator; make another one first", u.username);
     }
     db.execute("UPDATE users SET level = ?1 WHERE id = ?2", params![level.as_str(), u.id])?;
@@ -250,6 +305,9 @@ pub fn change_own_password(db: &Connection, user_id: i64, current: &str, new: &s
         bail!("passwords need at least 8 characters");
     }
     let hash: String = db.query_row("SELECT password_hash FROM users WHERE id = ?1", params![user_id], |r| r.get(0))?;
+    if hash == NO_PASSWORD {
+        bail!("you log in with the host's password; change it there");
+    }
     if !verify_password(current, &hash) {
         bail!("the current password is wrong");
     }
@@ -262,7 +320,7 @@ pub fn change_own_password(db: &Connection, user_id: i64, current: &str, new: &s
 }
 
 pub fn list_users(db: &Connection) -> Result<Vec<User>> {
-    let mut st = db.prepare("SELECT id, username, level, can_create, created_at FROM users ORDER BY username")?;
+    let mut st = db.prepare("SELECT id, username, level, can_create, created_at, host_login FROM users ORDER BY username")?;
     let rows = st.query_map([], row_user)?;
     let mut out = Vec::new();
     for r in rows {
@@ -301,13 +359,18 @@ pub fn login(db: &Connection, username: &str, password: &str) -> Result<Option<S
     if !verify_password(password, &hash) {
         return Ok(None);
     }
+    start_session(db, id).map(Some)
+}
+
+/// Logs a user in whose password was right. Returns the cookie's token.
+pub fn start_session(db: &Connection, id: i64) -> Result<String> {
     let token = random_token();
     let t = now();
     db.execute(
         "INSERT INTO sessions (token_hash, user_id, csrf, created_at, last_seen) VALUES (?1, ?2, ?3, ?4, ?4)",
         params![token_hash(&token), id, random_token(), t],
     )?;
-    Ok(Some(token))
+    Ok(token)
 }
 
 /// The session for a cookie token, if it is still valid (and marks it used).
@@ -317,10 +380,10 @@ pub fn session(db: &Connection, token: &str) -> Result<Option<Session>> {
     let h = token_hash(token);
     let row = db
         .query_row(
-            "SELECT u.id, u.username, u.level, u.can_create, u.created_at, s.csrf
+            "SELECT u.id, u.username, u.level, u.can_create, u.created_at, u.host_login, s.csrf
              FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?1",
             params![h],
-            |r| Ok((row_user(r)?, r.get::<_, String>(5)?)),
+            |r| Ok((row_user(r)?, r.get::<_, String>(6)?)),
         )
         .optional()?;
     let Some((Some(user), csrf)) = row else { return Ok(None) };
@@ -376,6 +439,39 @@ pub fn logout(db: &Connection, token: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_hosts_passwords() {
+        let db = crate::db::open_memory().unwrap();
+        add_user(&db, "alice", "correct horse", Level::Admin, false).unwrap();
+        // the last administrator who needs no directory stays so
+        assert!(set_host_login(&db, "alice", true).is_err());
+        add_host_user(&db, "ann@x.org", Level::Admin, false).unwrap();
+        assert!(set_host_login(&db, "alice", true).is_err() && remove_user(&db, "alice").is_err() && set_level(&db, "alice", Level::User).is_err());
+        assert!(add_host_user(&db, "root", Level::User, false).is_err());
+        assert!(find(&db, "root").is_err(), "nothing is left of it");
+        assert!(without_password(&db).unwrap().is_empty());
+        // no password opens it here, and none can be set
+        assert!(login(&db, "ann@x.org", "!").unwrap().is_none() && login(&db, "ann@x.org", "").unwrap().is_none());
+        assert!(set_password(&db, "ann@x.org", "a new password").is_err());
+        let ann = who(&db, "ANN").unwrap();
+        assert!(ann.host && ann.username == "ann@x.org");
+        give_first_password(&db, ann.id, "x").unwrap();
+        let t = start_session(&db, ann.id).unwrap();
+        assert!(session(&db, &t).unwrap().unwrap().user.host);
+        assert!(change_own_password(&db, ann.id, "!", "a new password", &t).is_err());
+        // which of two is meant cannot be told; only whole names are looked up
+        add_host_user(&db, "ann@y.org", Level::User, false).unwrap();
+        add_user(&db, "bob@x.org", "correct horse", Level::User, false).unwrap();
+        assert!(who(&db, "ann").is_none() && who(&db, "bob").is_none() && who(&db, "").is_none() && who(&db, "ann@z.org").is_none());
+        // back to a VMpire password: logged out, and none until it is set
+        set_host_login(&db, "ann@x.org", false).unwrap();
+        assert!(session(&db, &t).unwrap().is_none());
+        assert_eq!(without_password(&db).unwrap(), vec![ann.id]);
+        set_password(&db, "ann@x.org", "a new password").unwrap();
+        assert!(login(&db, "ann@x.org", "a new password").unwrap().is_some());
+        remove_user(&db, "alice").unwrap();
+    }
 
     #[test]
     fn users_and_sessions() {

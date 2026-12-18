@@ -1,8 +1,8 @@
 [Unit]
 Description=VMpire virtual machine manager (web interface)
 Documentation=file:///usr/share/doc/vmpire/INSTALL.md
-Wants=network-online.target vmpire-helper.socket
-After=network-online.target libvirtd.service virtqemud.service virtstoraged.service vmpire-helper.socket
+Wants=network-online.target vmpire-helper.socket vmpire-login.socket
+After=network-online.target libvirtd.service virtqemud.service virtstoraged.service vmpire-helper.socket vmpire-login.socket
 
 [Service]
 Type=simple

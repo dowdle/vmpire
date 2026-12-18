@@ -39,7 +39,8 @@ Make sure libvirt runs:
 
 ## 2. Create an administrator
 
-VMpire's accounts are its own, unrelated to the system's accounts:
+VMpire's accounts are its own, unrelated to the system's accounts (logging
+in with the host's passwords can be turned on later; see the User's Guide):
 
     sudo vmpire-admin add alice
 

@@ -212,6 +212,8 @@ const SCHEMA: &[&str] = &[
     ALTER TABLE pool_vms ADD COLUMN owner INTEGER REFERENCES users(id) ON DELETE SET NULL;
     ALTER TABLE pool_vms ADD COLUMN used_by TEXT;
     CREATE UNIQUE INDEX pool_vms_owner ON pool_vms (pool_id, owner) WHERE owner IS NOT NULL;",
+    // version 18: accounts that log in with the host's password (host.rs)
+    "ALTER TABLE users ADD COLUMN host_login INTEGER NOT NULL DEFAULT 0;",
 ];
 
 /// Opens (creating if needed) the database and brings its schema up to date.

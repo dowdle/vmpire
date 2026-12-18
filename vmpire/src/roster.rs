@@ -203,6 +203,9 @@ pub struct Facts {
     pub missing: HashSet<u32>,
     /// Whom the pool's guest settings give a password.
     pub guest_user: Option<String>,
+    /// Who is to log in with the host's password, but is not known there:
+    /// names in lower case.
+    pub strangers: HashSet<String>,
 }
 
 /// What is done for one person.
@@ -282,6 +285,9 @@ pub fn plan(p: &Pool, list: &List, f: &Facts, passwords: Passwords) -> Plan {
         }
         if let Err(e) = profiles::check_details(&r.full_name, &r.email) {
             l.errors.push(format!("{e:#}"));
+        }
+        if l.errors.is_empty() && f.strangers.contains(&r.username.to_lowercase()) {
+            l.notes.push("the host knows no such user: names must be as whoami shows them there".into());
         }
         let mine = f.places.iter().find(|x| x.owner.as_deref().is_some_and(|o| o.eq_ignore_ascii_case(&r.username)));
         let wanted = match r.number.as_str() {
@@ -371,11 +377,13 @@ pub fn plan(p: &Pool, list: &List, f: &Facts, passwords: Passwords) -> Plan {
 
 /// Makes the accounts and gives out the VMs: all of it, or nothing. `webs`:
 /// password hashes by name, for those who get one for VMpire's pages.
-pub fn apply(db: &Connection, p: &Pool, plan: &Plan, webs: &HashMap<String, String>) -> Result<()> {
+/// `host`: accounts without a password log in with the host's.
+pub fn apply(db: &Connection, p: &Pool, plan: &Plan, webs: &HashMap<String, String>, host: bool) -> Result<()> {
     if !plan.ok() {
         bail!("the list has errors; nothing was changed");
     }
     let tx = db.unchecked_transaction()?;
+    let without = accounts::without_password(&tx)?;
     for l in &plan.lines {
         if l.new {
             accounts::add_user_hashed(&tx, &l.username, webs.get(&l.username).map(String::as_str))?;
@@ -383,6 +391,9 @@ pub fn apply(db: &Connection, p: &Pool, plan: &Plan, webs: &HashMap<String, Stri
         let u = accounts::get_user(&tx, &l.username)?;
         if !l.new && let Some(h) = webs.get(&u.username) {
             accounts::give_first_password(&tx, u.id, h)?;
+        }
+        if host && (l.new || without.contains(&u.id)) {
+            accounts::set_host_login(&tx, &u.username, true)?;
         }
         // (what they have in their profile stays)
         let had = profiles::get(&tx, u.id)?;
@@ -405,12 +416,34 @@ pub fn apply(db: &Connection, p: &Pool, plan: &Plan, webs: &HashMap<String, Stri
 
 // ---- between the preview and the go-ahead ----
 
+/// What opens VMpire's pages to people who have no password for them yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Web {
+    /// Their password on the host.
+    Host,
+    /// A random one, shown once.
+    Random,
+    /// Nothing, until an administrator sets a password.
+    Nothing,
+}
+
+impl Web {
+    pub fn parse(s: &str) -> Option<Web> {
+        match s {
+            "host" => Some(Web::Host),
+            "random" => Some(Web::Random),
+            "nothing" => Some(Web::Nothing),
+            _ => None,
+        }
+    }
+}
+
 /// What to do with a list.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Wish {
     pub passwords: Passwords,
-    /// New accounts get a password for VMpire's own pages.
-    pub web: bool,
+    /// How accounts without a password get in to VMpire's own pages.
+    pub web: Web,
     /// Their VMs are started when done.
     pub start: bool,
 }
@@ -514,7 +547,7 @@ mod tests {
         assert_eq!(a.lines.iter().map(|l| (l.username.as_str(), l.new, l.number, l.password)).collect::<Vec<_>>(), [("Ann", false, Some(102), true), ("bob", true, Some(101), true), ("cleo", true, Some(103), true)]);
         assert!(a.lines[0].notes.is_empty() && a.lines[2].notes[0].contains("leading zeros"), "{a:?}");
         let webs = HashMap::from([("bob".to_string(), accounts::hash_password("web password").unwrap())]);
-        apply(&db, &p, &a, &webs).unwrap();
+        apply(&db, &p, &a, &webs, false).unwrap();
         let f = facts(&db, &p);
         assert_eq!(f.places[1].owner.as_deref(), Some("Ann"));
         assert_eq!(profiles::get(&db, accounts::get_user(&db, "ann").unwrap().id).unwrap().full_name, "Ann A");
@@ -531,6 +564,18 @@ mod tests {
         }
         assert!(accounts::login(&db, "cleo", "another one").unwrap().is_some() && accounts::login(&db, "bob", "another one").unwrap().is_none());
 
+        // with the host's passwords: for who has none here, and nobody else
+        let mut f = facts(&db, &p);
+        f.strangers.insert("eve@x.org".into());
+        let h = plan(&p, &parse(b"username\nbob\neve@x.org\n").unwrap(), &f, Passwords::New);
+        assert!(h.ok() && h.lines[0].notes.is_empty() && h.lines[1].notes[0].contains("whoami"));
+        apply(&db, &p, &h, &HashMap::new(), true).unwrap();
+        assert!(accounts::get_user(&db, "eve@x.org").unwrap().host && !accounts::get_user(&db, "bob").unwrap().host);
+        crate::pools::take_back(&db, &p, 104).unwrap();
+        accounts::remove_user(&db, "eve@x.org").unwrap();
+        crate::pools::was_reset(&db, "u104").unwrap();
+        let f = facts(&db, &p);
+
         // a newer list: only the new person's VM is touched
         let l = parse(b"username,password\nANN,01234567\ndan,22345678\n").unwrap();
         let b = plan(&p, &l, &f, Passwords::New);
@@ -545,7 +590,7 @@ mod tests {
         // a plan that no longer fits changes nothing
         crate::pools::assign(&db, &p, crate::access::Kind::User, "bob", None, &[]).unwrap_err();
         db.execute("UPDATE pool_vms SET owner = 1 WHERE number = 104", []).unwrap();
-        assert!(apply(&db, &p, &b, &HashMap::new()).is_err());
+        assert!(apply(&db, &p, &b, &HashMap::new(), false).is_err());
         assert!(accounts::get_user(&db, "dan").is_err(), "nor is the account made");
     }
 
@@ -564,7 +609,7 @@ mod tests {
         }
         assert!(a.lines[10].errors.is_empty() && a.lines[10].notes[0].contains("removes their files"));
         assert!(a.problems[0].contains("more free VMs"), "{:?}", a.problems);
-        assert!(apply(&db, &p, &a, &HashMap::new()).is_err());
+        assert!(apply(&db, &p, &a, &HashMap::new(), false).is_err());
         f.guest_user = None;
         assert!(plan(&p, &parse(b"user,password\njan,x\n").unwrap(), &Facts { running: HashSet::new(), ..f }, Passwords::New).problems[0].contains("guest settings"));
     }
@@ -572,7 +617,7 @@ mod tests {
     #[test]
     fn held() {
         let w = Waiting::default();
-        let wish = Wish { passwords: Passwords::New, web: false, start: false };
+        let wish = Wish { passwords: Passwords::New, web: Web::Nothing, start: false };
         let a = w.put(1, "kvm", List::default(), wish, Plan::default());
         assert!(w.take(2, "kvm", &a).is_none() && w.take(1, "lab", &a).is_none());
         assert!(w.take(1, "kvm", &a).is_some());
