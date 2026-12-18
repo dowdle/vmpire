@@ -7,6 +7,7 @@ pub mod cpu;
 pub mod db;
 pub mod desktop;
 pub mod distro;
+pub mod addresses;
 pub mod edit;
 pub mod groups;
 pub mod guard;

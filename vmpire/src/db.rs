@@ -202,6 +202,10 @@ const SCHEMA: &[&str] = &[
         source TEXT NOT NULL,
         at INTEGER NOT NULL
     );",
+    // version 16: a pool's first number, and the fixed address of the VM
+    // with that number (the others' follow; NULL: automatic)
+    "ALTER TABLE pools ADD COLUMN first_number INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE pools ADD COLUMN first_address TEXT;",
 ];
 
 /// Opens (creating if needed) the database and brings its schema up to date.

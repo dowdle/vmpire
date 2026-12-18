@@ -327,6 +327,8 @@ impl Hypervisor {
                         .ok_or_else(|| anyhow!("no network card {mac}"))?;
                     let dev = detach_nic_xml(&xml, nic, &mac);
                     d.detach_device_flags(&dev, sys::VIR_DOMAIN_DEVICE_MODIFY_CONFIG).map_err(err)?;
+                    let had: Vec<_> = crate::addresses::cards(&xml)?.into_iter().filter(|x| x.0.eq_ignore_ascii_case(&mac)).collect();
+                    crate::addresses::forget(c, &had);
                     if running {
                         if let Err(e) = d.detach_device_flags(&dev, sys::VIR_DOMAIN_DEVICE_MODIFY_LIVE) {
                             return Ok(format!(

@@ -380,22 +380,23 @@ For hosts where many people each have a VM of their own: staff desktops,
 developers' VMs, a class. Every part is optional and changes nothing for
 those who do not use it; pools shared by a group stay as they are.
 
-1. **Fixed addresses.** A VM on one of libvirt's own NAT or routed
+1. **Fixed addresses** (done). A VM on one of libvirt's own NAT or routed
    networks can be given an address that stays the same, also after a
    reset.
    - It is a DHCP reservation in the libvirt network, for the VM's MAC
      address: nothing is set up inside the guest, which only has to use
-     DHCP. It goes when the VM is deleted.
+     DHCP. It goes when the VM is deleted. The network and its VMs are
+     not interrupted, and the address may be in the network's DHCP range.
    - **For a pool:** the first VM's number and address are chosen, and
      the rest follow, so that a pool `kvm` starting at 101 has `kvm-101`
      at 192.168.122.101, `kvm-102` at .102 and so on. VMpire refuses
-     addresses that are outside the network or already taken.
+     addresses that are outside the network, already taken or in use.
+   - The DHCP server keeps a deleted VM's address for up to an hour; a
+     new pool's VM takes over its MAC address to have it at once.
    - Not on bridged networks, where the LAN's own DHCP server gives out
-     the addresses; the page says so.
-   - **To settle first:** changing a running network without
-     interrupting its VMs; whether addresses should be kept out of the
-     network's DHCP range; and stopping a guest from taking another
-     VM's address (libvirt's network filters).
+     the addresses.
+   - **Later, perhaps:** stopping a guest from taking another VM's
+     address (libvirt's network filters).
 
 2. **Assigned pools.** A choice for a pool: each of its VMs belongs to
    one person, instead of everyone with a role on the pool having all

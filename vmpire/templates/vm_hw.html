@@ -124,8 +124,11 @@
     <h2>Network</h2>
     {% if d.nics.is_empty() %}<p class="muted">No network cards.</p>{% else %}
     <table class="list">
-      <thead><tr><th>Type</th><th>Connected to</th><th>Model</th><th>MAC address</th><th></th></tr></thead>
+      <thead><tr><th>Type</th><th>Connected to</th><th>Model</th><th>MAC address</th><th>Fixed address</th><th></th></tr></thead>
       <tbody>{% for n in d.nics %}<tr><td>{{ n.kind }}</td><td>{{ n.source }}</td><td>{{ n.model }}</td><td><code>{{ n.mac }}</code></td>
+        <td>{% if let Some(a) = n.address %}{% if manage && admin %}<form class="inline" hx-post="/vms/{{ u }}/hw/nic-address" hx-target="#vm-hw" hx-swap="outerHTML" hx-disabled-elt="find button">
+          <input type="hidden" name="mac" value="{{ n.mac }}"><input name="address" value="{{ a }}" size="15" maxlength="15" placeholder="automatic" aria-label="Fixed address, empty: automatic">
+          <button class="btn small" type="submit">Set</button></form>{% else if a.is_empty() %}automatic{% else %}{{ a }} <span class="muted">(fixed)</span>{% endif %}{% else %}<span class="muted">from its network</span>{% endif %}</td>
         <td class="actions">{% if manage %}<button class="btn small danger" hx-post="/vms/{{ u }}/hw/nic-remove" hx-vals='{"mac": "{{ n.mac }}"}' hx-target="#vm-hw" hx-swap="outerHTML" hx-confirm="Remove the network card {{ n.mac }}?">Remove</button>{% endif %}</td></tr>{% endfor %}</tbody>
     </table>{% endif %}
     {% if manage %}

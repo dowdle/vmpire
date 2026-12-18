@@ -13,6 +13,10 @@ pub struct Pool {
     pub name: String,
     pub template: String,
     pub created_at: i64,
+    /// Its VMs are numbered from here.
+    pub first_number: u32,
+    /// The fixed address of the VM with that number; the others' follow.
+    pub first_address: Option<std::net::Ipv4Addr>,
     /// (number, VM UUID), by number.
     pub vms: Vec<(u32, String)>,
 }
@@ -25,9 +29,16 @@ impl Pool {
     pub fn vm_name(&self, n: u32) -> String {
         vm_name(&self.name, n)
     }
+    pub fn first_vm(&self) -> String {
+        self.vm_name(self.first_number)
+    }
     /// The lowest numbers not in use, `count` of them.
     pub fn free_numbers(&self, count: usize) -> Vec<u32> {
-        (1..).filter(|n| !self.vms.iter().any(|v| v.0 == *n)).take(count).collect()
+        (self.first_number..).filter(|n| !self.vms.iter().any(|v| v.0 == *n)).take(count).collect()
+    }
+    /// The fixed address of the VM with this number, if the pool has them.
+    pub fn address(&self, n: u32) -> Result<Option<std::net::Ipv4Addr>> {
+        self.first_address.map(|a| crate::addresses::plus(a, n.saturating_sub(self.first_number))).transpose()
     }
 }
 
@@ -47,10 +58,10 @@ pub fn check_name(name: &str) -> Result<()> {
 
 fn load(db: &Connection, where_: &str, arg: &dyn rusqlite::ToSql) -> Result<Vec<Pool>> {
     let mut st = db.prepare(&format!(
-        "SELECT p.id, p.name, t.name, p.created_at FROM pools p JOIN templates t ON t.id = p.template_id {where_} ORDER BY p.name COLLATE NOCASE"
+        "SELECT p.id, p.name, t.name, p.created_at, p.first_number, p.first_address FROM pools p JOIN templates t ON t.id = p.template_id {where_} ORDER BY p.name COLLATE NOCASE"
     ))?;
     let mut pools: Vec<Pool> = st
-        .query_map([arg], |r| Ok(Pool { id: r.get(0)?, name: r.get(1)?, template: r.get(2)?, created_at: r.get(3)?, vms: vec![] }))?
+        .query_map([arg], |r| Ok(Pool { id: r.get(0)?, name: r.get(1)?, template: r.get(2)?, created_at: r.get(3)?, first_number: r.get(4)?, first_address: r.get::<_, Option<String>>(5)?.and_then(|a| a.parse().ok()), vms: vec![] }))?
         .collect::<rusqlite::Result<_>>()?;
     let mut st = db.prepare("SELECT number, vm_uuid FROM pool_vms WHERE pool_id = ?1 ORDER BY number")?;
     for p in &mut pools {
@@ -76,6 +87,22 @@ pub fn create(db: &Connection, name: &str, template_id: i64, by: i64) -> Result<
         "INSERT INTO pools (name, template_id, created_by, created_at) VALUES (?1, ?2, ?3, ?4)",
         params![name, template_id, by, now()],
     )?;
+    Ok(())
+}
+
+/// The highest number a pool may start at.
+pub const MAX_FIRST: u32 = 9000;
+
+pub fn set_first_number(db: &Connection, name: &str, n: u32) -> Result<()> {
+    if n > MAX_FIRST {
+        bail!("pools are numbered from 0 to {MAX_FIRST} on");
+    }
+    db.execute("UPDATE pools SET first_number = ?2 WHERE name = ?1", params![name, n])?;
+    Ok(())
+}
+
+pub fn set_first_address(db: &Connection, name: &str, a: Option<std::net::Ipv4Addr>) -> Result<()> {
+    db.execute("UPDATE pools SET first_address = ?2 WHERE name = ?1", params![name, a.map(|a| a.to_string())])?;
     Ok(())
 }
 
@@ -219,6 +246,24 @@ mod tests {
         assert!(!no_cd(&db, id).unwrap());
         set_no_cd(&db, id, true).unwrap();
         assert!(no_cd(&db, id).unwrap());
+    }
+
+    #[test]
+    fn numbers_and_addresses() {
+        let db = crate::db::open_memory().unwrap();
+        db.execute_batch("INSERT INTO users (id, username, password_hash, level, created_at) VALUES (1, 'a', 'x', 'admin', 0);
+            INSERT INTO templates (id, name, os, domain_xml, disks, source_vm, created_by, created_at) VALUES (1, 't', 'linux', '<domain/>', '', 'v', 1, 0);").unwrap();
+        create(&db, "kvm", 1, 1).unwrap();
+        let p = get(&db, "kvm").unwrap();
+        assert_eq!((p.free_numbers(2), p.address(1).unwrap()), (vec![1, 2], None));
+        set_first_number(&db, "kvm", 101).unwrap();
+        set_first_address(&db, "kvm", Some("192.168.122.101".parse().unwrap())).unwrap();
+        add_vm(&db, p.id, 102, "a").unwrap();
+        let p = get(&db, "kvm").unwrap();
+        assert_eq!(p.free_numbers(3), vec![101, 103, 104]);
+        assert_eq!(p.vm_name(101), "kvm-101");
+        assert_eq!(p.address(162).unwrap().unwrap().to_string(), "192.168.122.162");
+        assert!(set_first_number(&db, "kvm", MAX_FIRST + 1).is_err());
     }
     use crate::accounts::{Level, add_user, get_user};
 

@@ -28,6 +28,14 @@
     <p class="muted">For every VM of the pool, and those added later. Running VMs take it at their next full start: shut down, then start.</p>
   </section>
   <section class="panel">
+    <h2>Fixed addresses</h2>
+    <form class="inline" hx-post="/pools/{{ p|urlencode }}/addresses" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="find button">
+      <label>Address of {{ pool.first_vm() }} <input name="address" value="{% if let Some(a) = pool.first_address %}{{ a }}{% endif %}" size="15" maxlength="15" placeholder="automatic"></label>
+      <button class="btn" type="submit">Apply to all its VMs</button>
+    </form>
+    <p class="muted">The others follow, by their numbers; VMs added later too. They stay the same after a reset. Only on libvirt's own networks, for guests that use DHCP. Empty: any free addresses.</p>
+  </section>
+  <section class="panel">
     <h2>CD drive</h2>
     <form class="form" hx-post="/pools/{{ p|urlencode }}/cd" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="find button">
       <label class="check"><input type="checkbox" name="no_cd" value="yes"{% if no_cd %} checked{% endif %}> No CD drive in its VMs</label>

@@ -20,9 +20,14 @@
   {% if templates.is_empty() %}<p class="muted">Pools are made from a template; make one first (see <a href="/templates">Templates</a>).</p>{% else %}
   <form class="form" hx-post="/pools/new" hx-target="#pool-list" hx-disabled-elt="find button">
     <div class="row3">
-      <label>Name <input name="name" required maxlength="60" pattern="[A-Za-z0-9_][A-Za-z0-9._\-]*"><small>VMs are named NAME-01, NAME-02, …</small></label>
+      <label>Name <input name="name" required maxlength="60" pattern="[A-Za-z0-9_][A-Za-z0-9._\-]*"><small>VMs are named NAME-01, NAME-02, … from the first number on.</small></label>
       <label>Template <select name="template">{% for t in templates %}<option>{{ t }}</option>{% endfor %}</select></label>
       <label>VMs <input name="count" type="number" min="1" max="200" value="5" required></label>
+    </div>
+    <div class="row2">
+      <label>First number <input name="first" type="number" min="0" max="9000" value="1"></label>
+      <label>Fixed address of the first VM <input name="address" maxlength="15" placeholder="automatic">
+        <small>Such as 192.168.122.101; the others follow, by their numbers. Only on libvirt's own networks. Empty: any free addresses.</small></label>
     </div>
     {% if storages.len() > 1 %}<label>Keep the VMs' disks in <select name="storage">{% for l in storages %}<option value="{{ l.0 }}">{{ l.1 }}</option>{% endfor %}</select></label>{% endif %}
     {% if let Some(why) = no_helper %}<small class="muted">To set the guests' host names, passwords, SSH keys and more here: {{ why }}.</small>

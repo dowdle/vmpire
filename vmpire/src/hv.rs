@@ -19,6 +19,8 @@ pub struct Hypervisor {
     uri: String,
     conn: Mutex<Option<Connect>>,
     jobs: Mutex<crate::moves::Jobs>,
+    /// MAC addresses of deleted VMs, whose addresses may still be leased.
+    pub(crate) gone: Mutex<std::collections::HashSet<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -197,7 +199,7 @@ impl Hypervisor {
         // libvirt would print every error to stderr, including expected ones
         // (such as looking up something not there yet); VMpire reports its own.
         virt::error::clear_error_callback();
-        Hypervisor { uri: uri.into(), conn: Mutex::new(None), jobs: Default::default() }
+        Hypervisor { uri: uri.into(), conn: Mutex::new(None), jobs: Default::default(), gone: Default::default() }
     }
 
     pub(crate) fn jobs(&self) -> std::sync::MutexGuard<'_, crate::moves::Jobs> {
@@ -319,6 +321,9 @@ pub struct NicInfo {
     pub source: String,
     pub model: String,
     pub mac: String,
+    /// On a libvirt network with DHCP: the address it always gets (empty:
+    /// any). None: it cannot have one.
+    pub address: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -616,11 +621,14 @@ impl Hypervisor {
                                 .and_then(|s| s.attribute("network").or(s.attribute("bridge")).or(s.attribute("dev")))
                                 .unwrap_or(if kind == "user" { "user-mode (passt)" } else { "" })
                                 .to_string();
+                            let mac = n.children().find(|x| x.has_tag_name("mac")).and_then(|m| m.attribute("address")).unwrap_or("").to_string();
+                            let address = (kind == "network").then(|| crate::addresses::fixed(c, &source, &mac)).flatten();
                             nics.push(NicInfo {
+                                address,
                                 kind,
                                 source,
                                 model: n.children().find(|x| x.has_tag_name("model")).and_then(|m| m.attribute("type")).unwrap_or("").into(),
-                                mac: n.children().find(|x| x.has_tag_name("mac")).and_then(|m| m.attribute("address")).unwrap_or("").into(),
+                                mac,
                             });
                         }
                         "tpm" => tpm = true,
@@ -701,7 +709,10 @@ impl Hypervisor {
                 | sys::VIR_DOMAIN_UNDEFINE_NVRAM
                 | sys::VIR_DOMAIN_UNDEFINE_CHECKPOINTS_METADATA
                 | sys::VIR_DOMAIN_UNDEFINE_TPM;
+            let cards = crate::addresses::cards(&xml).unwrap_or_default();
             d.undefine_flags(flags).map_err(err)?;
+            crate::addresses::forget(c, &cards);
+            self.gone.lock().unwrap_or_else(|p| p.into_inner()).extend(cards.into_iter().map(|x| x.0));
             let mut report = DeleteReport::default();
             for f in files {
                 if delete_disks && ours(&f).is_some() {

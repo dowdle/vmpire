@@ -1125,6 +1125,8 @@ async fn vm_access_op(
 #[template(path = "vm_hw.html")]
 struct VmHw {
     manage: bool,
+    /// May give fixed addresses.
+    admin: bool,
     d: VmDetails,
     isos: Vec<(String, String)>,
     nets: Vec<(String, String)>,
@@ -1200,6 +1202,7 @@ async fn hw(st: &S, user: &User, role: Role, uuid: String, mut notice: Option<St
     }
     let job = st.hv.job(&uuid);
     let hv = st.hv.clone();
+    let admin = user.is_admin();
     let (st2, user) = (st.clone(), user.clone());
     let r = blocking(move || {
         let storages = location_choices(&st2, &user);
@@ -1222,6 +1225,7 @@ async fn hw(st: &S, user: &User, role: Role, uuid: String, mut notice: Option<St
             cpus,
             storages,
             manage: role.manages() && job.is_none(),
+            admin,
             job,
             d,
             isos: isos.iter().map(|f| (f.name.clone(), f.name.clone())).collect(),
@@ -1369,6 +1373,7 @@ async fn vm_edit(
         "cd-add" => "Add CD drive",
         "nic-add" => "Add network card",
         "nic-remove" => "Remove network card",
+        "nic-address" => "Change fixed address",
         "boot" => "Change boot order",
         "reset" => "Reset to template",
         "customize" => "Set up guest",
@@ -1405,6 +1410,17 @@ async fn vm_edit(
             "cd-add" => Edit::AddCd,
             "nic-add" => Edit::AddNic { net: parse_net(&hv, &get("net"))? },
             "nic-remove" => Edit::RemoveNic { mac: get("mac") },
+            "nic-address" => {
+                if !user.is_admin() {
+                    anyhow::bail!("only administrators give VMs fixed addresses");
+                }
+                let to = Some(get("address")).filter(|a| !a.is_empty()).map(|a| crate::addresses::parse(&a)).transpose()?;
+                hv.set_address(&u, &get("mac"), to)?;
+                return Ok(match to {
+                    Some(a) => format!("Its address is always {a} from now on. A running guest takes it when it next asks for one, at the latest at its next start."),
+                    None => "It gets any free address from now on.".into(),
+                });
+            }
             "boot" => Edit::BootCdFirst(get("first") == "cd"),
             "reset" => return reset_vm(&st2, &u, password(f.get("password").map(String::as_str).unwrap_or_default())?),
             "customize" => return customize_vm(&st2, &user, &u, &GuestInput::from_map(&f)),
@@ -3112,6 +3128,20 @@ async fn pools_page(State(st): State<S>, Auth(s): Auth, Query(q): Query<PoolsQue
     render(PoolsPage { c: chrome(&st, s, "pools").await, list })
 }
 
+/// Whether the addresses for new VMs with these numbers can be had.
+fn pool_addresses_free(st: &S, p: &crate::pools::Pool, template_xml: &str, numbers: &[u32]) -> anyhow::Result<()> {
+    if p.first_address.is_none() {
+        return Ok(());
+    }
+    let s = st.hv.subnet(&crate::addresses::network_of(template_xml)?)?;
+    for n in numbers {
+        if let Some(a) = p.address(*n)? {
+            s.check_new(a).with_context(|| format!("the fixed address of {}", p.vm_name(*n)))?;
+        }
+    }
+    Ok(())
+}
+
 /// Makes VMs for the pool with the lowest free numbers until it has
 /// `count`. Returns how many were made and the first failure.
 fn grow_pool(st: &S, pool: &str, count: u32, start: bool, secret: Option<Secret>, tell: &dyn Fn(&str, u64)) -> (u32, Option<anyhow::Error>) {
@@ -3133,6 +3163,9 @@ fn grow_pool(st: &S, pool: &str, count: u32, start: bool, secret: Option<Secret>
         return (0, Some(anyhow::anyhow!("a pool holds at most {} VMs", crate::pools::MAX_VMS)));
     }
     let want = (count as usize).saturating_sub(p.vms.len());
+    if let Err(e) = pool_addresses_free(st, &p, &t.domain_xml, &p.free_numbers(want)) {
+        return (0, Some(e));
+    }
     let mut made = 0;
     for n in p.free_numbers(want) {
         let name = p.vm_name(n);
@@ -3150,6 +3183,9 @@ fn grow_pool(st: &S, pool: &str, count: u32, start: bool, secret: Option<Secret>
             }
             pool_memory(st, p.id, &uuid).with_context(|| format!("{name} was made, but its memory settings were not changed"))?;
             pool_cd(st, p.id, &uuid).with_context(|| format!("{name} was made, but its CD drive could not be taken out"))?;
+            if let Some(a) = p.address(n)? {
+                st.hv.set_new_address(&uuid, a).with_context(|| format!("{name} was made, but without its fixed address"))?;
+            }
             if start {
                 st.hv.act(&uuid, Action::Start).with_context(|| format!("{name} was made but did not start"))?;
             }
@@ -3171,6 +3207,11 @@ struct PoolNewForm {
     count: String,
     #[serde(default)]
     storage: String,
+    /// The first VM's number and (if not empty) fixed address.
+    #[serde(default)]
+    first: String,
+    #[serde(default)]
+    address: String,
     start: Option<String>,
     #[serde(flatten)]
     guest: GuestInput,
@@ -3191,6 +3232,11 @@ async fn pool_new(State(st): State<S>, Auth(s): Auth, Form(f): Form<PoolNewForm>
         if !(1..=crate::pools::MAX_VMS).contains(&count) {
             anyhow::bail!("a pool holds 1 to {} VMs", crate::pools::MAX_VMS);
         }
+        let first = match f.first.trim() {
+            "" => 1,
+            n => n.parse().ok().filter(|n| *n <= crate::pools::MAX_FIRST).ok_or_else(|| anyhow::anyhow!("the first number must be a whole number up to {}", crate::pools::MAX_FIRST))?,
+        };
+        let address = Some(f.address.trim()).filter(|a| !a.is_empty()).map(crate::addresses::parse).transpose()?;
         let customize = f.guest.customize.is_some();
         let (g, secret) = if customize { f.guest.settings(&user)? } else { Default::default() };
         {
@@ -3209,7 +3255,12 @@ async fn pool_new(State(st): State<S>, Auth(s): Auth, Form(f): Form<PoolNewForm>
                 }
                 crate::cloudinit::check(&g, secret.is_some())?;
             }
+            crate::pools::check_name(&name)?;
+            let plan = crate::pools::Pool { id: 0, name: name.clone(), template: t.name.clone(), created_at: 0, first_number: first, first_address: address, vms: vec![] };
+            pool_addresses_free(&st2, &plan, &t.domain_xml, &plan.free_numbers(count as usize))?;
             crate::pools::create(&db, &name, t.id, user.id)?;
+            crate::pools::set_first_number(&db, &name, first)?;
+            crate::pools::set_first_address(&db, &name, address)?;
             storage::set_of_vm_pool(&db, &name, l.id)?;
             if customize {
                 let id = crate::pools::get(&db, &name)?.id;
@@ -3414,6 +3465,7 @@ async fn pool_op(
         "guest" => "Change pool's guest settings",
         "memory" => "Change pool's memory settings",
         "cd" => "Change pool's CD drives",
+        "addresses" => "Change pool's fixed addresses",
         "grant" => "Give access to pool",
         "revoke" => "Take pool access away",
         "delete" => "Delete pool",
@@ -3511,6 +3563,18 @@ async fn pool_op(
                 let on = i.customize.is_some();
                 crate::customize::keep_for_pool(&db, p.id, on.then_some(&Settings { hostname: None, ..g }))?;
                 if on { "Saved. VMs get these settings when they are added or reset.".into() } else { "The pool's guests are not set up any more. VMs there are stay as they are until they are reset.".to_string() }
+            }
+            "addresses" => {
+                let first = Some(get("address")).filter(|a| !a.is_empty()).map(|a| crate::addresses::parse(&a)).transpose()?;
+                let p = crate::pools::Pool { first_address: first, ..p };
+                let all = p.vms.iter().map(|(n, u)| Ok((u.clone(), p.address(*n)?))).collect::<anyhow::Result<Vec<_>>>()?;
+                st.hv.set_addresses(&all)?;
+                let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+                crate::pools::set_first_address(&db, &p.name, first)?;
+                match first {
+                    Some(a) => format!("{} has {a} and the others follow. Running guests take their addresses when they next ask, at the latest at their next start.", p.vm_name(p.first_number)),
+                    None => "Its VMs get any free addresses from now on.".into(),
+                }
             }
             "size" => {
                 let count: u32 = get("count").parse().map_err(|_| anyhow::anyhow!("the number of VMs must be a whole number"))?;
