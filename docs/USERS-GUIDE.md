@@ -398,8 +398,8 @@ new password ([section 5.6](#56-users)); restarting vmpired ends all of them.
 
 ### 4.2 Around the pages
 
-The bar at the top has the pages you may use, the host's name, your user
-name (it opens **My account**) and **Log out**. The penguin and the name
+The bar at the top has the pages you may use, your user name (it opens
+**My account**) and **Log out**. The penguin and the name
 VMpire go back to the page you started with.
 
 ![The VM list, as an administrator sees it](images/vms.png)
@@ -455,7 +455,10 @@ administrator can also copy ISO files straight into
 
 **Downloading an ISO.** Administrators can have VMpire download an ISO
 on the host itself, which is usually much faster than downloading it
-through the browser and uploading it again:
+through the browser and uploading it again. Both ways are on the **Add
+one** tab:
+
+![Adding an ISO image: uploading or downloading it](images/iso-add.png)
 
 - **Download an ISO** takes the ISO's address and, optionally, its
   checksum: the SHA-256 or SHA-512 value, its line from the distribution's
@@ -547,7 +550,7 @@ templates ([section 6](#6-templates-clones-and-pools)).
 
 Click a VM's name to open its page:
 
-![A running VM's page](images/vm-top.png)
+![A running VM's page, on its Overview tab](images/vm-top.png)
 
 At the top are the VM's state and buttons: **Console**, **Shut down**
 (asks the guest to shut down, like a power button), **Reboot**,
@@ -575,6 +578,9 @@ opens it again. Changing tabs keeps what you have typed but not saved.
   time. Those who manage the VM also see who has it open. The memory is
   what the VM takes from the host, which is often more than its programs
   use at the moment.
+
+  ![What a VM uses: the Use tab](images/vm-use.png)
+
 - **Overview:** **Ways in** and **Guest**, what VMpire learns about the
   running guest
   ([section 5.5](#55-guest-information-and-ways-in)); and the operating
@@ -600,7 +606,7 @@ opens it again. Changing tabs keeps what you have typed but not saved.
 - **Activity:** what was done with the VM lately, and by whom, for those
   who manage it ([section 5.13](#513-the-activity-log)).
 
-![Hardware settings](images/hardware.png)
+![The Hardware tab](images/hardware.png)
 
 On a running VM, the CD and adding a virtio disk take effect at once;
 CPU and memory changes, and most others, when the VM is next started
@@ -924,10 +930,13 @@ updates itself.
   ([section 5.16](#516-sharing-memory-between-vms)).
 - **Busiest VMs**, **Pools** and **Storage**. A VM's disk files start
   small: *may grow to* is how much the disks in a location take when full.
-- **Use of the host:** graphs of the last hour, day and month.
-- **Latest activity**, from the log.
+- **Use of the host**, on the **Graphs** tab: graphs of the last hour, day
+  and month.
+- **Latest activity**, from the log, on a tab of its own.
 
-**Current activity** shows who is doing what now:
+![The dashboard's graphs](images/dashboard-graphs.png)
+
+**Current activity**, on the **Who is on** tab, shows who is doing what now:
 
 ![Current activity](images/activity.png)
 
@@ -1352,7 +1361,7 @@ The pool's page controls all its VMs together. Its tabs are **VMs**,
 (Size, Memory, Fixed addresses and CD drive), **Guest settings** and
 **Delete**:
 
-![A pool's page](images/pool.png)
+![A pool's page, on its VMs tab](images/pool.png)
 
 - **Start all**, **Shut down all**, **Force off all**, and **Reset all to
   template** (the shut-off ones).
@@ -1371,6 +1380,9 @@ The pool's page controls all its VMs together. Its tabs are **VMs**,
   keep theirs: shut them down and click the button again. Unticked, VMs
   added later have the template's drive; one VM gets one back with **Add
   CD drive** on its page.
+
+  ![A pool's settings](images/pool-settings.png)
+
 - **Guest settings:** what each VM's guest is given before its first start
   ([section 6.3](#63-vms-from-a-template-clones)); they can be chosen when
   the pool is made, too. Every VM gets its own name as its host name
@@ -1733,9 +1745,10 @@ is for a VM that does not respond.
 
 ### 8.2 The VM's page
 
-A user sees the VM's notes, ways in, guest information and hardware,
-without the controls for changing them. The notes are where those who
-manage the VM say what it is for:
+A user sees the VM's ways in and guest information (**Overview**), what it
+uses (**Use**), its hardware and its notes, without the controls for
+changing them. The notes are where those who manage the VM say what it is
+for.
 
 ![A VM's page, for a user who uses it](images/carol-vm.png)
 

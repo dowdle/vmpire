@@ -78,7 +78,8 @@ th, td { padding: .4em .6em; vertical-align: top; border: 1px solid #d9dde3; }
 tr:nth-child(even) td { background: #f7f8fa; }
 blockquote { margin: 1em 0; padding: .5em 1em; background: #eef3fd; border-left: 4px solid #1f63e0; border-radius: 4px; }
 blockquote p { margin: .2em 0; }
-img { max-width: 100%; max-height: 8.3in; box-sizing: border-box; }
+img { max-width: 100%; max-height: 7.5in; box-sizing: border-box; }
+p:has(+ p > img:only-child) { break-inside: avoid; }
 p.figure, p:has(> img:only-child) { text-align: center; margin: 1em 0; break-inside: avoid; }
 p.figure img, p:has(> img:only-child) img { border: 1px solid #d0d4da; border-radius: 6px; box-shadow: 0 2px 8px rgb(0 0 0 / 12%); }
 p.diagram img { border: 0 !important; box-shadow: none !important; }
