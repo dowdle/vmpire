@@ -4,7 +4,7 @@
 
 Name:           vmpire
 Version:        0.8.0
-Release:        0.2.test%{?dist}
+Release:        0.3.test%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
 License:        GPL-3.0-or-later AND 0BSD
@@ -146,6 +146,10 @@ fi
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
+* Tue Dec 22 2026 VMpire developers - 0.8.0-0.3.test
+- The list of cloud images has Debian's generic image instead of
+  genericcloud, whose kernel lacks what desktops need (from 0.7.2).
+
 * Tue Dec 22 2026 VMpire developers - 0.8.0-0.2.test
 - The long pages are split into tabs.
 - The Templates page has the cloud images and the import form as tabs.
@@ -158,7 +162,11 @@ fi
 - Accounts can log in with the password they have on the host, such as
   Active Directory's (host_logins in vmpire.conf; off by default).
 
-* Fri Dec 18 2026 VMpire developers - 0.7.1-0.1.test
+* Fri Dec 18 2026 VMpire developers - 0.7.2-0.1.test
+- The list of cloud images has Debian's generic image instead of
+  genericcloud, whose kernel lacks what desktops need.
+
+* Fri Dec 18 2026 VMpire developers - 0.7.1-1
 - Guest settings can allow SSH logins with a password, which most cloud
   images turn off and Entanglement needs.
 - Repeated failed logins are refused for a while.

@@ -111,7 +111,7 @@ pub fn built_in() -> Catalog {
                 "debian",
                 "Debian 13",
                 "",
-                "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2",
+                "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2",
                 "https://cloud.debian.org/images/cloud/trixie/latest/SHA512SUMS",
                 "debian-13-cloud",
             ),
@@ -213,7 +213,13 @@ fn keys() -> Vec<&'static str> {
 
 /// The list of cloud images: the last one found, or the built-in one.
 pub fn load(state_dir: &Path) -> Catalog {
-    load_list(&path(state_dir), built_in(), &keys())
+    let mut c = load_list(&path(state_dir), built_in(), &keys());
+    // A list kept by 0.7.1 or before has Debian's genericcloud image; the
+    // generic one is beside it, in the same checksum file.
+    for i in c.images.iter_mut().filter(|i| i.key == "debian") {
+        i.url = i.url.replace("-genericcloud-", "-generic-");
+    }
+    c
 }
 
 /// Looks on the servers for the newest image of each distribution, and
@@ -343,7 +349,8 @@ fn fedora() -> Result<Image> {
 }
 
 /// Debian: of the releases' `latest` folders, the one with the highest
-/// number in its genericcloud image's name.
+/// number in its generic image's name. (Not genericcloud: its kernel has no
+/// graphics, USB or mouse drivers, which a desktop needs.)
 fn debian() -> Result<Image> {
     let base = "https://cloud.debian.org/images/cloud/";
     let mut best: Option<(u32, String)> = None;
@@ -355,20 +362,20 @@ fn debian() -> Result<Image> {
         let Ok(sums) = fetch(&format!("{base}{name}/latest/SHA512SUMS")) else { continue };
         for line in sums.lines() {
             let Some(file) = line.split_whitespace().last() else { continue };
-            if let Some(n) = file.strip_prefix("debian-").and_then(|f| f.strip_suffix("-genericcloud-amd64.qcow2")).and_then(|n| n.parse::<u32>().ok())
+            if let Some(n) = file.strip_prefix("debian-").and_then(|f| f.strip_suffix("-generic-amd64.qcow2")).and_then(|n| n.parse::<u32>().ok())
                 && best.as_ref().is_none_or(|b| n > b.0)
             {
                 best = Some((n, name.to_string()));
             }
         }
     }
-    let (n, name) = best.ok_or_else(|| anyhow!("found no genericcloud image"))?;
+    let (n, name) = best.ok_or_else(|| anyhow!("found no generic image"))?;
     let dir = format!("{base}{name}/latest/");
     Ok(image(
         "debian",
         format!("Debian {n}"),
         String::new(),
-        format!("{dir}debian-{n}-genericcloud-amd64.qcow2"),
+        format!("{dir}debian-{n}-generic-amd64.qcow2"),
         format!("{dir}SHA512SUMS"),
         format!("debian-{n}-cloud"),
     ))
@@ -512,8 +519,8 @@ mod tests {
         let h = "a".repeat(64);
         let bsd = format!("# Fedora-x.qcow2: 1 bytes\nSHA256 (Fedora-x.qcow2) = {h}\nSHA256 (Fedora-x.qcow2.other) = {}\n", "b".repeat(64));
         assert_eq!(checksum_for(&bsd, "Fedora-x.qcow2").unwrap(), crate::images::Checksum::Sha256(h.clone()));
-        let gnu = format!("{}  debian-13-genericcloud-amd64.qcow2\n", "c".repeat(128));
-        assert!(matches!(checksum_for(&gnu, "debian-13-genericcloud-amd64.qcow2").unwrap(), crate::images::Checksum::Sha512(_)));
+        let gnu = format!("{}  debian-13-generic-amd64.qcow2\n", "c".repeat(128));
+        assert!(matches!(checksum_for(&gnu, "debian-13-generic-amd64.qcow2").unwrap(), crate::images::Checksum::Sha512(_)));
         let star = format!("{h} *resolute-server-cloudimg-amd64.img\n{} *resolute-server-cloudimg-amd64v3.img\n", "d".repeat(64));
         assert_eq!(checksum_for(&star, "resolute-server-cloudimg-amd64.img").unwrap(), crate::images::Checksum::Sha256(h.clone()));
         assert!(checksum_for(&star, "amd64.img").is_err());
@@ -546,10 +553,12 @@ mod tests {
         let mut c = built_in();
         c.images.retain(|i| i.key == "debian");
         c.images[0].release = "Debian 14".into();
+        c.images[0].url = c.images[0].url.replace("-generic-", "-genericcloud-");
         std::fs::write(path(&dir), serde_json::to_vec(&c).unwrap()).unwrap();
         let l = load(&dir);
         assert_eq!(l.images.len(), DISTROS.len());
         assert_eq!(l.images[1].release, "Debian 14");
+        assert_eq!(l.images[1].file(), "debian-13-generic-amd64.qcow2");
         assert_eq!(l.images[0].key, "fedora");
         std::fs::remove_dir_all(&dir).unwrap();
     }

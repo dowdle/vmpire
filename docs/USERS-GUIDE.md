@@ -150,8 +150,8 @@ remote desktops they use Entanglement's web page or its client (see
 
 | System | Package | Tested |
 |---|---|---|
-| **Fedora** | `vmpire-0.7.0-1.fc45.x86_64.rpm` | Fedora 45 |
-| **Enterprise Linux 10** (RHEL 10, AlmaLinux 10, Rocky Linux 10) | `vmpire-0.7.0-1.el10.x86_64.rpm` | AlmaLinux 10.3 |
+| **Fedora** | `vmpire-0.7.1-1.fc45.x86_64.rpm` | Fedora 45 |
+| **Enterprise Linux 10** (RHEL 10, AlmaLinux 10, Rocky Linux 10) | `vmpire-0.7.1-1.el10.x86_64.rpm` | AlmaLinux 10.3 |
 
 Enterprise Linux 10 needs **EPEL** for noVNC. Enterprise Linux 9,
 Debian and Ubuntu are not supported as hosts (0.3.0 was the last release
@@ -171,14 +171,14 @@ host, with `sudo`.
 **Fedora:**
 
 ```
-sudo dnf install ./vmpire-0.7.0-1.fc45.x86_64.rpm
+sudo dnf install ./vmpire-0.7.1-1.fc45.x86_64.rpm
 ```
 
 **Enterprise Linux 10** (turn on EPEL first, for noVNC):
 
 ```
 sudo dnf install epel-release
-sudo dnf install ./vmpire-0.7.0-1.el10.x86_64.rpm
+sudo dnf install ./vmpire-0.7.1-1.el10.x86_64.rpm
 ```
 
 The package manager installs libvirt, QEMU, OVMF, swtpm and noVNC with
@@ -1439,16 +1439,17 @@ The list, with the files it had when this version was made:
 | Distribution | Image | Checksum file |
 |---|---|---|
 | [Fedora 45](https://fedoraproject.org/cloud/download) | `Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2` | `Fedora-Cloud-45-1.4-x86_64-CHECKSUM` |
-| [Debian 13](https://cloud.debian.org/images/cloud/) | `debian-13-genericcloud-amd64.qcow2` (in `trixie/latest/`) | `SHA512SUMS` |
+| [Debian 13](https://cloud.debian.org/images/cloud/) | `debian-13-generic-amd64.qcow2` (in `trixie/latest/`) | `SHA512SUMS` |
 | [Ubuntu 26.04 LTS](https://cloud-images.ubuntu.com/) | `resolute-server-cloudimg-amd64.img` (in `resolute/current/`) | `SHA256SUMS` |
 | [AlmaLinux 10](https://almalinux.org/get-almalinux/) | `AlmaLinux-10-GenericCloud-latest.x86_64.qcow2` | `CHECKSUM` |
 | [Rocky Linux 10](https://rockylinux.org/download) | `Rocky-10-GenericCloud-Base.latest.x86_64.qcow2` | the image's name followed by `.CHECKSUM` |
 | [CentOS Stream 10](https://www.centos.org/download/) | `CentOS-Stream-GenericCloud-10-latest.x86_64.qcow2` | the image's name followed by `.SHA256SUM` |
 
 Images named "latest" keep their name when a new build comes out, so the
-same address always gives the newest build. Debian's `genericcloud`
-image leaves out drivers for real hardware, which VMs do not need; its
-`generic` image works too.
+same address always gives the newest build. Of Debian's
+images, take `generic`. Its `genericcloud` image is smaller, but has a
+kernel without graphics, USB and mouse drivers: enough for a server, not
+for a desktop ([chapter 11](#11-troubleshooting)).
 
 **Importing one.** Use the **Import** tab of the **Templates**
 page (administrators, and users who can create VMs; only administrators
@@ -2181,6 +2182,21 @@ Active Directory) in the template.
   which is not made. On the console, `cloud-init status --long` and
   `/var/log/cloud-init.log` say what happened
   ([section 6.7](#67-cloud-init-explained)).
+- **The mouse does not work in a Debian desktop, or GNOME uses X11 instead
+  of Wayland:** the VM has Debian's cloud kernel (`uname -r` ends in
+  `-cloud-amd64`), which has no drivers for either. It comes with the
+  `genericcloud` image, which VMpire offered until version 0.7.1. Install the
+  standard kernel in the VM, as root, remove the other, and restart:
+
+  ```
+  apt install linux-image-amd64
+  apt purge 'linux-image-*cloud-amd64'
+  reboot
+  ```
+
+  If it asks whether to abort removing the running kernel, answer **No**.
+  VMs made later from the same template need this too: do it in the
+  template's next version, or import the `generic` image.
 - **A VM from a cloud image has no network:** the network must hand out
   addresses by DHCP. If the template was imported without cloud-init, its
   VMs get no network setup at all: import it again with **It is a cloud
@@ -2377,6 +2393,10 @@ running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
   and removes what was downloaded.
 - **Users and Groups:** the form to add one is above the list, however long
   that gets.
+- **Debian cloud images that can run a desktop:** the list now offers
+  Debian's `generic` image instead of `genericcloud`, whose kernel has no
+  graphics, USB or mouse drivers. VMs made from the old one can be repaired
+  ([chapter 11](#11-troubleshooting)).
 
 ### 0.7.1 (December 18, 2026)
 
