@@ -70,3 +70,54 @@ document.addEventListener('htmx:afterSwap', (e) => {
     if (last && !tip.hidden) show(document.elementFromPoint(...last), ...last);
   });
 })();
+
+// Tabs: <nav class="tabs"> links to #name, and shows the parts of the page
+// with data-tab="name". The address keeps the tab, for links, reloads and
+// Back. A tab whose parts are not there (a role, or a state) is left out.
+(() => {
+  const tabsOf = (el) => el.dataset.tab.split(' ');
+  const show = () => {
+    const nav = document.querySelector('nav.tabs');
+    if (!nav) return;
+    const parts = [...document.querySelectorAll('[data-tab]')];
+    const there = new Set(parts.flatMap(tabsOf));
+    const links = [...nav.querySelectorAll('a')];
+    links.forEach((a) => { a.hidden = !there.has(a.hash.slice(1)); });
+    const shown = links.filter((a) => !a.hidden);
+    const here = shown.find((a) => a.hash === location.hash) || shown[0];
+    if (!here) return;
+    links.forEach((a) => {
+      if (a === here) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current');
+    });
+    parts.forEach((el) => { el.hidden = !tabsOf(el).includes(here.hash.slice(1)); });
+  };
+  const go = (hash) => { history.replaceState(history.state, '', hash); show(); };
+  window.addEventListener('hashchange', show);
+  document.addEventListener('htmx:afterSwap', (e) => {
+    show();
+    const c = e.detail.requestConfig;
+    if (!c || c.verb === 'get') return;
+    // the answer to a form went to a part on another tab: show that one
+    const target = e.detail.target.id && document.getElementById(e.detail.target.id);
+    const part = target && target.closest('[data-tab]');
+    if (part && part.hidden) return go('#' + tabsOf(part)[0]);
+    // data-then="#name": the tab to go to once it worked
+    const then = c.elt.dataset && c.elt.dataset.then;
+    if (then && target && !target.querySelector('.notice.error')) go(then);
+  });
+  show();
+})();
+
+// A panel that refreshes itself waits while something in it is being
+// pressed: replaced between press and release, a button would not be clicked.
+(() => {
+  let pressed = null, since = 0;
+  document.addEventListener('pointerdown', (e) => { pressed = e.target; since = Date.now(); }, true);
+  for (const end of ['pointerup', 'pointercancel']) {
+    document.addEventListener(end, () => setTimeout(() => { pressed = null; }), true);
+  }
+  document.addEventListener('htmx:beforeRequest', (e) => {
+    const every = (e.detail.elt.getAttribute('hx-trigger') || '').includes('every');
+    if (every && pressed && Date.now() - since < 10000 && e.detail.target.contains(pressed)) e.preventDefault();
+  });
+})();

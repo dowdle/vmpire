@@ -2,7 +2,8 @@
   <p class="muted versions">Up {{ self.uptime() }} · VMpire {{ env!("CARGO_PKG_VERSION") }}{% if !h.libvirt.is_empty() %} · libvirt {{ h.libvirt }}{% endif %}{% if !h.qemu.is_empty() %} · QEMU {{ h.qemu }}{% endif %} · kernel {{ h.kernel }}</p>
   {% if attention.is_empty() %}<div class="notice ok">Nothing needs attention.</div>
   {% else %}{% for a in attention %}<div class="notice error">{{ a }}</div>{% endfor %}{% endif %}
-  <div class="tiles">
+  <nav class="tabs" aria-label="Parts of this page"><a href="#overview">Overview</a><a href="#graphs">Graphs</a><a href="#people">Who is on</a><a href="#activity">Latest activity</a></nav>
+  <div class="tiles" data-tab="overview">
     <section class="panel"><h2>CPU</h2>
       <p class="figure">{% if let Some(p) = p %}{{ p.cpu_label() }}{% else %}…{% endif %}</p>
       <p class="muted">of {{ h.cpus }} CPUs · load {{ h.load }}</p></section>
@@ -18,16 +19,16 @@
       <p class="figure">{{ running }} <small>running</small></p>
       <p class="muted">{{ paused }} paused · {{ off }} shut off{% if crashed > 0 %} · {{ crashed }} crashed{% endif %}</p></section>
   </div>
-  <section class="panel"><h2>Busiest VMs</h2>
+  <section class="panel" data-tab="overview"><h2>Busiest VMs</h2>
     {% if running == 0 %}<p class="muted">No VM is running.</p>{% else %}
     <div class="busy">{% for b in busy %}<div><h3>{{ b.name }}</h3>
       {% if b.vms.is_empty() %}<p class="muted">None.</p>{% else %}<ol>{% for v in b.vms %}<li><a href="/vms/{{ v.0 }}">{{ v.1 }}</a><span>{{ v.2 }}</span></li>{% endfor %}</ol>{% endif %}</div>{% endfor %}</div>{% endif %}
   </section>
-  {% if !pools.is_empty() %}<section class="panel"><h2>Pools</h2>
+  {% if !pools.is_empty() %}<section class="panel" data-tab="overview"><h2>Pools</h2>
     <table class="list"><thead><tr><th>Pool</th><th class="num">Running</th><th class="num">CPU, of the host's</th><th class="num">Memory</th><th class="num">Disk</th><th class="num">Network</th></tr></thead>
     <tbody>{% for p in pools %}<tr><td><a href="/pools/{{ p.name|urlencode }}">{{ p.name }}</a></td><td class="num">{{ p.running }} of {{ p.vms }}</td><td class="num">{{ p.total.cpu_label() }}</td><td class="num">{{ p.total.sum.mem_label() }}</td><td class="num">{{ p.total.sum.disk_label() }}</td><td class="num">{{ p.total.sum.net_label() }}</td></tr>{% endfor %}</tbody></table>
   </section>{% endif %}
-  <section class="panel"><h2>Storage</h2>
+  <section class="panel" data-tab="overview"><h2>Storage</h2>
     {% if storage.is_empty() %}<p class="muted">Looking…</p>{% else %}
     <table class="list"><thead><tr><th>Location</th><th>Used</th><th></th><th class="num">Free</th><th class="num">VMs' disks may grow to</th></tr></thead>
     <tbody>{% for l in storage %}<tr><td><a href="/storage">{{ l.name }}</a></td>

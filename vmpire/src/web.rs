@@ -119,11 +119,13 @@ pub fn router(state: S) -> Router {
         .route("/storage/{op}", post(storage_op))
         .route("/templates/move", post(template_move))
         .route("/templates/list", get(template_list_part))
+        .route("/templates/import/cancel", post(template_import_cancel))
         .route("/templates/import/images", post(cloud_images_check))
         .route("/templates/import", get(template_import_page).post(template_import).layer(DefaultBodyLimit::disable()))
         .route("/isos", get(isos_page))
         .route("/isos/upload", post(iso_upload).layer(DefaultBodyLimit::disable()))
         .route("/isos/delete", post(iso_delete))
+        .route("/isos/cancel", post(iso_cancel))
         .route("/isos/list", get(iso_list_part))
         .route("/isos/download", post(iso_download))
         .route("/isos/images", post(iso_images_check))
@@ -2367,6 +2369,51 @@ async fn vm_make_template(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<S
     }
 }
 
+/// A download or an import under way.
+struct Running {
+    name: String,
+    what: String,
+    percent: u64,
+    /// The user may cancel it.
+    can_cancel: bool,
+}
+
+impl Running {
+    fn new(st: &S, user: &User, key: &str, name: &str, what: String, percent: u64) -> Running {
+        let (can_cancel, cancelled) = st.hv.cancellable(key, &user.username, user.is_admin());
+        let what = if cancelled { format!("cancelling ({what})") } else { what };
+        Running { name: name.into(), what, percent, can_cancel }
+    }
+}
+
+#[derive(Deserialize)]
+struct CancelForm {
+    name: String,
+}
+
+/// Cancels a job and notes who did. What went wrong, if it did.
+fn cancel(st: &S, s: &Session, kind: &str, what: &str, key: &str, name: &str) -> Option<String> {
+    let r = st.hv.cancel(key, &s.user.username, s.user.is_admin()).map(|_| String::new());
+    Act::new(st, s, kind, what, name).end(&r);
+    r.err().map(|e| format!("Cannot cancel {name}: {e:#}"))
+}
+
+async fn template_import_cancel(State(st): State<S>, Auth(s): Auth, Form(f): Form<CancelForm>) -> Response {
+    if !may_import(&s.user) {
+        return denied();
+    }
+    let error = cancel(&st, &s, "template", "Cancel import", &crate::moves::import_key(&f.name), &f.name);
+    render(template_list(&st, s.user, None, error).await)
+}
+
+async fn iso_cancel(State(st): State<S>, Auth(s): Auth, Form(f): Form<CancelForm>) -> Response {
+    if !s.user.is_admin() {
+        return denied();
+    }
+    let error = cancel(&st, &s, "iso", "Cancel download", &format!("{ISO_DOWNLOAD}{}", f.name.to_lowercase()), &f.name);
+    render(iso_list(&st, &s.user, error, None).await)
+}
+
 #[derive(Template)]
 #[template(path = "template_list.html")]
 struct TemplateList {
@@ -2375,8 +2422,8 @@ struct TemplateList {
     /// Where each is kept, and where it could go (administrators).
     places: Vec<String>,
     storages: Vec<(String, String)>,
-    /// Images being imported: (template, what is being done, percent).
-    imports: Vec<(String, String, u64)>,
+    /// Images being imported.
+    imports: Vec<Running>,
     may_import: bool,
     /// Each template's distribution icon (HTML).
     icons: Vec<String>,
@@ -2389,6 +2436,8 @@ struct TemplateList {
 struct TemplatesPage {
     c: Chrome,
     list: TemplateList,
+    /// For who may import images.
+    import: Option<(ImportForm, CloudImages)>,
 }
 
 async fn template_list(st: &S, user: User, mut notice: Option<String>, mut error: Option<String>) -> TemplateList {
@@ -2397,7 +2446,7 @@ async fn template_list(st: &S, user: User, mut notice: Option<String>, mut error
     for key in st.hv.job_keys("import:") {
         let name = key.trim_start_matches("import:").to_string();
         if let Some((what, n)) = st.hv.job(&key) {
-            imports.push((name, what, n));
+            imports.push(Running::new(st, &user, &key, &name, what, n));
         } else if let Some(r) = st.hv.job_result(&key) {
             let (to, m) = match r {
                 Ok(m) => (&mut notice, m),
@@ -2449,6 +2498,8 @@ async fn template_list(st: &S, user: User, mut notice: Option<String>, mut error
 #[derive(Deserialize)]
 struct TemplatesQuery {
     made: Option<String>,
+    /// A cloud image from the list, to fill the import form in with.
+    image: Option<String>,
 }
 
 async fn templates_page(State(st): State<S>, Auth(s): Auth, Query(q): Query<TemplatesQuery>) -> Response {
@@ -2457,7 +2508,8 @@ async fn templates_page(State(st): State<S>, Auth(s): Auth, Query(q): Query<Temp
     }
     let notice = q.made.map(|n| format!("Made the template {n}."));
     let list = template_list(&st, s.user.clone(), notice, None).await;
-    render(TemplatesPage { c: chrome(&st, s, "templates").await, list })
+    let import = if may_import(&s.user) { Some(import_parts(&st, &s.user, q.image).await) } else { None };
+    render(TemplatesPage { c: chrome(&st, s, "templates").await, list, import })
 }
 
 // ---- templates from disk images ----
@@ -2477,15 +2529,7 @@ struct ImportForm {
     formats: &'static str,
 }
 
-#[derive(Template)]
-#[template(path = "template_import.html")]
-struct ImportPage {
-    c: Chrome,
-    form: ImportForm,
-    images: CloudImages,
-}
-
-/// Where to get cloud images, on the import page.
+/// The distributions' cloud images, on the Templates page.
 #[derive(Template)]
 #[template(path = "cloud_images.html")]
 struct CloudImages {
@@ -2537,12 +2581,6 @@ async fn cloud_images_check(State(st): State<S>, Auth(s): Auth) -> Response {
         }
     };
     render(cloud_images(&st, &s.user, notice, error))
-}
-
-#[derive(Deserialize)]
-struct ImportQuery {
-    /// A cloud image from the list, to fill the form in with.
-    image: Option<String>,
 }
 
 /// What the import form says; all text, as multipart forms send it.
@@ -2611,13 +2649,18 @@ fn may_import(u: &User) -> bool {
     u.may_create() && u.may_upload()
 }
 
-async fn template_import_page(State(st): State<S>, Auth(s): Auth, Query(q): Query<ImportQuery>) -> Response {
-    if !may_import(&s.user) {
-        return denied();
-    }
-    let mut form = import_form(&st, &s.user, None, None).await;
-    let images = cloud_images(&st, &s.user, None, None);
-    if let Some(key) = q.image
+/// Importing was a page of its own once: old links go to its tab.
+async fn template_import_page(Auth(_): Auth, Query(q): Query<TemplatesQuery>) -> Redirect {
+    let image = q.image.map(|i| format!("?image={}", urlencode(&i))).unwrap_or_default();
+    Redirect::to(&format!("/templates{image}#import-image"))
+}
+
+/// The import form, filled in with a cloud image if one is chosen, and the
+/// list of them.
+async fn import_parts(st: &S, user: &User, image: Option<String>) -> (ImportForm, CloudImages) {
+    let mut form = import_form(st, user, None, None).await;
+    let images = cloud_images(st, user, None, None);
+    if let Some(key) = image
         && form.may_download
         && let Some(i) = images.c.images.iter().find(|i| i.key == key)
     {
@@ -2634,7 +2677,7 @@ async fn template_import_page(State(st): State<S>, Auth(s): Auth, Query(q): Quer
             form.error = Some(format!("There is already a template named {}: give this one another name.", i.template));
         }
     }
-    render(ImportPage { c: chrome(&st, s, "templates").await, form, images })
+    (form, images)
 }
 
 /// What the Checksum field gives: a checksum, or the address of a checksum
@@ -2781,7 +2824,9 @@ async fn template_import(State(st): State<S>, Auth(s): Auth, mut mp: Multipart) 
     let download = (!uploaded).then(|| (i.url.trim().to_string(), sum_source(&i.checksum).ok().flatten()));
     let (st2, user, name, staged2) = (st.clone(), s.user.clone(), plan.name.clone(), staged.clone());
     let what = if uploaded { "looking at the image" } else { "downloading" };
-    let started = st.hv.in_background(
+    let stop = crate::moves::Stop::new(&s.user.username, &format!("the import of {name}"));
+    let started = st.hv.in_background_until(
+        Some(stop.clone()),
         &crate::moves::import_key(&name),
         what,
         move |tell| {
@@ -2798,16 +2843,20 @@ async fn template_import(State(st): State<S>, Auth(s): Auth, mut mp: Multipart) 
                         None => None,
                     };
                     let max = crate::images::free_space(&st2.isos_dir)?.saturating_sub(crate::images::SPARE);
-                    crate::images::download(url, &path, max, &|got, total| {
+                    crate::images::download(url, &path, max, &stop, &|got, total| {
                         let of = total.map(|t| format!(" of {}", crate::hv::size_label(t))).unwrap_or_default();
                         tell(&format!("downloading: {}{of}", crate::hv::size_label(got)), total.map(|t| got * 100 / t.max(1)).unwrap_or(0));
                     })?;
                     if let Some(sum) = &sum {
                         tell("comparing the checksum", 100);
-                        sum.check(&path)?;
+                        sum.check(&path, &stop)?;
                     }
                 }
-                let t = st2.hv.import_image(&st2.helper, &staged, &plan, tell)?;
+                let t = st2.hv.import_image(&st2.helper, &staged, &plan, &stop, tell)?;
+                if let Err(e) = stop.keep() {
+                    let _ = st2.hv.delete_template_images(&t);
+                    return Err(e);
+                }
                 let recorded = {
                     let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
                     let r = crate::templates::insert(&db, &t, &user);
@@ -4102,8 +4151,8 @@ struct IsoList {
     /// Only administrators delete ISO images.
     admin: bool,
     isos: Vec<IsoFile>,
-    /// Downloads under way: what, and percent done.
-    downloads: Vec<(String, u64)>,
+    /// Downloads under way.
+    downloads: Vec<Running>,
     error: Option<String>,
     notice: Option<String>,
 }
@@ -4147,12 +4196,15 @@ async fn iso_images(st: &S, admin: bool, notice: Option<String>, error: Option<S
 
 const ISO_DOWNLOAD: &str = "isodl:";
 
-async fn iso_list(st: &S, admin: bool, mut error: Option<String>, mut notice: Option<String>) -> IsoList {
+async fn iso_list(st: &S, user: &User, mut error: Option<String>, mut notice: Option<String>) -> IsoList {
+    let admin = user.is_admin();
     // (how downloads ended is told once, on whichever page asks first)
     let mut downloads = Vec::new();
     for key in st.hv.job_keys(ISO_DOWNLOAD) {
         if let Some((what, n)) = st.hv.job(&key) {
-            downloads.push((what, n));
+            // (what it does starts with the name, as it is written)
+            let (name, what) = what.split_once(": ").map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or_default();
+            downloads.push(Running::new(st, user, &key, &name, what, n));
         } else if let Some(r) = st.hv.job_result(&key) {
             let (to, m) = match r {
                 Ok(m) => (&mut notice, m),
@@ -4176,7 +4228,7 @@ async fn isos_page(State(st): State<S>, Auth(s): Auth) -> Response {
         return denied();
     }
     let admin = s.user.is_admin();
-    let list = iso_list(&st, admin, None, None).await;
+    let list = iso_list(&st, &s.user, None, None).await;
     let images = iso_images(&st, admin, None, None).await;
     render(IsosPage { c: chrome(&st, s, "isos").await, dir: st.isos_dir.display().to_string(), admin, list, images })
 }
@@ -4185,7 +4237,7 @@ async fn iso_list_part(State(st): State<S>, Auth(s): Auth) -> Response {
     if !s.user.may_upload() {
         return denied();
     }
-    render(iso_list(&st, s.user.is_admin(), None, None).await)
+    render(iso_list(&st, &s.user, None, None).await)
 }
 
 /// Check for newer ISOs: administrators, since VMpire asks the servers.
@@ -4261,12 +4313,14 @@ async fn iso_download(State(st): State<S>, Auth(s): Auth, Form(f): Form<IsoDownl
         Ok(x) => x,
         Err(e) => {
             act.end(&Err::<String, _>(format!("{e:#}")));
-            return render(iso_list(&st, true, Some(format!("{e:#}")), None).await);
+            return render(iso_list(&st, &s.user, Some(format!("{e:#}")), None).await);
         }
     };
     let staged = crate::images::staged_name();
     let (st2, staged2, name2) = (st.clone(), staged.clone(), name.clone());
-    let started = st.hv.in_background(
+    let stop = crate::moves::Stop::new(&s.user.username, &format!("the download of {name}"));
+    let started = st.hv.in_background_until(
+        Some(stop.clone()),
         &format!("{ISO_DOWNLOAD}{}", name.to_lowercase()),
         &format!("{name}: starting"),
         move |tell| {
@@ -4282,13 +4336,13 @@ async fn iso_download(State(st): State<S>, Auth(s): Auth, Form(f): Form<IsoDownl
                     None => None,
                 };
                 let max = crate::images::free_space(&st2.isos_dir)?.saturating_sub(crate::images::SPARE);
-                crate::images::download(&url, &path, max, &|got, total| {
+                crate::images::download(&url, &path, max, &stop, &|got, total| {
                     let of = total.map(|t| format!(" of {}", crate::hv::size_label(t))).unwrap_or_default();
                     tell(&format!("{name2}: downloading {}{of}", crate::hv::size_label(got)), total.map(|t| got * 100 / t.max(1)).unwrap_or(0));
                 })?;
                 if let Some(sum) = &sum {
                     tell(&format!("{name2}: comparing the checksum"), 100);
-                    sum.check(&path)?;
+                    sum.check(&path, &stop)?;
                 }
                 let mut head = vec![0u8; 0x8006];
                 let n = std::io::Read::read(&mut std::fs::File::open(&path)?, &mut head)?;
@@ -4299,6 +4353,7 @@ async fn iso_download(State(st): State<S>, Auth(s): Auth, Form(f): Form<IsoDownl
                 if dest.exists() {
                     anyhow::bail!("there is already an ISO named {name2}");
                 }
+                stop.keep()?;
                 std::fs::rename(&path, &dest)?;
                 let _ = st2.hv.refresh_isos();
                 let size = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
@@ -4311,10 +4366,10 @@ async fn iso_download(State(st): State<S>, Auth(s): Auth, Form(f): Form<IsoDownl
         move |r| act.end(r),
     );
     match started {
-        Ok(()) => render(iso_list(&st, true, None, None).await),
+        Ok(()) => render(iso_list(&st, &s.user, None, None).await),
         Err(e) => {
             st.hv.remove_staged(&st.isos_dir, &staged);
-            render(iso_list(&st, true, Some(format!("{e:#}")), None).await)
+            render(iso_list(&st, &s.user, Some(format!("{e:#}")), None).await)
         }
     }
 }
@@ -4330,7 +4385,6 @@ async fn iso_upload(State(st): State<S>, Auth(s): Auth, mut mp: Multipart) -> Re
     if !s.user.may_upload() {
         return denied();
     }
-    let admin = s.user.is_admin();
     let mut act = Act::new(&st, &s, "iso", "Upload ISO", "");
     let r: anyhow::Result<String> = async {
         while let Some(mut field) = mp.next_field().await? {
@@ -4372,8 +4426,8 @@ async fn iso_upload(State(st): State<S>, Auth(s): Auth, mut mp: Multipart) -> Re
     .await;
     act.end(&r);
     match r {
-        Ok(msg) => render(iso_list(&st, admin, None, Some(msg)).await),
-        Err(e) => render(iso_list(&st, admin, Some(format!("{e:#}")), None).await),
+        Ok(msg) => render(iso_list(&st, &s.user, None, Some(msg)).await),
+        Err(e) => render(iso_list(&st, &s.user, Some(format!("{e:#}")), None).await),
     }
 }
 
@@ -4391,8 +4445,8 @@ async fn iso_delete(State(st): State<S>, Auth(s): Auth, Form(f): Form<IsoDeleteF
     let r = blocking(move || hv.delete_iso(&name)).await;
     Act::new(&st, &s, "iso", "Delete ISO", &f.name).end(&r.as_ref().map(|_| String::new()));
     match r {
-        Ok(()) => render(iso_list(&st, true, None, Some(format!("Deleted {}.", f.name))).await),
-        Err(e) => render(iso_list(&st, true, Some(format!("{e:#}")), None).await),
+        Ok(()) => render(iso_list(&st, &s.user, None, Some(format!("Deleted {}.", f.name))).await),
+        Err(e) => render(iso_list(&st, &s.user, Some(format!("{e:#}")), None).await),
     }
 }
 

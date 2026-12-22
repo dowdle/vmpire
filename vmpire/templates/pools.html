@@ -3,5 +3,6 @@
 {% block content %}
   <h1>Pools</h1>
   <p class="muted">A pool is a set of numbered VMs (<em>NAME-01</em>, <em>NAME-02</em>, …) made from one template, for a class or a team. A role on the pool is that role on each of its VMs.</p>
+  <nav class="tabs" aria-label="Parts of this page"><a href="#pools">Pools</a><a href="#new-pool">New pool</a></nav>
   <div id="pool-list">{{ list|safe }}</div>
 {% endblock %}

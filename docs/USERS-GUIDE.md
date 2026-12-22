@@ -465,8 +465,10 @@ through the browser and uploading it again:
   file name.
 - The ISO page shows the download's progress while it runs; you can leave
   the page meanwhile. Only a complete ISO image is added to the list.
+- **Cancel**, beside the progress, stops the download and removes what was
+  downloaded so far.
 
-**Where to get installer ISOs.** Below the forms, the ISO page lists the
+**Where to get installer ISOs.** This tab of the ISO page lists the
 newest x86_64 installers of Fedora (Workstation, KDE Plasma Desktop and
 Server), Debian (netinstall), Ubuntu LTS (Desktop and Server), AlmaLinux
 and Rocky Linux (DVD and Minimal) and CentOS Stream (DVD and Boot), with
@@ -554,7 +556,9 @@ the plug; unsaved work in the VM is lost). A shut-off VM has **Start**.
 If someone else has the VM's console or desktop open, the buttons that
 stop it say so and ask first.
 
-Below them:
+Below them are tabs. Each shows one part of the page, and only those you
+may use are there. The page's address keeps the tab, so a link or bookmark
+opens it again. Changing tabs keeps what you have typed but not saved.
 
 - **Notes:** what the VM is for, and anything worth knowing about it as
   it ages: what was changed or upgraded, and who to ask. Those who manage
@@ -571,10 +575,12 @@ Below them:
   time. Those who manage the VM also see who has it open. The memory is
   what the VM takes from the host, which is often more than its programs
   use at the moment.
-- **Ways in** and **Guest:** what VMpire learns about the running guest
-  ([section 5.5](#55-guest-information-and-ways-in)).
-- **Overview:** the operating system type, firmware, machine type, TPM
-  and UUID; for a clone, the template it was made from.
+- **Overview:** **Ways in** and **Guest**, what VMpire learns about the
+  running guest
+  ([section 5.5](#55-guest-information-and-ways-in)); and the operating
+  system type, firmware, machine type, TPM and UUID, and for a clone, the
+  template it was made from.
+- **Hardware:** the next three.
 - **CPUs and memory**, and the **CPU type**
   ([section 5.2](#52-creating-a-vm)), with **Start this VM when the host starts**
   (autostart), and how it shares memory
@@ -603,8 +609,8 @@ VMpire's message after each change says which. A network card can be
 removed from a running VM too, if its system lets go of it; otherwise the
 VM keeps the card until it is next started, and the message says so.
 
-A shut-off VM's page can also make a template of it
-([section 6.2](#62-making-a-template)) and **Delete VM**, which can also
+The **Template and delete** tab of a shut-off VM can make a template of it
+([section 6.2](#62-making-a-template)) and has **Delete VM**, which can also
 delete its disk images (only those in VMpire's storage; disks elsewhere
 are never deleted).
 
@@ -627,8 +633,8 @@ desktop show their text console:
 
 ### 5.5 Guest information and Ways in
 
-When the **QEMU guest agent** runs inside a VM, the **Guest** section
-shows what the guest itself reports: its operating system and version,
+When the **QEMU guest agent** runs inside a VM, the **Guest** part
+of its **Overview** tab shows what the guest itself reports: its operating system and version,
 kernel, host name, time zone, who is logged in, and its network
 addresses.
 
@@ -692,7 +698,7 @@ Give a group a role on a VM or a pool, and every member has it.
 
 ### 5.8 Access to a VM
 
-A VM's **Access** section lists who uses or manages it, and assigns
+A VM's **Access** tab lists who uses or manages it, and assigns
 users and groups. Here `carol` uses `carol-desktop`:
 
 ![Access](images/access.png)
@@ -1341,7 +1347,10 @@ click **Create pool**. The Pools page lists the pools:
 
 ![Pools](images/pools.png)
 
-The pool's page controls all its VMs together:
+The pool's page controls all its VMs together. Its tabs are **VMs**,
+**Use**, **People** (one person for each VM, and Access), **Settings**
+(Size, Memory, Fixed addresses and CD drive), **Guest settings** and
+**Delete**:
 
 ![A pool's page](images/pool.png)
 
@@ -1401,16 +1410,16 @@ first start.
 **Where to get cloud images.** Each distribution has a download page with
 its images and a file of checksums. The image to take is the one for
 **x86_64** (also called amd64) in **qcow2** format (Ubuntu's `.img` files
-are qcow2 too). VMpire's **Import a disk image** page lists the newest of
-each, below the form:
+are qcow2 too). The **Cloud images** tab of VMpire's **Templates** page lists the newest of
+each:
 
-![Where to get cloud images, on the Import a disk image page](images/cloud-images.png)
+![Where to get cloud images, on the Templates page](images/cloud-images.png)
 
 - The distribution's name links to its page about cloud images; the
   image's and the checksum file's names link to the files themselves.
-- **Fill in** (administrators) puts the image's address, its checksum
-  file's address and a template name, such as `rocky-10-cloud`, into the
-  form, and ticks **It is a cloud image**. Check the rest and click
+- **Use this image** (administrators) opens the **Import** tab with the
+  image's address, its checksum file's address and a template name, such
+  as `rocky-10-cloud`, filled in, and ticks **It is a cloud image**. Check the rest and click
   **Import**: VMpire reads the checksum file, downloads the image on the
   host and compares the two.
 - **Check for newer images** (administrators) asks each distribution's
@@ -1441,8 +1450,8 @@ same address always gives the newest build. Debian's `genericcloud`
 image leaves out drivers for real hardware, which VMs do not need; its
 `generic` image works too.
 
-**Importing one.** On the **Templates** page, click **Import a disk
-image** (administrators, and users who can create VMs; only administrators
+**Importing one.** Use the **Import** tab of the **Templates**
+page (administrators, and users who can create VMs; only administrators
 can have VMpire download an image):
 
 ![Importing a cloud image](images/import-image.png)
@@ -1458,13 +1467,16 @@ can have VMpire download an image):
 | Keep it in | The storage location, if there are several ([section 5.12](#512-storage-locations)). |
 | It is a cloud image | Tick it for cloud images: their VMs are set up by cloud-init. Untick it for anything else. |
 | Download it from | *Administrators:* the image's address. VMpire downloads it on the host itself, which is usually much faster than through your browser. |
-| Checksum | Optional, and recommended with a download: the image's SHA-256 or SHA-512 checksum from the same page. You can paste the whole line from the `SHA256SUMS`, `SHA512SUMS` or `CHECKSUM` file, or give the checksum file's address (`https://…`), as **Fill in** does: VMpire then reads it and takes the line for the image's file name. A download that does not match it is refused. |
+| Checksum | Optional, and recommended with a download: the image's SHA-256 or SHA-512 checksum from the same page. You can paste the whole line from the `SHA256SUMS`, `SHA512SUMS` or `CHECKSUM` file, or give the checksum file's address (`https://…`), as **Use this image** does: VMpire then reads it and takes the line for the image's file name. A download that does not match it is refused. |
 | Upload it | Or choose the image file on your computer. |
 
-Click **Import**. The Templates page shows how far it is, while VMpire
+Click **Import**. The Templates tab shows how far it is, while VMpire
 downloads (or receives) the image and converts it; you can leave the page
 meanwhile. A cloud image of 300 to 600 MiB takes well under a minute on a
-fast connection.
+fast connection. **Cancel**, beside the progress, stops the import and
+removes what was downloaded; if the image is already being converted, that
+step ends first. You can cancel your own imports, and administrators
+anyone's.
 
 ![The Templates page during an import](images/import-progress.png)
 
@@ -1689,7 +1701,7 @@ Such a user:
 - changes the hardware of the VMs they manage, resets them to their
   template and deletes them;
 - gives other users or groups the role **uses it** on the VMs they
-  manage (in the Access section);
+  manage (on the Access tab);
 - **makes templates** from the VMs they manage, clones included, and
   deletes the templates they made;
 - **imports disk images** as templates, by uploading them
@@ -1782,7 +1794,7 @@ from it has Entanglement.
 
 ### 9.2 Finding it in VMpire
 
-While the VM runs, its **Ways in** section shows **Entanglement** with
+While the VM runs, **Ways in** on its Overview tab shows **Entanglement** with
 the address of its web page and its version (VMpire asks Entanglement's
 web service for its `/about.json`). Older Entanglement versions show
 without a version.
@@ -2356,6 +2368,15 @@ running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
   and logging in to VMpire with the host's password, such as Active
   Directory's. All of it is optional, and has a chapter of its own
   ([chapter 10](#10-a-vm-for-each-person-classes-and-labs)).
+- **Tabs on the long pages:** the dashboard and the pages of VMs, pools, ISO
+  images, templates, new VMs and your account show one part at a time. A
+  tab has an address of its own, so it can be bookmarked and linked to.
+- **The Templates page** has the cloud images and the import form as tabs,
+  and says how to get a first template when there is none.
+- **Cancel** stops the download of an ISO image or the import of a template,
+  and removes what was downloaded.
+- **Users and Groups:** the form to add one is above the list, however long
+  that gets.
 
 ### 0.7.1 (December 18, 2026)
 

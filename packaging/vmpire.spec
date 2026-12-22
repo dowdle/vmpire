@@ -4,7 +4,7 @@
 
 Name:           vmpire
 Version:        0.8.0
-Release:        0.1.test%{?dist}
+Release:        0.2.test%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
 License:        GPL-3.0-or-later AND 0BSD
@@ -146,6 +146,11 @@ fi
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
+* Tue Dec 22 2026 VMpire developers - 0.8.0-0.2.test
+- The long pages are split into tabs.
+- The Templates page has the cloud images and the import form as tabs.
+- Downloads of ISO images and imports of templates can be cancelled.
+
 * Fri Dec 18 2026 VMpire developers - 0.8.0-0.1.test
 - Pools can give each VM to one person, also from a list (CSV) that makes
   the accounts and puts a starting password into each VM.

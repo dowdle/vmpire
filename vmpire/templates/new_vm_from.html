@@ -1,4 +1,4 @@
-<form class="panel form" id="from-template" hx-post="/vms/new-from-template" hx-target="this" hx-swap="outerHTML" hx-disabled-elt="find button">
+<form class="panel form" id="from-template" data-tab="template" hx-post="/vms/new-from-template" hx-target="this" hx-swap="outerHTML" hx-disabled-elt="find button">
   <h2>From a template</h2>
   {% if let Some(e) = error %}<div class="notice error">{{ e }}</div>{% endif %}
   <div class="row2">
@@ -22,4 +22,3 @@
   <div><button class="btn primary" type="submit">Create VM from template</button></div>
   <small class="muted">Ready in a moment: the VM shares the template's disks and stores only its own changes. Setting up the guest takes some seconds more.</small>
 </form>
-<h2 class="or">Or install a new one</h2>

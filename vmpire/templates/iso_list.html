@@ -1,4 +1,4 @@
-{% if !downloads.is_empty() %}<div hx-get="/isos/list" hx-trigger="every 2s" hx-target="#iso-list">{% for d in downloads %}<div class="notice info">{{ d.0 }} <progress max="100" value="{{ d.1 }}"></progress> {{ d.1 }}%</div>{% endfor %}</div>{% endif %}
+{% if !downloads.is_empty() %}<div hx-get="/isos/list" hx-trigger="every 2s" hx-target="#iso-list">{% for d in downloads %}<div class="notice info">{{ d.name }}: {{ d.what }} <progress max="100" value="{{ d.percent }}"></progress> {{ d.percent }}%{% if d.can_cancel %} <button class="btn small" id="cancel-{{ d.name }}" hx-post="/isos/cancel" hx-vals='{"name": "{{ d.name }}"}' hx-target="#iso-list" hx-disabled-elt="this">Cancel</button>{% endif %}</div>{% endfor %}</div>{% endif %}
 {% if let Some(e) = error %}<div class="notice error">{{ e }}</div>{% endif %}
 {% if let Some(n) = notice %}<div class="notice ok">{{ n }}</div>{% endif %}
 {% if isos.is_empty() %}<p class="empty">No ISO images yet.</p>{% else %}

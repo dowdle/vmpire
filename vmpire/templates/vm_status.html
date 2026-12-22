@@ -7,8 +7,10 @@
   {% for b in buttons %}<button class="btn{% if b.danger %} danger{% endif %}" hx-post="/vms/{{ vm.uuid }}/{{ b.slug }}?view=status" hx-target="#vm-status" hx-swap="outerHTML" hx-disabled-elt="this"{% if let Some(cf) = b.confirm %} hx-confirm="{{ cf }}"{% endif %}>{{ b.label }}</button>{% endfor %}
   </span>
 </div>
+<nav class="tabs" aria-label="Parts of this page"><a href="#overview">Overview</a><a href="#use">Use</a><a href="#hardware">Hardware</a><a href="#guest-settings">Guest settings</a><a href="#notes">Notes</a><a href="#access">Access</a><a href="#activity">Activity</a><a href="#manage">Template and delete</a></nav>
+{% if (can_template || manage) && vm.state.is_active() %}<section class="panel" data-tab="manage"><p class="muted">Shut the VM down first: then it can be {% if can_template %}made into a template{% if manage %}, or {% endif %}{% endif %}{% if manage %}deleted{% endif %} here.</p></section>{% endif %}
 {% if can_template && !vm.state.is_active() %}
-<form class="template-zone">
+<form class="template-zone" data-tab="manage">
   <label>Template name <input name="name" value="{{ vm.name }}" required maxlength="64" pattern="[A-Za-z0-9_][A-Za-z0-9._\-]*"></label>
   {% if storages.len() > 1 %}<label>Keep it in <select name="storage">{% for l in storages %}<option value="{{ l.0 }}">{{ l.1 }}</option>{% endfor %}</select></label>{% endif %}
   <button class="btn" type="submit" hx-post="/vms/{{ vm.uuid }}/template" hx-vals='{"keep": "yes"}' hx-target="#vm-status" hx-swap="outerHTML" hx-disabled-elt=".template-zone button">Make a template, keep the VM</button>
@@ -22,7 +24,7 @@
 </form>
 {% endif %}
 {% if manage && !vm.state.is_active() %}
-<form class="danger-zone" hx-post="/vms/{{ vm.uuid }}/delete" hx-target="#vm-status" hx-swap="outerHTML" hx-confirm="Delete the VM {{ vm.name }}? This cannot be undone.">
+<form class="danger-zone" data-tab="manage" hx-post="/vms/{{ vm.uuid }}/delete" hx-target="#vm-status" hx-swap="outerHTML" hx-confirm="Delete the VM {{ vm.name }}? This cannot be undone.">
   <label><input type="checkbox" name="disks" value="yes" checked> Also delete its disk images (only those in VMpire's storage)</label>
   <button class="btn danger" type="submit">Delete VM</button>
 </form>

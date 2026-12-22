@@ -1,7 +1,19 @@
-{% if !imports.is_empty() %}<div hx-get="/templates/list" hx-trigger="every 2s" hx-target="#template-list">{% for m in imports %}<div class="notice info">Importing {{ m.0 }}: {{ m.1 }} <progress max="100" value="{{ m.2 }}"></progress> {{ m.2 }}%</div>{% endfor %}</div>{% endif %}
+{% if !imports.is_empty() %}<div hx-get="/templates/list" hx-trigger="every 2s" hx-target="#template-list">{% for m in imports %}<div class="notice info">Importing {{ m.name }}: {{ m.what }} <progress max="100" value="{{ m.percent }}"></progress> {{ m.percent }}%{% if m.can_cancel %} <button class="btn small" id="cancel-{{ m.name }}" hx-post="/templates/import/cancel" hx-vals='{"name": "{{ m.name }}"}' hx-target="#template-list" hx-disabled-elt="this">Cancel</button>{% endif %}</div>{% endfor %}</div>{% endif %}
 {% if let Some(e) = error %}<div class="notice error">{{ e }}</div>{% endif %}
 {% if let Some(n) = notice %}<div class="notice ok">{{ n }}</div>{% endif %}
-{% if items.is_empty() %}<p class="empty">No templates yet.</p>{% else %}
+{% if items.is_empty() %}{% if imports.is_empty() %}
+<p class="empty">No templates yet. {% if may_import %}There are three ways to get one:{% else %}To get one:{% endif %}</p>
+<div class="cols start">
+  {% if may_import %}<section class="panel"><h2>Use a cloud image</h2>
+    <p class="muted">Distributions publish small systems that are ready to run, such as Fedora, Debian and Ubuntu. The quickest way to a Linux template.</p>
+    <a class="btn primary" href="#images">See the cloud images</a></section>
+  <section class="panel"><h2>Import a disk image</h2>
+    <p class="muted">A disk with a system already installed, such as a VM's from another host.</p>
+    <a class="btn" href="#import-image">Import an image</a></section>{% endif %}
+  <section class="panel"><h2>Make one from a VM</h2>
+    <p class="muted">Set a VM up as you like it and shut it down. Its page then has a <strong>Template and delete</strong> tab, which can keep the VM. VMpire generalizes a Linux guest; a Windows one needs sysprep first.</p>
+    <a class="btn" href="/vms">Go to the VMs</a></section>
+</div>{% endif %}{% else %}
 <table class="list">
   <thead><tr><th>Template</th><th>Operating system</th><th>Hardware</th><th>Disks</th><th class="num">Stored</th><th>Made from</th><th>Used by</th><th></th></tr></thead>
   <tbody>

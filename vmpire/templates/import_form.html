@@ -1,4 +1,6 @@
-<form class="panel form upload" id="import" hx-post="/templates/import" hx-encoding="multipart/form-data" hx-target="this" hx-swap="outerHTML" hx-disabled-elt="find button">
+<form class="panel form upload" id="import" data-tab="import-image" hx-post="/templates/import" hx-encoding="multipart/form-data" hx-target="this" hx-swap="outerHTML" hx-disabled-elt="find button">
+  <h2>Import a disk image</h2>
+  <p class="muted">A disk image with a system already installed, such as one of the <a href="#images">cloud images</a>, becomes a template. See "Templates from disk images" and "cloud-init" in the User's Guide.</p>
   {% if let Some(e) = error %}<div class="notice error">{{ e }}</div>{% endif %}
   {% if let Some(why) = no_helper %}<div class="notice error">Images cannot be imported yet: {{ why }}.</div>{% endif %}
   <label>Template name <input name="name" value="{{ i.name }}" required pattern="[A-Za-z0-9._\-]{1,64}" autofocus>
@@ -34,5 +36,5 @@
     <progress id="upload-progress" max="100" value="0" hidden></progress>
   </fieldset>
   <div><button class="btn primary" type="submit">Import</button></div>
-  <small class="muted">It is converted to qcow2 in the background; the Templates page shows how far it is.</small>
+  <small class="muted">It is converted to qcow2 in the background; the Templates tab shows how far it is.</small>
 </form>

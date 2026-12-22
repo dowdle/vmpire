@@ -3,6 +3,7 @@
 {% block content %}
   <p class="crumbs"><a href="/vms">Virtual machines</a> /</p>
   <h1>New virtual machine</h1>
-  {% if let Some(f) = from %}{{ f|safe }}{% endif %}
+  {% if let Some(f) = from %}<nav class="tabs" aria-label="Parts of this page"><a href="#template">From a template</a><a href="#install">Install a new one</a></nav>
+  {{ f|safe }}{% endif %}
   {{ form|safe }}
 {% endblock %}

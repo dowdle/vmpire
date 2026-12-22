@@ -1,4 +1,4 @@
-<form class="panel form" hx-post="/vms/new" hx-target="this" hx-swap="outerHTML" hx-disabled-elt="find button">
+<form class="panel form" data-tab="install" hx-post="/vms/new" hx-target="this" hx-swap="outerHTML" hx-disabled-elt="find button">
   {% if let Some(e) = error %}<div class="notice error">{{ e }}</div>{% endif %}
   <label>Name <input name="name" value="{{ name }}" required pattern="[A-Za-z0-9._\-]{1,64}" autofocus>
     <small>Letters, digits and . _ - only.</small></label>

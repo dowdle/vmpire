@@ -59,7 +59,7 @@ vmpire-admin's commands, and in a root shell account and group names too.
 - **Users** see only the VMs assigned to them. On each VM a user either
   *uses* it (console, start, shut down, reboot, pause, force off) or
   *manages* it (also its hardware and CD, deleting it, and choosing who
-  uses it). Assign users in the **Access** section of a VM's page.
+  uses it). Assign users on the **Access** tab of a VM's page.
 - A user an administrator lets **create VMs** manages the VMs they
   create and may upload ISO images.
 - **Groups** (the **Groups** page, or `vmpire-admin group add|remove|join|leave`)
@@ -133,7 +133,7 @@ changing it, `sudo systemctl restart vmpired`.
 
 ## The guest agent
 
-A running VM's page has a **Guest** section with what the guest itself
+A running VM's page has a **Guest** part, on its Overview tab, with what the guest itself
 reports through the QEMU guest agent: operating system and version,
 kernel, host name, time zone, who is logged in, and its network
 addresses. VMs that VMpire creates have the agent's channel; install the
@@ -149,7 +149,7 @@ networks when there are any.
 
 ## Ways in
 
-A running VM's page also has a **Ways in** section: VMpire looks, from the
+A running VM's page also has **Ways in** there: VMpire looks, from the
 host, for Entanglement's web page (port 8443), SSH (22) and Remote
 Desktop (3389) at the guest's addresses, and shows **Open desktop** (its
 Entanglement page through the host, also for VMs on a NAT network),
@@ -200,7 +200,7 @@ A template keeps the VM's hardware (CPUs, memory, firmware, TPM, disk and
 network card models); each VM made from it gets its own UUID, MAC
 addresses, UEFI variables and TPM.
 
-Templates can also be **imported from disk images** (*Import a disk image*
+Templates can also be **imported from disk images** (the *Import* tab
 on the Templates page), such as the cloud images Linux distributions
 publish: uploaded, or downloaded by VMpire on the host (administrators).
 The image waits as a hidden file in the ISO folder, so that needs room for

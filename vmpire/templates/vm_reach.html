@@ -1,4 +1,4 @@
-<section class="panel" id="vm-reach" hx-get="/vms/{{ uuid }}/reach" hx-trigger="vm-changed from:body delay:5s, every 60s" hx-swap="outerHTML">
+<section class="panel" id="vm-reach" data-tab="overview" hx-get="/vms/{{ uuid }}/reach" hx-trigger="vm-changed from:body delay:5s, every 60s" hx-swap="outerHTML">
   <h2>Ways in</h2>
   {% if let Some(e) = error %}<div class="notice error">{{ e }}</div>
   {% else if !running %}<p class="muted">While the VM runs, VMpire looks for Entanglement, SSH and Remote Desktop in it.</p>

@@ -14,6 +14,7 @@ use rusqlite::{Connection, params};
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::path::Path;
+use std::sync::atomic::{AtomicU8, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use virt::connect::Connect;
@@ -35,6 +36,52 @@ struct Job {
     progress: Progress,
     /// How it ended: a message, or what went wrong.
     result: Option<std::result::Result<String, String>>,
+    /// For jobs that can be cancelled.
+    stop: Option<Stop>,
+}
+
+/// Lets a job be cancelled, until it keeps what it made.
+#[derive(Debug, Clone)]
+pub struct Stop {
+    state: Arc<AtomicU8>,
+    /// Who started the job, and so may cancel it.
+    by: String,
+    /// What is cancelled, such as "the download of x.iso".
+    what: String,
+}
+
+const GOING: u8 = 0;
+const CANCELLED: u8 = 1;
+const KEPT: u8 = 2;
+
+impl Stop {
+    pub fn new(by: &str, what: &str) -> Stop {
+        Stop { state: Arc::new(AtomicU8::new(GOING)), by: by.into(), what: what.into() }
+    }
+
+    /// Asks the job to stop. False if it is too late.
+    fn ask(&self) -> bool {
+        self.state.compare_exchange(GOING, CANCELLED, SeqCst, SeqCst).is_ok() || self.asked()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cancel_now(&self) {
+        self.ask();
+    }
+
+    pub fn asked(&self) -> bool {
+        self.state.load(SeqCst) == CANCELLED
+    }
+
+    /// An error once the job is cancelled: for between its steps.
+    pub fn check(&self) -> Result<()> {
+        if self.asked() { Err(anyhow!("cancelled")) } else { Ok(()) }
+    }
+
+    /// Before the job keeps what it made: from here on it is too late.
+    pub fn keep(&self) -> Result<()> {
+        self.state.compare_exchange(GOING, KEPT, SeqCst, SeqCst).map(|_| ()).map_err(|_| anyhow!("cancelled"))
+    }
 }
 
 /// Jobs by what they work on: a VM's UUID, or a template's key.
@@ -249,7 +296,7 @@ impl Hypervisor {
 
     fn begin(&self, key: &str, what: &str, progress: Progress) -> Result<()> {
         self.not_busy(key)?;
-        self.jobs().0.insert(key.to_ascii_lowercase(), Job { what: what.into(), progress, result: None });
+        self.jobs().0.insert(key.to_ascii_lowercase(), Job { what: what.into(), progress, result: None, stop: None });
         Ok(())
     }
 
@@ -283,7 +330,23 @@ impl Hypervisor {
         work: impl FnOnce(&dyn Fn(&str, u64)) -> Result<String> + Send + 'static,
         done: impl FnOnce(&std::result::Result<String, String>) + Send + 'static,
     ) -> Result<()> {
+        self.in_background_until(None, key, what, work, done)
+    }
+
+    /// The same, for work that can be cancelled: it checks `stop`, and
+    /// cleans up when that says so.
+    pub fn in_background_until(
+        self: &Arc<Self>,
+        stop: Option<Stop>,
+        key: &str,
+        what: &str,
+        work: impl FnOnce(&dyn Fn(&str, u64)) -> Result<String> + Send + 'static,
+        done: impl FnOnce(&std::result::Result<String, String>) + Send + 'static,
+    ) -> Result<()> {
         self.begin(key, what, Progress::Percent(0))?;
+        if let Some(j) = self.jobs().0.get_mut(&key.to_ascii_lowercase()) {
+            j.stop = stop.clone();
+        }
         let (hv, key) = (self.clone(), key.to_string());
         std::thread::spawn(move || {
             let tell = |what: &str, percent: u64| {
@@ -291,7 +354,14 @@ impl Hypervisor {
                 hv.set_percent(&key, percent);
             };
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&tell))).unwrap_or_else(|_| Err(anyhow!("internal error")));
-            let r = r.map_err(|e| format!("{e:#}"));
+            let r = match r {
+                // (asked for, so not a failure)
+                Err(e) => match stop.filter(|s| s.asked()) {
+                    Some(s) => Ok(format!("Cancelled {}; nothing was kept.", s.what)),
+                    None => Err(format!("{e:#}")),
+                },
+                Ok(m) => Ok(m),
+            };
             done(&r);
             if let Some(j) = hv.jobs().0.get_mut(&key.to_ascii_lowercase()) {
                 j.result = Some(r);
@@ -311,6 +381,28 @@ impl Hypervisor {
             }
         };
         Some((j.what, n.min(99)))
+    }
+
+    /// Whether a job that runs can be cancelled by this user, and whether
+    /// it has been.
+    pub fn cancellable(&self, key: &str, user: &str, admin: bool) -> (bool, bool) {
+        let jobs = self.jobs();
+        let stop = jobs.0.get(&key.to_ascii_lowercase()).filter(|j| j.result.is_none()).and_then(|j| j.stop.as_ref());
+        stop.map_or((false, false), |s| ((admin || s.by == user) && s.state.load(SeqCst) == GOING, s.asked()))
+    }
+
+    /// Cancels a job, which then ends by itself, very soon or after the
+    /// step it is at.
+    pub fn cancel(&self, key: &str, user: &str, admin: bool) -> Result<()> {
+        let stop = self.jobs().0.get(&key.to_ascii_lowercase()).filter(|j| j.result.is_none()).and_then(|j| j.stop.clone());
+        let stop = stop.ok_or_else(|| anyhow!("it has already ended"))?;
+        if !admin && stop.by != user {
+            bail!("only {} or an administrator can cancel it", stop.by);
+        }
+        if !stop.ask() {
+            bail!("too late to cancel: it is just being finished");
+        }
+        Ok(())
     }
 
     /// The keys of the jobs, busy or ended, whose keys start with `prefix`.
@@ -589,5 +681,39 @@ mod tests {
             assert!(hv.job_result("u").is_none());
         }
         assert!(hv.not_busy("u").is_ok() && hv.job("u").is_none());
+    }
+
+    #[test]
+    fn cancelling() {
+        let hv = Arc::new(Hypervisor::new("test:///default"));
+        let start = |key: &str| {
+            let stop = Stop::new("bob", "the test");
+            let s = stop.clone();
+            hv.in_background_until(Some(stop.clone()), key, "downloading", move |_| {
+                while !s.asked() {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                s.keep()?;
+                Ok("kept".into())
+            }, |_| {}).unwrap();
+            stop
+        };
+        start("a");
+        assert!(hv.cancel("a", "carol", false).is_err(), "someone else's");
+        assert_eq!(hv.cancellable("a", "carol", false), (false, false));
+        assert_eq!(hv.cancellable("a", "bob", false), (true, false));
+        hv.cancel("a", "bob", false).unwrap();
+        let r = loop {
+            if let Some(r) = hv.job_result("a") {
+                break r;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert!(r.unwrap().starts_with("Cancelled the test;"));
+        assert!(hv.cancel("a", "bob", false).is_err(), "it has ended");
+        // too late: what it made is being kept
+        let s = Stop::new("bob", "the test");
+        s.keep().unwrap();
+        assert!(!s.ask() && s.check().is_ok());
     }
 }

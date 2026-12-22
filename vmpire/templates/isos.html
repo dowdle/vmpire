@@ -3,14 +3,15 @@
 {% block content %}
   <h1>ISO images</h1>
   <p class="muted">Installation media in <code>{{ dir }}</code>.</p>
-  <div id="iso-list">{{ list|safe }}</div>
-  <form class="panel form upload" hx-post="/isos/upload" hx-encoding="multipart/form-data" hx-target="#iso-list" hx-disabled-elt="find button">
+  <nav class="tabs" aria-label="Parts of this page"><a href="#isos">ISO images</a><a href="#add">Add one</a><a href="#get">Where to get them</a></nav>
+  <div id="iso-list" data-tab="isos">{{ list|safe }}</div>
+  <form class="panel form upload" data-tab="add" hx-post="/isos/upload" hx-encoding="multipart/form-data" hx-target="#iso-list" hx-disabled-elt="find button">
     <h2>Upload an ISO</h2>
     <input type="file" name="file" accept=".iso" required>
     <progress id="upload-progress" max="100" value="0" hidden></progress>
     <div><button class="btn primary" type="submit">Upload</button></div>
   </form>
-  {% if admin %}<form class="panel form" hx-post="/isos/download" hx-target="#iso-list" hx-disabled-elt="find button">
+  {% if admin %}<form class="panel form" data-tab="add" hx-post="/isos/download" hx-target="#iso-list" hx-disabled-elt="find button">
     <h2>Download an ISO</h2>
     <label>From <input name="url" type="url" required placeholder="https://…/installer.iso">
       <small>VMpire downloads it on the host, which is usually much faster than through the browser. It keeps the address's file name.</small></label>

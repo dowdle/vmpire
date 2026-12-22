@@ -1,4 +1,4 @@
-<section class="panel" id="pool-usage" hx-get="/pools/{{ name|urlencode }}/usage" hx-trigger="every 10s" hx-swap="outerHTML">
+<section class="panel" id="pool-usage" data-tab="use" hx-get="/pools/{{ name|urlencode }}/usage" hx-trigger="every 10s" hx-swap="outerHTML">
   <h2>Use</h2>
   {% if rows.is_empty() %}<p class="muted">None of its VMs is running.</p>{% else %}
   <p>Together: {{ total.cpu_label() }} of the host's CPUs, {{ total.sum.mem_label() }} of memory, disks {{ total.sum.disk_label() }}, network {{ total.sum.net_label() }}. {{ in_use }} of {{ rows.len() }} running VMs in use.</p>

@@ -1,4 +1,4 @@
-<section class="panel" id="vm-log" hx-get="/vms/{{ uuid }}/log" hx-trigger="vm-changed from:body, vm-logged from:body, every 30s" hx-swap="outerHTML">
+<section class="panel" id="vm-log" data-tab="activity" hx-get="/vms/{{ uuid }}/log" hx-trigger="vm-changed from:body, vm-logged from:body, every 30s" hx-swap="outerHTML">
   <h2>Activity</h2>
   {% if entries.is_empty() %}<p class="muted">Nothing has been logged about this VM.</p>{% else %}
   <table class="list log">

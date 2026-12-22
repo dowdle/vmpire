@@ -1,4 +1,4 @@
-<section class="panel" id="vm-guest" hx-get="/vms/{{ uuid }}/guest" hx-trigger="vm-changed from:body delay:3s, every 30s" hx-swap="outerHTML">
+<section class="panel" id="vm-guest" data-tab="overview" hx-get="/vms/{{ uuid }}/guest" hx-trigger="vm-changed from:body delay:3s, every 30s" hx-swap="outerHTML">
   <h2>Guest</h2>
   {% if let Some(e) = error %}<div class="notice error">{{ e }}</div>
   {% else if !g.running %}<p class="muted">The guest reports what it runs, its addresses and who is logged in while the VM is running.</p>

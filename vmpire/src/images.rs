@@ -8,6 +8,7 @@
 
 use crate::helper::{Helper, Image, Request};
 use crate::hv::{Hypervisor, err};
+use crate::moves::Stop;
 use crate::spec::VmSpec;
 use crate::templates::Template;
 use anyhow::{Context, Result, anyhow, bail};
@@ -152,14 +153,15 @@ impl Checksum {
         Ok(Some(if hex.len() == 64 { Checksum::Sha256(hex) } else { Checksum::Sha512(hex) }))
     }
 
-    pub fn check(&self, file: &Path) -> Result<()> {
+    pub fn check(&self, file: &Path, stop: &Stop) -> Result<()> {
         use sha2::Digest;
         use std::io::Read;
-        fn digest<D: Digest>(file: &Path) -> Result<String> {
+        fn digest<D: Digest>(file: &Path, stop: &Stop) -> Result<String> {
             let mut f = std::fs::File::open(file)?;
             let mut d = D::new();
             let mut buf = vec![0; 1 << 20];
             loop {
+                stop.check()?;
                 let n = f.read(&mut buf)?;
                 if n == 0 {
                     break;
@@ -169,8 +171,8 @@ impl Checksum {
             Ok(d.finalize().iter().map(|b| format!("{b:02x}")).collect())
         }
         let (got, want, kind) = match self {
-            Checksum::Sha256(w) => (digest::<sha2::Sha256>(file)?, w, "SHA-256"),
-            Checksum::Sha512(w) => (digest::<sha2::Sha512>(file)?, w, "SHA-512"),
+            Checksum::Sha256(w) => (digest::<sha2::Sha256>(file, stop)?, w, "SHA-256"),
+            Checksum::Sha512(w) => (digest::<sha2::Sha512>(file, stop)?, w, "SHA-512"),
         };
         if &got != want {
             bail!("the download's {kind} checksum is not the one given: it is damaged, or not the file meant");
@@ -201,12 +203,38 @@ pub fn free_space(dir: &Path) -> Result<u64> {
     Ok(s.f_bavail as u64 * s.f_frsize as u64)
 }
 
+/// Waits for a program, or ends it when the job is cancelled. `tick` is
+/// called every two seconds.
+fn wait(child: &mut std::process::Child, stop: &Stop, tick: &dyn Fn()) -> Result<std::process::ExitStatus> {
+    for n in 0u64.. {
+        if let Some(s) = child.try_wait()? {
+            return Ok(s);
+        }
+        if let Err(e) = stop.check() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(e);
+        }
+        if n.is_multiple_of(10) {
+            tick();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    unreachable!()
+}
+
 /// The size of what is at `url`, if the server says.
-fn remote_size(url: &str) -> Option<u64> {
-    let o = std::process::Command::new("curl")
+fn remote_size(url: &str, stop: &Stop) -> Option<u64> {
+    let mut child = std::process::Command::new("curl")
         .args(["--silent", "--fail", "--location", "--max-redirs", "10", "--proto", "=https,http", "--proto-redir", "=https,http", "--head", "--max-time", "60", "--", url])
-        .output()
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
         .ok()?;
+    // (headers are far smaller than a pipe holds)
+    wait(&mut child, stop, &|| {}).ok()?;
+    let o = child.wait_with_output().ok()?;
     // (the last answer's, after redirects)
     String::from_utf8_lossy(&o.stdout)
         .lines()
@@ -217,9 +245,10 @@ fn remote_size(url: &str) -> Option<u64> {
 /// Downloads `url` to `to`, at most `max` bytes, following redirects.
 /// `progress` is told every few seconds how much is there, and of what
 /// size if the server said.
-pub fn download(url: &str, to: &Path, max: u64, progress: &dyn Fn(u64, Option<u64>)) -> Result<()> {
+pub fn download(url: &str, to: &Path, max: u64, stop: &Stop, progress: &dyn Fn(u64, Option<u64>)) -> Result<()> {
     check_url(url)?;
-    let size = remote_size(url);
+    let size = remote_size(url, stop);
+    stop.check()?;
     if let Some(s) = size
         && s > max
     {
@@ -243,13 +272,7 @@ pub fn download(url: &str, to: &Path, max: u64, progress: &dyn Fn(u64, Option<u6
             t
         })
     });
-    let status = loop {
-        if let Some(s) = child.try_wait()? {
-            break s;
-        }
-        progress(std::fs::metadata(to).map(|m| m.len()).unwrap_or(0), size);
-        std::thread::sleep(std::time::Duration::from_secs(2));
-    };
+    let status = wait(&mut child, stop, &|| progress(std::fs::metadata(to).map(|m| m.len()).unwrap_or(0), size))?;
     struct Done {
         status: std::process::ExitStatus,
         stderr: Vec<u8>,
@@ -283,13 +306,15 @@ pub struct NewTemplate {
 impl Hypervisor {
     /// Makes a template from a staged image (in the ISO folder), which is
     /// not removed. `tell` is told how far it is. The template is not
-    /// recorded yet: if that fails, `delete_template_images` it.
-    pub fn import_image(&self, helper: &Helper, staged: &str, t: &NewTemplate, tell: &dyn Fn(&str, u64)) -> Result<Template> {
+    /// recorded yet: if that fails, `delete_template_images` it. Cancelled,
+    /// it ends after what the helper is doing.
+    pub fn import_image(&self, helper: &Helper, staged: &str, t: &NewTemplate, stop: &Stop, tell: &dyn Fn(&str, u64)) -> Result<Template> {
         if let Some(why) = helper.missing() {
             bail!("{why}");
         }
         tell("looking at the image", 5);
         let info: Info = serde_json::from_str(&helper.ask(&Request::Inspect { staged: staged.into() }, |_| {})?)?;
+        stop.check()?;
         let capacity = info.virtual_size.max(t.spec.disk_gib << 30);
         let target = if t.spec.os == crate::spec::OsKind::Linux { "vda" } else { "sda" };
         let volume = format!("{}-{target}.qcow2", t.name);
@@ -318,6 +343,7 @@ impl Hypervisor {
             tell(&format!("converting it ({})", info.label()), 20);
             let into = Image { pool: t.templates_pool.clone(), volume: volume.clone() };
             helper.ask(&Request::Import { staged: staged.into(), into, cloud_init: t.cloud_init }, |s| tell(s, 50))?;
+            stop.check()?;
             tell("making the template", 95);
             let xml = with_setup(&t.spec.domain_xml(&path), t.cloud_init);
             let xml = crate::templates::template_xml(&xml, &t.name, &[(target.to_string(), path.clone())])?;
@@ -405,6 +431,17 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_programs() {
+        let stop = Stop::new("x", "x");
+        let run = |secs: &str| std::process::Command::new("sleep").arg(secs).spawn().unwrap();
+        assert!(wait(&mut run("0"), &stop, &|| {}).unwrap().success());
+        assert!(wait(&mut run("60"), &stop, &|| {
+            // (as if someone had clicked Cancel)
+            stop.cancel_now()
+        }).is_err());
+    }
+
+    #[test]
     fn staged_names() {
         let n = staged_name();
         assert!(valid_staged(&n), "{n}");
@@ -423,8 +460,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("vmpire-sum-{}", std::process::id()));
         std::fs::write(&dir, b"hello\n").unwrap();
         let good = Checksum::Sha256("5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03".into());
-        good.check(&dir).unwrap();
-        assert!(Checksum::Sha256(h).check(&dir).is_err());
+        good.check(&dir, &Stop::new("x", "x")).unwrap();
+        assert!(Checksum::Sha256(h).check(&dir, &Stop::new("x", "x")).is_err());
         std::fs::remove_file(dir).unwrap();
     }
 

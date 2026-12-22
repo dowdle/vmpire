@@ -2,7 +2,8 @@
 {% block title %}My account · VMpire{% endblock %}
 {% block content %}
   <h1>My account</h1>
-  <section class="panel">
+  <nav class="tabs" aria-label="Parts of this page"><a href="#account">Account</a><a href="#notes">Notes</a><a href="#password">Password</a></nav>
+  <section class="panel" data-tab="account">
     <dl class="facts">
       <dt>User name</dt><dd>{{ c.username }}</dd>
       <dt>Level</dt><dd>{{ level }}</dd>
@@ -12,5 +13,5 @@
   </section>
   {{ profile|safe }}
   {{ notes|safe }}
-  <div id="pw">{{ pw|safe }}</div>
+  <div id="pw" data-tab="password">{{ pw|safe }}</div>
 {% endblock %}

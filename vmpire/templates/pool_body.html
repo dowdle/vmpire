@@ -4,10 +4,12 @@
   {% if let Some(e) = error %}<div class="notice error">{{ e }}</div>{% endif %}
   {% if let Some(j) = job %}<div class="notice info">Busy: {{ j.0 }} <progress max="100" value="{{ j.1 }}"></progress> {{ j.1 }}%. The pool can be changed when it is done.</div>{% endif %}
   <p class="muted">Made from the template <strong>{{ pool.template }}</strong> on {{ pool.created() }}.</p>
-  {% if job.is_none() %}{{ self.bulk()|safe }}{% endif %}
-  {{ self.list_rows()|safe }}
+  <nav class="tabs" aria-label="Parts of this page"><a href="#vms">VMs</a><a href="#use">Use</a><a href="#people">People</a><a href="#settings">Settings</a><a href="#guest-settings">Guest settings</a><a href="#delete">Delete</a></nav>
+  <div data-tab="vms">{% if job.is_none() %}{{ self.bulk()|safe }}{% endif %}
+  {{ self.list_rows()|safe }}</div>
+  {% if job.is_some() %}<section class="panel" data-tab="settings guest-settings delete"><p class="muted">The pool is busy; this can be changed when it is done.</p></section>{% endif %}
   {% if job.is_none() %}
-  <section class="panel">
+  <section class="panel" data-tab="people">
     <h2>One person for each VM</h2>
     <form class="form" hx-post="/pools/{{ p|urlencode }}/one-each" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="find button">
       <label class="check"><input type="checkbox" name="assigned" value="yes"{% if pool.assigned %} checked{% endif %}> Each VM belongs to one person, who sees no others</label>
@@ -38,8 +40,9 @@
     {% else %}<p class="muted">As it is now, everyone with a role on the pool has that role on all its VMs.</p>{% endif %}
   </section>
   {% endif %}
-  <section class="panel" id="pool-usage" hx-get="/pools/{{ p|urlencode }}/usage" hx-trigger="load" hx-swap="outerHTML"><h2>Use</h2><p class="muted">Looking…</p></section>
+  <section class="panel" id="pool-usage" data-tab="use" hx-get="/pools/{{ p|urlencode }}/usage" hx-trigger="load" hx-swap="outerHTML"><h2>Use</h2><p class="muted">Looking…</p></section>
   {% if job.is_none() %}
+  <div class="cols" data-tab="settings">
   <section class="panel">
     <h2>Size</h2>
     <form class="inline" hx-post="/pools/{{ p|urlencode }}/size" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="find button" hx-confirm="Change the number of VMs in {{ p }}? Shrinking deletes the highest-numbered VMs and their disks.">
@@ -75,7 +78,8 @@
     </form>
     <p class="muted">Takes the CD drive out of its shut-off VMs and of VMs added later. ISO images are kept.{% if !cd_running.is_empty() %} Still with one, because they run: {{ cd_running.join(", ") }}.{% endif %}</p>
   </section>
-  <section class="panel">
+  </div>
+  <section class="panel" data-tab="guest-settings">
     <h2>Guest settings</h2>
     {% if let Some(why) = no_helper %}<p class="muted">To have VMpire set up the guests: {{ why }}.</p>{% else %}
     <p class="muted">For VMs added from now on, and for every VM when it is reset to the template. VMs there are now do not change until then.</p>
@@ -88,9 +92,9 @@
     </form>{% endif %}
   </section>
   {% endif %}
-  <section class="panel">
+  <section class="panel" data-tab="people">
     <h2>Access</h2>
-    <p class="muted">{% if pool.assigned %}Who manages all its VMs. Each person's own VM is assigned above.{% else %}A role on the pool is that role on each of its VMs.{% endif %} Single VMs can also be assigned on their own pages.</p>
+    <p class="muted">{% if pool.assigned %}Who manages all its VMs. Each person's own VM is assigned under One person for each VM.{% else %}A role on the pool is that role on each of its VMs.{% endif %} Single VMs can also be assigned on their own pages.</p>
     {% if list.is_empty() %}<p class="empty">{% if pool.assigned %}Only administrators manage this pool's VMs.{% else %}Nobody is assigned to this pool.{% endif %}</p>{% else %}
     <table class="list">
       <thead><tr><th>User or group</th><th>Role</th><th></th></tr></thead>
@@ -110,7 +114,7 @@
       <button class="btn" type="submit">Assign</button>
     </form>{% endif %}
   </section>
-  {% if job.is_none() %}<form class="danger-zone" hx-post="/pools/{{ p|urlencode }}/delete" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="find button" hx-confirm="Delete the pool {{ p }}, all {{ rows.len() }} of its VMs and their disks?{% if self.given() > 0 %} {{ self.given() }} of them belong to someone.{% endif %} This cannot be undone.">
+  {% if job.is_none() %}<form class="danger-zone" data-tab="delete" hx-post="/pools/{{ p|urlencode }}/delete" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="find button" hx-confirm="Delete the pool {{ p }}, all {{ rows.len() }} of its VMs and their disks?{% if self.given() > 0 %} {{ self.given() }} of them belong to someone.{% endif %} This cannot be undone.">
       <span>Delete the pool with all its VMs and their disks (they must be shut off).</span>
       <button class="btn danger" type="submit">Delete pool</button>
   </form>{% endif %}

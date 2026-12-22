@@ -4,7 +4,7 @@
   {% if let Some(j) = job %}<div class="notice info">Busy: {{ j.0 }} <progress max="100" value="{{ j.1 }}"></progress> {{ j.1 }}%. The hardware can be changed when it is done.</div>{% endif %}
   {% let u = d.summary.uuid.as_str() %}
   {% let off = !d.summary.state.is_active() %}
-  <section class="panel">
+  <section class="panel" data-tab="overview">
     <h2>Overview</h2>
     <dl class="facts">
       <dt>Operating system</dt><dd>{{ d.os }}</dd>
@@ -23,7 +23,7 @@
     {% endif %}
   </section>
 
-  <section class="panel">
+  <section class="panel" data-tab="hardware">
     <h2>CPUs and memory</h2>
     {% if d.pending() %}<div class="notice info">Running with {{ d.summary.vcpus }} CPUs and {{ d.summary.memory() }} until it is next started.</div>{% endif %}
     {% if manage %}
@@ -58,7 +58,7 @@
     {% endif %}
   </section>
 
-  <section class="panel">
+  <section class="panel" data-tab="hardware">
     <h2>Disks and CD</h2>
     <table class="list">
       <thead><tr><th>Device</th><th>Kind</th><th>File</th><th class="num">Size</th><th class="num">Used</th><th></th></tr></thead>
@@ -120,7 +120,7 @@
     {% endif %}
   </section>
 
-  <section class="panel">
+  <section class="panel" data-tab="hardware">
     <h2>Network</h2>
     {% if d.nics.is_empty() %}<p class="muted">No network cards.</p>{% else %}
     <table class="list">
@@ -143,7 +143,7 @@
   </section>
 
   {% if manage %}{% if let Some(g) = guest %}
-  <section class="panel">
+  <section class="panel" data-tab="guest-settings">
     <h2>Guest settings</h2>
     {% if let Some(why) = no_helper %}<p class="muted">To have VMpire set the guest's host name, password, SSH keys and more: {{ why }}.</p>
     {% else if !off %}<p class="muted">Host name, time zone, a password, SSH keys and packages can be set here while the VM is shut off (Linux).</p>
