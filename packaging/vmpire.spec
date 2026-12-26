@@ -45,6 +45,8 @@ Recommends:     firewalld-filesystem
 Recommends:     policycoreutils-python-utils
 # virt-sysprep and virt-customize, which vmpire-helper runs
 Recommends:     guestfs-tools
+# with which it grows partitions
+Recommends:     /usr/bin/guestfish
 # guests on Btrfs (RHEL has neither this nor Btrfs; AlmaLinux has both)
 Recommends:     btrfs-progs
 # vmpire-simulate-use logs in to the VMs

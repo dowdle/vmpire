@@ -1417,6 +1417,7 @@ async fn vm_edit(
         "disk-add" => "Add disk",
         "disk-move" => "Move disk",
         "disk-grow" => "Grow disk",
+        "disk-compact" => "Compact disk",
         "disk-remove" => "Remove disk",
         "cd" => "Change CD",
         "cd-remove" => "Remove CD drive",
@@ -1430,7 +1431,7 @@ async fn vm_edit(
         "customize-forget" => "Forget guest settings",
         _ => "Change VM",
     };
-    let moving = op == "disk-move";
+    let later = matches!(op.as_str(), "disk-move" | "disk-compact") || (op == "disk-grow" && f.get("inside").is_some_and(|v| v == "yes"));
     let act = Act::on_vm(&st, &s, "vm", what, &uuid).await;
     let act2 = act.clone();
     let hv = st.hv.clone();
@@ -1450,6 +1451,8 @@ async fn vm_edit(
             "give-back" => Edit::GiveBack(get("on") == "yes"),
             "disk-add" => Edit::AddDisk { gib: num("gib")?, pool: location(&st2, &user, &get("storage"))?.images_pool },
             "disk-move" => return hv.move_disk(&u, &get("target"), &location(&st2, &user, &get("storage"))?, st2.db.clone(), move |r| act2.end(r)),
+            "disk-compact" => return hv.compact_disk(&st2.helper, &u, &get("target"), move |r| act2.end(r)),
+            "disk-grow" if later => return hv.grow_disk_and_partition(&st2.helper, &u, &get("target"), num("gib")?, move |r| act2.end(r)),
             "disk-grow" => Edit::GrowDisk { target: get("target"), gib: num("gib")? },
             "disk-remove" => Edit::RemoveDisk { target: get("target"), delete_image: true },
             "cd" => {
@@ -1484,8 +1487,8 @@ async fn vm_edit(
         hv.edit(&u, edit)
     })
     .await;
-    // (a move that has started tells how it ended)
-    if !moving || r.is_err() {
+    // (work that has started tells how it ended)
+    if !later || r.is_err() {
         act.end(&r);
     }
     let (notice, error) = match r {

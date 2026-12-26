@@ -16,7 +16,8 @@ template is made, and writes the guest settings (host name, time zone,
 password, SSH keys, packages and a first-start script) into a new or
 shut-off VM. It also checks and converts disk images imported as templates
 (such as cloud images), and writes the cloud-init settings of VMs made from
-them. It is not run by hand.
+them. On a shut-off VM's page it compacts disks, and grows a disk's last
+partition and file system. It is not run by hand.
 .PP
 systemd starts it when
 .B vmpired
@@ -35,11 +36,15 @@ shut off. An image to import is named by the hidden file name
 gave it in the ISO folder.
 .PP
 The tools that open a guest's disks,
-.BR virt-sysprep (1)
+.BR virt-sysprep (1),
+.BR virt-customize (1),
+.BR virt-sparsify (1)
 and
-.BR virt-customize (1)
+.BR guestfish (1)
 from
-.BR guestfs-tools ,
+.B guestfs-tools
+and
+.BR libguestfs ,
 run in a small VM of their own, as
 .BR vmpire-tools ,
 an account without any rights that owns the images only while it works on
@@ -106,6 +111,8 @@ the work shows its progress and errors too.
 .BR vmpire-admin (8),
 .BR virt-sysprep (1),
 .BR virt-customize (1),
+.BR virt-sparsify (1),
+.BR guestfish (1),
 .BR systemd.socket (5)
 .PP
 The VMpire User's Guide, at https://github.com/dowdle/vmpire

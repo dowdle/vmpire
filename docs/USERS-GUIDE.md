@@ -592,8 +592,15 @@ opens it again. Changing tabs keeps what you have typed but not saved.
   (autostart), and how it shares memory
   ([section 5.16](#516-sharing-memory-between-vms)).
 - **Disks and CD:** each disk's file, size and space used. **Grow to**
-  makes a disk bigger (grow the partition inside the guest afterwards);
-  **Add disk** adds one; **Remove** detaches one. The CD drive takes any
+  makes a disk bigger. While the VM is shut off, **partition too** also
+  grows the last partition of a Linux guest and its file system (ext4,
+  XFS or Btrfs, also on LVM) to fill it; where something is in the way,
+  such as swap space after it, only the disk grows and VMpire says why.
+  Without it, grow the partition inside the guest afterwards.
+  **Compact**, while the VM is shut off, gives space the guest has freed
+  on a disk back to the host. Most guests do that by themselves (TRIM),
+  so it is for those that do not. Have a backup of anything important
+  before either. Both need `guestfs-tools` on the host. **Add disk** adds one; **Remove** detaches one. The CD drive takes any
   ISO image (**Insert**, **Eject**). **Boot from** chooses the disk or
   the CD first. While the VM is shut off, **Remove** takes the CD drive
   away once the system is installed (never the ISO image), and **Add CD
@@ -2397,6 +2404,12 @@ running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
   and logging in to VMpire with the host's password, such as Active
   Directory's. All of it is optional, and has a chapter of its own
   ([chapter 10](#10-a-vm-for-each-person-classes-and-labs)).
+- **Disks:** growing a shut-off VM's disk can grow its last partition and
+  file system too (Linux), and **Compact** gives space the guest has freed
+  back to the host ([section 5.3](#53-a-vms-page)).
+- **VMs with a saved state** (from `virsh managedsave`): **Guest settings**
+  now refuses to change their disks, which would damage the guest's file
+  systems when it resumes.
 - **Tabs on the long pages:** the dashboard and the pages of VMs, pools, ISO
   images, templates, new VMs and your account show one part at a time. A
   tab has an address of its own, so it can be bookmarked and linked to.
@@ -2681,6 +2694,9 @@ work goes on.
 
 The order of the work. VMs come first; containers and clustering wait until
 the VM side is reasonably complete.
+
+**Now and next:** disk operations (stage 6 part 5), then My VMs, on the
+host (stage 7 part 4), then snapshots and backups (stage 8).
 
 ### 14.1 Stage 1: single-host VM management
 
@@ -3035,17 +3051,17 @@ What until now is done by hand on the host with `virt-sysprep`,
       after a broken connection; images compressed with xz unpacked by
       VMpire.
 
-5. **Disk operations** on a VM's hardware page, run by the helper service
-    of part 1, with their progress. Those that change a disk need the
+5. **Disk operations** (in progress) on a VM's hardware page, run by the
+    helper service of part 1, with their progress. Those that change a disk need the
     VM shut off, and say to have a backup first.
     - **Moving a template in use** to another storage location, with all
       the VMs linked to it shut off: their disks are pointed to its new
       file (`qemu-img rebase -u`).
-    - **Compact:** gives space the guest has freed back to the host
-      (`virt-sparsify`). VMpire's disks already pass on the guest's
+    - **Compact** (done): gives space the guest has freed back to the host
+      (`virt-sparsify --in-place`, so a linked clone stays one). VMpire's disks already pass on the guest's
       own discards (TRIM), so this is for guests that do not trim, and
       disks made elsewhere.
-    - **Grow the partition too** when growing a disk: the last partition
+    - **Grow the partition too** (done) when growing a disk: the last partition
       and its file system (ext4, XFS, Btrfs, and LVM on it) in Linux
       guests. Where the layout does not allow it, such as a partition
       in the way, VMpire says so and changes only the disk.

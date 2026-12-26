@@ -11,6 +11,7 @@
 
 use crate::cloudinit;
 use crate::customize::{self, Settings};
+use crate::grow;
 use crate::images::{self, Info};
 use crate::hv::{Hypervisor, err, summary};
 use crate::storage::{is_images_pool, is_templates_pool};
@@ -33,10 +34,15 @@ const TOOLS_USER: &str = "vmpire-tools";
 const SYSPREP: &str = "/usr/bin/virt-sysprep";
 const CUSTOMIZE: &str = "/usr/bin/virt-customize";
 const QEMU_IMG: &str = "/usr/bin/qemu-img";
+const SPARSIFY: &str = "/usr/bin/virt-sparsify";
+const GUESTFISH: &str = "/usr/bin/guestfish";
 /// What the tools' small VM is made from: lists of packages of the host's.
 const APPLIANCE: &str = "/usr/lib64/guestfs/supermin.d";
 /// A tool that takes longer than this is stopped.
 const LIMIT: Duration = Duration::from_secs(30 * 60);
+/// The same for what must rather not be stopped halfway: a file system
+/// being checked and grown. (Less than `ask` waits.)
+const LONG_LIMIT: Duration = Duration::from_secs(75 * 60);
 /// The service ends after this long without a request.
 const IDLE: Duration = Duration::from_secs(120);
 /// The longest request, in bytes.
@@ -111,6 +117,12 @@ pub enum Request {
     /// Converts a staged image into a new template's image, which is empty;
     /// with `cloud_init`, tells cloud-init in it where its settings are.
     Import { staged: String, into: Image, cloud_init: bool },
+    /// Gives what the guest has freed on a disk (such as vda) of a shut-off
+    /// VM back to the host.
+    Compact { vm: String, disk: String },
+    /// Makes the last partition of a shut-off VM's disk, and its file
+    /// system, fill the disk. The answer says what grew.
+    GrowPartition { vm: String, disk: String },
 }
 
 impl Request {
@@ -119,6 +131,8 @@ impl Request {
         match self {
             Request::Generalize { images, keep } => format!("generalize {images:?}, keep {keep:?}"),
             Request::Customize { vm, settings, first, .. } => format!("customize the VM {vm}{}: {}", if *first { " (first start)" } else { "" }, settings.label()),
+            Request::Compact { vm, disk } => format!("compact {disk} of the VM {vm}"),
+            Request::GrowPartition { vm, disk } => format!("grow the last partition on {disk} of the VM {vm}"),
             Request::Inspect { staged } => format!("look at the image {staged}"),
             Request::Import { staged, into, cloud_init } => format!("import the image {staged} as {into:?}{}", if *cloud_init { ", with cloud-init" } else { "" }),
         }
@@ -299,6 +313,8 @@ impl Service {
         match r {
             Request::Generalize { images, keep } => self.generalize(images, keep, step),
             Request::Customize { vm, settings, password, first } => self.customize(vm, settings, password.as_ref(), *first, step),
+            Request::Compact { vm, disk } => self.compact(vm, disk, step),
+            Request::GrowPartition { vm, disk } => self.grow_partition(vm, disk, step),
             Request::Inspect { staged } => self.inspect(staged).and_then(|i| Ok(serde_json::to_string(&i)?)),
             Request::Import { staged, into, cloud_init } => self.import(staged, into, *cloud_init, step),
         }
@@ -337,7 +353,7 @@ impl Service {
         if s.set_password != password.is_some() || s.is_empty() {
             bail!("the settings are not complete");
         }
-        let (paths, cloud_init) = self.vm_images(vm)?;
+        let Images { paths, cloud_init, .. } = self.vm_images(vm, true)?;
         let seed = cloud_init && first;
         if seed {
             cloudinit::check(s, password.is_some())?;
@@ -404,6 +420,56 @@ impl Service {
         }
         work.run(c, step)?;
         Ok("set up".into())
+    }
+
+    /// One disk of a shut-off VM, by its device name: which it is, and all.
+    fn vm_disk(&self, vm: &str, disk: &str, linux: bool) -> Result<(usize, Vec<PathBuf>)> {
+        let i = self.vm_images(vm, linux)?;
+        if i.snapshots {
+            bail!("the VM has snapshots; delete them first");
+        }
+        let n = i.targets.iter().position(|t| t == disk).ok_or_else(|| anyhow!("the VM has no disk {disk}"))?;
+        Ok((n, i.paths))
+    }
+
+    fn compact(&self, vm: &str, disk: &str, step: &dyn Fn(&str)) -> Result<String> {
+        let (n, paths) = self.vm_disk(vm, disk, false)?;
+        let work = Work::new(self.tools)?;
+        let _lent = Lent::new(&paths[n], self.tools)?;
+        step("giving freed space back");
+        // (in place: no copy is made, and a linked clone stays linked)
+        let mut c = work.command(SPARSIFY);
+        c.args(["--in-place", "--format", "qcow2", "--"]).arg(&paths[n]);
+        work.run_for(LONG_LIMIT, c, step)?;
+        Ok("compacted".into())
+    }
+
+    fn grow_partition(&self, vm: &str, disk: &str, step: &dyn Fn(&str)) -> Result<String> {
+        let (n, paths) = self.vm_disk(vm, disk, true)?;
+        let work = Work::new(self.tools)?;
+        let _lent = paths.iter().map(|p| Lent::new(p, self.tools)).collect::<Result<Vec<_>>>()?;
+        // (all its disks: LVM may use several together)
+        let fish = |mode: &str, steps: &grow::Steps| {
+            let mut c = work.command(GUESTFISH);
+            c.args([mode, "--format=qcow2"]);
+            for p in &paths {
+                c.arg("-a").arg(p);
+            }
+            c.arg("--").args(grow::arguments(steps));
+            c
+        };
+        let device = grow::device(n)?;
+        step("looking at the disk");
+        let plan = grow::Layout::parse(&device, &work.capture(fish("--ro", &grow::look(&device)))?)?.plan()?;
+        if let Some(b) = &plan.btrfs {
+            let on = work.capture(fish("--ro", &vec![vec!["run".into()], vec!["btrfs-filesystem-show".into(), b.clone()]]))?;
+            if on.lines().filter(|l| !l.trim().is_empty()).count() != 1 {
+                bail!("its Btrfs file system is on more than one disk or partition");
+            }
+        }
+        step("growing the partition");
+        work.run_for(LONG_LIMIT, fish("--rw", &plan.steps), step)?;
+        Ok(plan.what)
     }
 
     /// A staged image: a plain file in the ISO folder, by the name VMpire
@@ -478,21 +544,19 @@ impl Service {
     }
 
     /// The disks of a shut-off VM: qcow2 images in VMpire's storage, alone
-    /// or on a template's, that no other VM has; and whether cloud-init sets
-    /// it up.
-    fn vm_images(&self, uuid: &str) -> Result<(Vec<PathBuf>, bool)> {
+    /// or on a template's, that no other VM has. With `linux`, not those of a
+    /// Windows VM.
+    fn vm_images(&self, uuid: &str, linux: bool) -> Result<Images> {
         self.hv.with(|c| {
             let d = c.lookup_domain_by_uuid_string(uuid).map_err(|_| anyhow!("no such VM"))?;
             let sum = summary(&d)?;
-            if sum.state.is_active() {
-                bail!("{} is {}; shut it down first", sum.name, sum.state.label());
-            }
+            crate::diskops::at_rest(&d)?;
             let xml = d.xml_desc(sys::VIR_DOMAIN_XML_INACTIVE).map_err(err)?;
-            if crate::templates::os_kind(&xml).starts_with("windows") {
+            if linux && crate::templates::os_kind(&xml).starts_with("windows") {
                 bail!("only Linux guests can be set up this way");
             }
             let pool_of = |v: &virt::storage_vol::StorageVol| v.lookup_storage_pool().and_then(|p| p.name());
-            let mut paths = Vec::new();
+            let (mut targets, mut paths) = (Vec::new(), Vec::new());
             for (target, file) in crate::templates::vm_disks(&xml)? {
                 let v = c.lookup_storage_vol_by_path(&file).map_err(|_| anyhow!("the disk {target} is not in VMpire's storage"))?;
                 if !pool_of(&v).is_ok_and(|p| is_images_pool(&p)) {
@@ -508,6 +572,7 @@ impl Service {
                 } else {
                     alone(&vx).with_context(|| format!("the disk {target}"))?;
                 }
+                targets.push(target);
                 paths.push(PathBuf::from(file));
             }
             let me = d.uuid_string().map_err(err)?;
@@ -520,7 +585,8 @@ impl Service {
                     bail!("a disk of {} is also the VM {}'s", sum.name, o.name().unwrap_or_default());
                 }
             }
-            Ok((paths, crate::images::uses_cloud_init(&xml)))
+            let snapshots = !d.list_all_snapshots(0).map_err(err)?.is_empty();
+            Ok(Images { targets, paths, cloud_init: crate::images::uses_cloud_init(&xml), snapshots })
         })
     }
 
@@ -564,6 +630,16 @@ impl Service {
             Ok(paths)
         })
     }
+}
+
+/// A shut-off VM's disks.
+struct Images {
+    /// Their device names, such as vda, in the order of `paths`.
+    targets: Vec<String>,
+    paths: Vec<PathBuf>,
+    /// Whether cloud-init sets the guest up.
+    cloud_init: bool,
+    snapshots: bool,
 }
 
 /// Whether this program's file is gone, as when a package upgrade puts a
@@ -761,7 +837,11 @@ impl Work {
         Ok(p)
     }
 
-    fn run(&self, mut c: Command, step: &dyn Fn(&str)) -> Result<()> {
+    fn run(&self, c: Command, step: &dyn Fn(&str)) -> Result<()> {
+        self.run_for(LIMIT, c, step)
+    }
+
+    fn run_for(&self, limit: Duration, mut c: Command, step: &dyn Fn(&str)) -> Result<()> {
         let name = Path::new(c.get_program()).file_name().unwrap_or_default().to_string_lossy().into_owned();
         let mut child = c.spawn().with_context(|| format!("cannot run {name} (install guestfs-tools)"))?;
         let pid = child.id() as i32;
@@ -770,7 +850,7 @@ impl Work {
         let (d, begun) = (done.clone(), Instant::now());
         let watch = std::thread::spawn(move || {
             while !*d.lock().unwrap_or_else(|p| p.into_inner()) {
-                if begun.elapsed() > LIMIT {
+                if begun.elapsed() > limit {
                     // SAFETY: the group is the tool's own; it is not waited for yet.
                     unsafe { libc::kill(-pid, libc::SIGKILL) };
                     return true;
@@ -794,7 +874,7 @@ impl Work {
         let stopped = watch.join().unwrap_or(false);
         let status = child.wait()?;
         if stopped {
-            bail!("{name} took longer than {} minutes and was stopped", LIMIT.as_secs() / 60);
+            bail!("{name} took longer than {} minutes and was stopped", limit.as_secs() / 60);
         }
         if !status.success() {
             for l in &errors {

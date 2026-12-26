@@ -3,6 +3,9 @@
 The order of the work. VMs come first; containers and clustering wait until
 the VM side is reasonably complete.
 
+**Now and next:** disk operations (stage 6 part 5), then My VMs, on the
+host (stage 7 part 4), then snapshots and backups (stage 8).
+
 ## Stage 1: single-host VM management
 
 - Web interface and service on one KVM host.
@@ -356,17 +359,17 @@ What until now is done by hand on the host with `virt-sysprep`,
      after a broken connection; images compressed with xz unpacked by
      VMpire.
 
-5. **Disk operations** on a VM's hardware page, run by the helper service
-   of part 1, with their progress. Those that change a disk need the
+5. **Disk operations** (in progress) on a VM's hardware page, run by the
+   helper service of part 1, with their progress. Those that change a disk need the
    VM shut off, and say to have a backup first.
    - **Moving a template in use** to another storage location, with all
      the VMs linked to it shut off: their disks are pointed to its new
      file (`qemu-img rebase -u`).
-   - **Compact:** gives space the guest has freed back to the host
-     (`virt-sparsify`). VMpire's disks already pass on the guest's
+   - **Compact** (done): gives space the guest has freed back to the host
+     (`virt-sparsify --in-place`, so a linked clone stays one). VMpire's disks already pass on the guest's
      own discards (TRIM), so this is for guests that do not trim, and
      disks made elsewhere.
-   - **Grow the partition too** when growing a disk: the last partition
+   - **Grow the partition too** (done) when growing a disk: the last partition
      and its file system (ext4, XFS, Btrfs, and LVM on it) in Linux
      guests. Where the layout does not allow it, such as a partition
      in the way, VMpire says so and changes only the disk.

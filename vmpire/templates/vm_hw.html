@@ -85,7 +85,9 @@
               <input type="hidden" name="target" value="{{ k.target }}">
               <input name="gib" type="number" min="{{ k.grow_min() }}" value="{{ k.grow_min() }}" aria-label="New size in GiB" class="num">
               <button class="btn small" type="submit">Grow to GiB</button>
+              {% if off && no_helper.is_none() && guest.is_some() %}<label class="check" title="Linux guests: also grows the disk's last partition and its file system"><input type="checkbox" name="inside" value="yes" checked> partition too</label>{% endif %}
             </form>
+            {% if off && no_helper.is_none() %}<button class="btn small" hx-post="/vms/{{ u }}/hw/disk-compact" hx-vals='{"target": "{{ k.target }}"}' hx-target="#vm-hw" hx-swap="outerHTML" hx-disabled-elt="this" hx-confirm="Compact {{ k.target }}? Space its guest has freed goes back to the host. Have a backup of anything important first.">Compact</button>{% endif %}
             {% if off %}<button class="btn small danger" hx-post="/vms/{{ u }}/hw/disk-remove" hx-vals='{"target": "{{ k.target }}"}' hx-target="#vm-hw" hx-swap="outerHTML" hx-confirm="Remove {{ k.target }} from this VM? Its image file is deleted too if it is in VMpire's storage.">Remove</button>{% endif %}
           {% endif %}
           </td>
@@ -94,6 +96,7 @@
       </tbody>
     </table>
     {% if manage %}
+    {% if off %}{% if let Some(why) = no_helper %}<p class="muted">To have VMpire compact disks and grow partitions: {{ why }}.</p>{% else %}<p class="muted">Have a backup of anything important before growing a partition or compacting.</p>{% endif %}{% endif %}
     <div class="formrow">
       <form class="inline" hx-post="/vms/{{ u }}/hw/disk-add" hx-target="#vm-hw" hx-swap="outerHTML" hx-disabled-elt="find button">
         <label>New disk (GiB) <input name="gib" type="number" min="1" value="20" required></label>
