@@ -4,7 +4,7 @@
 
 Name:           vmpire
 Version:        0.8.0
-Release:        0.3.test%{?dist}
+Release:        0.4.test%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
 License:        GPL-3.0-or-later AND 0BSD
@@ -148,6 +148,13 @@ fi
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
+* Sat Dec 26 2026 VMpire developers - 0.8.0-0.4.test
+- Disks of shut-off VMs can be compacted, and exported as qcow2, VMDK or
+  VHDX to download.
+- Growing a disk can grow a Linux guest's last partition and its file
+  system too.
+- Guest settings are not written to VMs with a saved state.
+
 * Tue Dec 22 2026 VMpire developers - 0.8.0-0.3.test
 - The list of cloud images has Debian's generic image instead of
   genericcloud, whose kernel lacks what desktops need (from 0.7.2).
