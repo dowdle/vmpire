@@ -373,9 +373,11 @@ What until now is done by hand on the host with `virt-sysprep`,
      and its file system (ext4, XFS, Btrfs, and LVM on it) in Linux
      guests. Where the layout does not allow it, such as a partition
      in the way, VMpire says so and changes only the disk.
-   - **Export** a disk as qcow2, VMDK or VHDX, to download, for those
+   - **Export** (done) a disk as qcow2, VMDK or VHDX, to download, for those
      who manage the VM. (Importing one is part 4.)
-   - Export of a linked clone's disk includes what it shares with its template.
+     Export of a linked clone's disk includes what it shares with its template.
+     The file is made in the ISO folder and kept for a day.
+   - **Later, perhaps:** cancelling an export.
 
 ## Stage 7: assigned VMs and host logins
 

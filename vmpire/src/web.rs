@@ -53,6 +53,8 @@ pub struct AppState {
     pub post: Option<crate::report::Post>,
     /// The service that works on the VMs' disks.
     pub helper: crate::helper::Helper,
+    /// Disks exported, to be downloaded.
+    pub exports: Arc<crate::export::Exports>,
     /// VMpire's own files (the list of cloud images).
     pub state_dir: PathBuf,
     /// The administrator's own distribution logos.
@@ -77,6 +79,7 @@ pub fn router(state: S) -> Router {
         .route("/vms/{uuid}/reach", get(vm_reach))
         .route("/vms/{uuid}/rdp", get(vm_rdp))
         .route("/vms/{uuid}/desktop", get(vm_desktop))
+        .route("/vms/{uuid}/export", get(vm_export))
         .route("/vms/{uuid}/hw/{op}", post(vm_edit))
         .route("/vms/{uuid}/notes", post(vm_notes_save))
         .route("/vms/{uuid}/delete", post(vm_delete))
@@ -1189,6 +1192,8 @@ struct VmHw {
     /// Whose password a reset asks for.
     ask_for: Option<String>,
     no_helper: Option<&'static str>,
+    /// A disk that can be downloaded, for who manages the VM.
+    export: Option<crate::export::Export>,
     /// What the VM is busy with, and percent done: nothing can be changed.
     job: Option<(String, u64)>,
     notice: Option<String>,
@@ -1272,6 +1277,7 @@ async fn hw(st: &S, user: &User, role: Role, uuid: String, mut notice: Option<St
             kept,
             ask_for,
             no_helper: st.helper.missing(),
+            export: st.exports.get(&d.summary.uuid).filter(|_| role.manages()),
             cpus,
             storages,
             manage: role.manages() && job.is_none(),
@@ -1418,6 +1424,8 @@ async fn vm_edit(
         "disk-move" => "Move disk",
         "disk-grow" => "Grow disk",
         "disk-compact" => "Compact disk",
+        "disk-export" => "Export disk",
+        "export-remove" => "Remove exported disk",
         "disk-remove" => "Remove disk",
         "cd" => "Change CD",
         "cd-remove" => "Remove CD drive",
@@ -1431,7 +1439,7 @@ async fn vm_edit(
         "customize-forget" => "Forget guest settings",
         _ => "Change VM",
     };
-    let later = matches!(op.as_str(), "disk-move" | "disk-compact") || (op == "disk-grow" && f.get("inside").is_some_and(|v| v == "yes"));
+    let later = matches!(op.as_str(), "disk-move" | "disk-compact" | "disk-export") || (op == "disk-grow" && f.get("inside").is_some_and(|v| v == "yes"));
     let act = Act::on_vm(&st, &s, "vm", what, &uuid).await;
     let act2 = act.clone();
     let hv = st.hv.clone();
@@ -1452,6 +1460,11 @@ async fn vm_edit(
             "disk-add" => Edit::AddDisk { gib: num("gib")?, pool: location(&st2, &user, &get("storage"))?.images_pool },
             "disk-move" => return hv.move_disk(&u, &get("target"), &location(&st2, &user, &get("storage"))?, st2.db.clone(), move |r| act2.end(r)),
             "disk-compact" => return hv.compact_disk(&st2.helper, &u, &get("target"), move |r| act2.end(r)),
+            "disk-export" => {
+                let format = crate::export::Format::parse(&get("format"))?;
+                return hv.export_disk(&st2.helper, st2.exports.clone(), &st2.isos_dir, &u, &get("target"), format, move |r| act2.end(r));
+            }
+            "export-remove" => return Ok(if st2.exports.remove(&u) { "Removed the exported file." } else { "The exported file is gone already." }.into()),
             "disk-grow" if later => return hv.grow_disk_and_partition(&st2.helper, &u, &get("target"), num("gib")?, move |r| act2.end(r)),
             "disk-grow" => Edit::GrowDisk { target: get("target"), gib: num("gib")? },
             "disk-remove" => Edit::RemoveDisk { target: get("target"), delete_image: true },
@@ -1499,6 +1512,53 @@ async fn vm_edit(
         Ok(t) => logged(render(t)),
         Err(r) => r,
     }
+}
+
+/// Downloads the disk that was exported; one that broke off can go on.
+async fn vm_export(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>, headers: axum::http::HeaderMap) -> Response {
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+    if let Err(r) = vm_manager(&st, &s, &uuid) {
+        return r;
+    }
+    let gone = || (StatusCode::NOT_FOUND, "The exported file is gone; export the disk again.").into_response();
+    let Some(e) = st.exports.get(&uuid) else { return gone() };
+    let Ok(mut file) = tokio::fs::File::open(e.path()).await else { return gone() };
+    let get = |h: header::HeaderName| headers.get(h).and_then(|v| v.to_str().ok());
+    // (the rest of another file is no use)
+    let wanted = get(header::RANGE).filter(|_| get(header::IF_RANGE).is_none_or(|t| t == e.tag()));
+    let part = match crate::export::range(wanted, e.size) {
+        Ok(p) => p,
+        Err(()) => return (StatusCode::RANGE_NOT_SATISFIABLE, [(header::CONTENT_RANGE, format!("bytes */{}", e.size))]).into_response(),
+    };
+    let (from, len) = part.unwrap_or((0, e.size));
+    if file.seek(std::io::SeekFrom::Start(from)).await.is_err() {
+        return gone();
+    }
+    if from == 0 {
+        Act::on_vm(&st, &s, "vm", "Download exported disk", &uuid).await.ok(&e.name);
+    }
+    let body = futures_util::stream::try_unfold(file.take(len), |mut f| async move {
+        let mut buf = vec![0; 256 * 1024];
+        let n = f.read(&mut buf).await?;
+        buf.truncate(n);
+        Ok::<_, std::io::Error>((n > 0).then_some((buf, f)))
+    });
+    let mut r = axum::body::Body::from_stream(body).into_response();
+    let mut set = |h: header::HeaderName, v: String| {
+        if let Ok(v) = HeaderValue::from_str(&v) {
+            r.headers_mut().insert(h, v);
+        }
+    };
+    set(header::CONTENT_TYPE, "application/octet-stream".into());
+    set(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}\"", e.name));
+    set(header::CONTENT_LENGTH, len.to_string());
+    set(header::ACCEPT_RANGES, "bytes".into());
+    set(header::ETAG, e.tag());
+    if part.is_some() {
+        set(header::CONTENT_RANGE, format!("bytes {from}-{}/{}", from + len - 1, e.size));
+        *r.status_mut() = StatusCode::PARTIAL_CONTENT;
+    }
+    r
 }
 
 /// Sets up the guest of a VM there is already.
@@ -5191,6 +5251,7 @@ mod tests {
             log_days: 90,
             post: None,
             helper: crate::helper::Helper { socket: PathBuf::new() },
+            exports: Default::default(),
             state_dir: PathBuf::new(),
             logos_dir: PathBuf::new(),
         });

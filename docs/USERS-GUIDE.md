@@ -600,7 +600,16 @@ opens it again. Changing tabs keeps what you have typed but not saved.
   **Compact**, while the VM is shut off, gives space the guest has freed
   on a disk back to the host. Most guests do that by themselves (TRIM),
   so it is for those that do not. Have a backup of anything important
-  before either. Both need `guestfs-tools` on the host. **Add disk** adds one; **Remove** detaches one. The CD drive takes any
+  before either. Both need `guestfs-tools` on the host.
+  **Export disk**, while the VM is shut off, makes a file of a disk to
+  download, for another host or program: qcow2 (KVM), VMDK (VMware
+  Workstation, VirtualBox; for ESXi, convert it there with
+  `vmkfstools -i`) or VHDX (Hyper-V). It holds everything on the disk,
+  for a linked clone also what it shares with its template. The VM cannot
+  be started until the file is made. The file waits in the ISO folder,
+  which needs room for it; only those who manage the VM can download it,
+  and it goes after a day, when VMpire restarts, when another disk of the
+  VM is exported, or with **Remove**. **Add disk** adds one; **Remove** detaches one. The CD drive takes any
   ISO image (**Insert**, **Eject**). **Boot from** chooses the disk or
   the CD first. While the VM is shut off, **Remove** takes the CD drive
   away once the system is installed (never the ISO image), and **Add CD
@@ -2406,7 +2415,8 @@ running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
   ([chapter 10](#10-a-vm-for-each-person-classes-and-labs)).
 - **Disks:** growing a shut-off VM's disk can grow its last partition and
   file system too (Linux), and **Compact** gives space the guest has freed
-  back to the host ([section 5.3](#53-a-vms-page)).
+  back to the host. **Export disk** makes a qcow2, VMDK or VHDX file of a
+  disk to download ([section 5.3](#53-a-vms-page)).
 - **VMs with a saved state** (from `virsh managedsave`): **Guest settings**
   now refuses to change their disks, which would damage the guest's file
   systems when it resumes.
@@ -3065,9 +3075,11 @@ What until now is done by hand on the host with `virt-sysprep`,
       and its file system (ext4, XFS, Btrfs, and LVM on it) in Linux
       guests. Where the layout does not allow it, such as a partition
       in the way, VMpire says so and changes only the disk.
-    - **Export** a disk as qcow2, VMDK or VHDX, to download, for those
+    - **Export** (done) a disk as qcow2, VMDK or VHDX, to download, for those
       who manage the VM. (Importing one is part 4.)
-    - Export of a linked clone's disk includes what it shares with its template.
+      Export of a linked clone's disk includes what it shares with its template.
+      The file is made in the ISO folder and kept for a day.
+    - **Later, perhaps:** cancelling an export.
 
 ### 14.7 Stage 7: assigned VMs and host logins
 

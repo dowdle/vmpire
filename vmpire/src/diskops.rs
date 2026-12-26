@@ -32,7 +32,7 @@ pub(crate) fn no_snapshots(d: &Domain) -> Result<()> {
 
 impl Hypervisor {
     /// Whether the helper can work on a disk now; returns the space it takes.
-    fn ready(&self, helper: &Helper, uuid: &str, target: &str) -> Result<u64> {
+    pub(crate) fn ready(&self, helper: &Helper, uuid: &str, target: &str) -> Result<u64> {
         if let Some(why) = helper.missing() {
             bail!("{why}");
         }

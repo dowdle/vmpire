@@ -12,6 +12,7 @@ pub mod diskops;
 pub mod edit;
 pub mod groups;
 pub mod guard;
+pub mod export;
 pub mod grow;
 pub mod helper;
 pub mod host;

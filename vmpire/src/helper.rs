@@ -11,6 +11,7 @@
 
 use crate::cloudinit;
 use crate::customize::{self, Settings};
+use crate::export::{self, Format};
 use crate::grow;
 use crate::images::{self, Info};
 use crate::hv::{Hypervisor, err, summary};
@@ -123,6 +124,9 @@ pub enum Request {
     /// Makes the last partition of a shut-off VM's disk, and its file
     /// system, fill the disk. The answer says what grew.
     GrowPartition { vm: String, disk: String },
+    /// Converts a shut-off VM's disk into the empty file made for it, in
+    /// this folder in the ISO folder. Tells how far it is, as "12%".
+    Export { vm: String, disk: String, into: String, format: Format },
 }
 
 impl Request {
@@ -133,6 +137,7 @@ impl Request {
             Request::Customize { vm, settings, first, .. } => format!("customize the VM {vm}{}: {}", if *first { " (first start)" } else { "" }, settings.label()),
             Request::Compact { vm, disk } => format!("compact {disk} of the VM {vm}"),
             Request::GrowPartition { vm, disk } => format!("grow the last partition on {disk} of the VM {vm}"),
+            Request::Export { vm, disk, into, format } => format!("export {disk} of the VM {vm} as {} into {into}", format.label()),
             Request::Inspect { staged } => format!("look at the image {staged}"),
             Request::Import { staged, into, cloud_init } => format!("import the image {staged} as {into:?}{}", if *cloud_init { ", with cloud-init" } else { "" }),
         }
@@ -203,6 +208,8 @@ pub struct Service {
     client: u32,
     /// One thing at a time: the tools take memory.
     turn: Mutex<()>,
+    /// Exports take long and little memory: they have a turn of their own.
+    export_turn: Mutex<()>,
 }
 
 /// An account's user and group.
@@ -229,7 +236,7 @@ impl Service {
                 let _ = std::fs::remove_dir_all(e.path());
             }
         }
-        Ok(Service { hv: Hypervisor::new(uri), tools, client, turn: Mutex::new(()) })
+        Ok(Service { hv: Hypervisor::new(uri), tools, client, turn: Mutex::new(()), export_turn: Mutex::new(()) })
     }
 
     /// Serves until there has been nothing to do for a while.
@@ -306,15 +313,17 @@ impl Service {
     }
 
     fn run(&self, r: &Request, step: &dyn Fn(&str)) -> Result<String> {
-        let _turn = self.turn.try_lock().or_else(|_| {
+        let turn = if matches!(r, Request::Export { .. }) { &self.export_turn } else { &self.turn };
+        let _turn = turn.try_lock().or_else(|_| {
             step("waiting for other work to finish");
-            self.turn.lock()
+            turn.lock()
         }).unwrap_or_else(|p| p.into_inner());
         match r {
             Request::Generalize { images, keep } => self.generalize(images, keep, step),
             Request::Customize { vm, settings, password, first } => self.customize(vm, settings, password.as_ref(), *first, step),
             Request::Compact { vm, disk } => self.compact(vm, disk, step),
             Request::GrowPartition { vm, disk } => self.grow_partition(vm, disk, step),
+            Request::Export { vm, disk, into, format } => self.export(vm, disk, into, *format, step),
             Request::Inspect { staged } => self.inspect(staged).and_then(|i| Ok(serde_json::to_string(&i)?)),
             Request::Import { staged, into, cloud_init } => self.import(staged, into, *cloud_init, step),
         }
@@ -423,17 +432,17 @@ impl Service {
     }
 
     /// One disk of a shut-off VM, by its device name: which it is, and all.
-    fn vm_disk(&self, vm: &str, disk: &str, linux: bool) -> Result<(usize, Vec<PathBuf>)> {
+    fn vm_disk(&self, vm: &str, disk: &str, linux: bool) -> Result<(usize, Images)> {
         let i = self.vm_images(vm, linux)?;
         if i.snapshots {
             bail!("the VM has snapshots; delete them first");
         }
         let n = i.targets.iter().position(|t| t == disk).ok_or_else(|| anyhow!("the VM has no disk {disk}"))?;
-        Ok((n, i.paths))
+        Ok((n, i))
     }
 
     fn compact(&self, vm: &str, disk: &str, step: &dyn Fn(&str)) -> Result<String> {
-        let (n, paths) = self.vm_disk(vm, disk, false)?;
+        let (n, Images { paths, .. }) = self.vm_disk(vm, disk, false)?;
         let work = Work::new(self.tools)?;
         let _lent = Lent::new(&paths[n], self.tools)?;
         step("giving freed space back");
@@ -445,7 +454,7 @@ impl Service {
     }
 
     fn grow_partition(&self, vm: &str, disk: &str, step: &dyn Fn(&str)) -> Result<String> {
-        let (n, paths) = self.vm_disk(vm, disk, true)?;
+        let (n, Images { paths, .. }) = self.vm_disk(vm, disk, true)?;
         let work = Work::new(self.tools)?;
         let _lent = paths.iter().map(|p| Lent::new(p, self.tools)).collect::<Result<Vec<_>>>()?;
         // (all its disks: LVM may use several together)
@@ -472,13 +481,47 @@ impl Service {
         Ok(plan.what)
     }
 
+    fn export(&self, vm: &str, disk: &str, into: &str, format: Format, step: &dyn Fn(&str)) -> Result<String> {
+        if !export::valid_folder(into) {
+            bail!("{into} is not a folder VMpire made for an export");
+        }
+        let (n, i) = self.vm_disk(vm, disk, false)?;
+        let folder = self.isos()?.join(into);
+        if !std::fs::symlink_metadata(&folder).is_ok_and(|m| m.is_dir()) {
+            bail!("the folder for the export is gone");
+        }
+        let (from, to) = (&i.paths[n], folder.join(export::file_name(&i.name, disk, format)));
+        let work = Work::new(self.tools)?;
+        let _lent = (Lent::new(from, self.tools)?, Lent::new(&to, self.tools)?);
+        step("measuring it");
+        let mut c = work.command(QEMU_IMG);
+        c.args(["measure", "--output=json", "-f", "qcow2", "-O", "qcow2", "-o", format.measured_as(), "--"]).arg(from);
+        let (needs, free) = (images::measured(&work.capture(c)?)?, images::free_space(&folder)?);
+        if needs + images::SPARE > free {
+            bail!("it may take {}, and the ISO folder, where it is made, has {} free", crate::hv::size_label(needs), crate::hv::size_label(free));
+        }
+        let mut c = work.command(QEMU_IMG);
+        c.args(["convert", "-p", "-f", "qcow2", "-O", format.slug()]);
+        if let Some(o) = format.options() {
+            c.args(["-o", o]);
+        }
+        c.arg("--").arg(from).arg(&to);
+        work.run_for(LONG_LIMIT, c, step)?;
+        Ok("exported".into())
+    }
+
     /// A staged image: a plain file in the ISO folder, by the name VMpire
     /// gives them.
     fn staged(&self, name: &str) -> Result<PathBuf> {
         if !images::valid_staged(name) {
             bail!("{name} is not an image VMpire has been given");
         }
-        let dir = self.hv.with(|c| {
+        Ok(self.isos()?.join(name))
+    }
+
+    /// The ISO folder.
+    fn isos(&self) -> Result<PathBuf> {
+        self.hv.with(|c| {
             let x = c.lookup_storage_pool_by_name(crate::hv::ISO_POOL).and_then(|p| p.xml_desc(0)).map_err(err)?;
             let d = roxmltree::Document::parse(&x)?;
             d.descendants()
@@ -487,8 +530,7 @@ impl Service {
                 .and_then(|p| p.text())
                 .map(PathBuf::from)
                 .ok_or_else(|| anyhow!("the ISO folder has no path"))
-        })?;
-        Ok(dir.join(name))
+        })
     }
 
     /// What a staged image is, checked: see images::check_info.
@@ -586,7 +628,7 @@ impl Service {
                 }
             }
             let snapshots = !d.list_all_snapshots(0).map_err(err)?.is_empty();
-            Ok(Images { targets, paths, cloud_init: crate::images::uses_cloud_init(&xml), snapshots })
+            Ok(Images { name: sum.name, targets, paths, cloud_init: crate::images::uses_cloud_init(&xml), snapshots })
         })
     }
 
@@ -634,6 +676,8 @@ impl Service {
 
 /// A shut-off VM's disks.
 struct Images {
+    /// The VM's name.
+    name: String,
     /// Their device names, such as vda, in the order of `paths`.
     targets: Vec<String>,
     paths: Vec<PathBuf>,
@@ -861,9 +905,14 @@ impl Work {
         });
         let mut errors_out = Vec::new();
         if let Some(o) = child.stdout.take() {
+            let mut percent = None;
             let said = last_lines(o, |l| {
                 if let Some(s) = performing(l) {
                     step(s);
+                }
+                if let Some(p) = percent_done(l).filter(|p| Some(*p) != percent) {
+                    percent = Some(p);
+                    step(&format!("{p}%"));
                 }
             });
             errors_out.extend(said.into_iter().filter(|l| l.starts_with(customize::MARK)));
@@ -930,13 +979,41 @@ fn performing(line: &str) -> Option<&str> {
     line.split_once("Performing \"")?.1.split_once('"').map(|x| x.0)
 }
 
+/// qemu-img's `    (12.34/100%)`: 12.
+fn percent_done(line: &str) -> Option<u8> {
+    line.trim().strip_prefix('(')?.strip_suffix("/100%)")?.split('.').next()?.parse().ok().filter(|p| *p <= 100)
+}
+
+/// Reads up to the end of a line, which a carriage return ends too, or
+/// `max` bytes. False at the end of the output.
+fn read_line(r: &mut impl BufRead, line: &mut Vec<u8>, max: usize) -> bool {
+    loop {
+        let buf = match r.fill_buf() {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return false,
+        };
+        if buf.is_empty() {
+            return !line.is_empty();
+        }
+        let room = &buf[..buf.len().min(max - line.len())];
+        let end = room.iter().position(|b| matches!(b, b'\n' | b'\r'));
+        let n = end.map_or(room.len(), |e| e + 1);
+        line.extend_from_slice(&room[..n]);
+        r.consume(n);
+        if end.is_some() || line.len() >= max {
+            return true;
+        }
+    }
+}
+
 /// Reads a tool's output to its end, keeping the last few lines.
 fn last_lines(r: impl Read, mut each: impl FnMut(&str)) -> Vec<String> {
     let mut keep = std::collections::VecDeque::new();
     let mut r = BufReader::new(r);
     let mut line = Vec::new();
     // (a line without an end must not fill the memory)
-    while r.by_ref().take(8192).read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+    while read_line(&mut r, &mut line, 8192) {
         let l: String = String::from_utf8_lossy(&line).chars().filter(|c| !c.is_control()).collect();
         each(&l);
         if !l.trim().is_empty() {
@@ -1064,6 +1141,11 @@ mod tests {
         assert_eq!(explain("virt-sysprep", &l("x\nvirt-sysprep: error: disk broke\nIf reporting bugs, run")), "virt-sysprep: disk broke");
         assert!(explain("virt-customize", &l("virt-customize: error: libguestfs error: mount: /tmp/x: unknown filesystem type 'btrfs'.")).ends_with("the guest's file system (btrfs)"));
         assert!(explain("virt-customize", &l("virt-customize: error: libguestfs error: inspect_os: execvp: btrfs: No such file or directory")).contains("install btrfs-progs"));
+        let mut seen = Vec::new();
+        last_lines("    (0.00/100%)\r    (12.50/100%)\r    (100.00/100%)\r\n".as_bytes(), |l| seen.extend(percent_done(l)));
+        assert_eq!(seen, [0, 12, 100]);
+        assert_eq!(percent_done("(x/100%)"), None);
+        assert_eq!(last_lines("x".repeat(20000).as_bytes(), |_| {}).iter().map(String::len).collect::<Vec<_>>(), [8192, 8192, 3616]);
         assert_eq!(last_lines("a\n\nb\x1b[0m\n".as_bytes(), |_| {}), ["a", "b[0m"]);
     }
 
@@ -1071,7 +1153,7 @@ mod tests {
     fn strangers_and_nonsense_are_refused() {
         let (mut a, b) = UnixStream::pair().unwrap();
         let me = unsafe { libc::geteuid() };
-        let s = |client| Service { hv: Hypervisor::new("test:///default"), tools: None, client, turn: Mutex::new(()) };
+        let s = |client| Service { hv: Hypervisor::new("test:///default"), tools: None, client, turn: Mutex::new(()), export_turn: Mutex::new(()) };
         if me != 0 {
             s(me + 1).answer(b);
             let mut t = String::new();

@@ -96,7 +96,9 @@
       </tbody>
     </table>
     {% if manage %}
-    {% if off %}{% if let Some(why) = no_helper %}<p class="muted">To have VMpire compact disks and grow partitions: {{ why }}.</p>{% else %}<p class="muted">Have a backup of anything important before growing a partition or compacting.</p>{% endif %}{% endif %}
+    {% if let Some(e) = export %}<div class="notice info">Exported: <a href="/vms/{{ u }}/export" download>{{ e.name }}</a> ({{ e.size_label() }}), kept until {{ e.until() }}.
+      <button class="btn small" hx-post="/vms/{{ u }}/hw/export-remove" hx-target="#vm-hw" hx-swap="outerHTML" hx-disabled-elt="this">Remove</button></div>{% endif %}
+    {% if off %}{% if let Some(why) = no_helper %}<p class="muted">To have VMpire compact and export disks and grow partitions: {{ why }}.</p>{% else %}<p class="muted">Have a backup of anything important before growing a partition or compacting.</p>{% endif %}{% endif %}
     <div class="formrow">
       <form class="inline" hx-post="/vms/{{ u }}/hw/disk-add" hx-target="#vm-hw" hx-swap="outerHTML" hx-disabled-elt="find button">
         <label>New disk (GiB) <input name="gib" type="number" min="1" value="20" required></label>
@@ -113,6 +115,14 @@
       <button class="btn" hx-post="/vms/{{ u }}/hw/cd-add" hx-target="#vm-hw" hx-swap="outerHTML" hx-disabled-elt="this">Add CD drive</button>
       {% endif %}
     </div>
+    {% if off && no_helper.is_none() %}
+    <form class="inline" hx-post="/vms/{{ u }}/hw/disk-export" hx-target="#vm-hw" hx-swap="outerHTML" hx-disabled-elt="find button">
+      <label>Export disk <select name="target">{% for k in d.disks %}{% if !k.cdrom %}<option>{{ k.target }}</option>{% endif %}{% endfor %}</select></label>
+      <label>as <select name="format"><option value="qcow2">qcow2 (KVM)</option><option value="vmdk">VMDK (VMware, VirtualBox)</option><option value="vhdx">VHDX (Hyper-V)</option></select></label>
+      <button class="btn" type="submit">Export</button>
+      <small class="muted">Makes a file to download, with all that is on the disk. The VM cannot be started meanwhile.</small>
+    </form>
+    {% endif %}
     {% if storages.len() > 1 %}
     <form class="inline" hx-post="/vms/{{ u }}/hw/disk-move" hx-target="#vm-hw" hx-swap="outerHTML" hx-disabled-elt="find button">
       <label>Move disk <select name="target">{% for k in d.disks %}{% if !k.cdrom %}<option>{{ k.target }}</option>{% endif %}{% endfor %}</select></label>

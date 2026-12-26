@@ -51,6 +51,8 @@ fn run() -> Result<()> {
     if let Err(e) = hv.ensure_pools(&config.images(), &config.isos(), &config.templates_dir) {
         eprintln!("vmpired: warning: storage pools: {e:#}");
     }
+    // (its downloads ended with it, and it no longer knows whose they were)
+    vmpire::export::tidy(&config.isos());
     // (images that were being imported when it stopped: their imports ended)
     for e in std::fs::read_dir(config.isos()).into_iter().flatten().flatten() {
         if vmpire::images::valid_staged(&e.file_name().to_string_lossy()) {
@@ -72,7 +74,7 @@ fn run() -> Result<()> {
         .with_context(|| format!("bad listen address {}", config.listen))?;
 
     let desktops = config.desktop_ports.clone().map(|r| vmpire::desktop::Desktops::new(r, addr, tls.clone()));
-    let state = Arc::new(AppState { db: Arc::new(Mutex::new(db)), hv, isos_dir: config.isos(), novnc_dir: config.novnc_dir.clone(), desktops, live: Default::default(), metrics: Default::default(), people: Default::default(), guard: Default::default(), lists: Default::default(), host: vmpire::host::HostLogins { on: config.host_logins.is_some(), socket: config.login_socket.clone() }, log_days: config.log_days, post: config.post(&host()), helper: vmpire::helper::Helper { socket: config.helper_socket.clone() }, state_dir: config.state_dir.clone(), logos_dir: "/etc/vmpire/logos".into() });
+    let state = Arc::new(AppState { db: Arc::new(Mutex::new(db)), hv, isos_dir: config.isos(), novnc_dir: config.novnc_dir.clone(), desktops, live: Default::default(), metrics: Default::default(), people: Default::default(), guard: Default::default(), lists: Default::default(), host: vmpire::host::HostLogins { on: config.host_logins.is_some(), socket: config.login_socket.clone() }, log_days: config.log_days, post: config.post(&host()), helper: vmpire::helper::Helper { socket: config.helper_socket.clone() }, exports: Default::default(), state_dir: config.state_dir.clone(), logos_dir: "/etc/vmpire/logos".into() });
     let app = router(state.clone());
 
     vmpire::metrics::start(state.metrics.clone(), state.db.clone(), config.libvirt_uri.clone());
@@ -100,6 +102,7 @@ fn run() -> Result<()> {
                         eprintln!("vmpired: warning: the activity log: {e:#}");
                     }
                 }
+                st.exports.prune(vmpire::db::now());
                 let all = vmpire::storage::list(&st.db.lock().unwrap_or_else(|p| p.into_inner())).unwrap_or_default();
                 for l in all {
                     let _ = st.hv.usable(&l);
