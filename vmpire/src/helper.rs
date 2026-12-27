@@ -127,6 +127,9 @@ pub enum Request {
     /// Converts a shut-off VM's disk into the empty file made for it, in
     /// this folder in the ISO folder. Tells how far it is, as "12%".
     Export { vm: String, disk: String, into: String, format: Format },
+    /// Points every disk that is on a template's image to a copy of it,
+    /// after making sure that it is one. Tells how far that is, as "12%".
+    Repoint { from: Image, to: Image },
 }
 
 impl Request {
@@ -138,6 +141,7 @@ impl Request {
             Request::Compact { vm, disk } => format!("compact {disk} of the VM {vm}"),
             Request::GrowPartition { vm, disk } => format!("grow the last partition on {disk} of the VM {vm}"),
             Request::Export { vm, disk, into, format } => format!("export {disk} of the VM {vm} as {} into {into}", format.label()),
+            Request::Repoint { from, to } => format!("point the disks on {from:?} to its copy {to:?}"),
             Request::Inspect { staged } => format!("look at the image {staged}"),
             Request::Import { staged, into, cloud_init } => format!("import the image {staged} as {into:?}{}", if *cloud_init { ", with cloud-init" } else { "" }),
         }
@@ -208,7 +212,8 @@ pub struct Service {
     client: u32,
     /// One thing at a time: the tools take memory.
     turn: Mutex<()>,
-    /// Exports take long and little memory: they have a turn of their own.
+    /// Exports and comparing images take long and little memory: they have a
+    /// turn of their own.
     export_turn: Mutex<()>,
 }
 
@@ -313,7 +318,7 @@ impl Service {
     }
 
     fn run(&self, r: &Request, step: &dyn Fn(&str)) -> Result<String> {
-        let turn = if matches!(r, Request::Export { .. }) { &self.export_turn } else { &self.turn };
+        let turn = if matches!(r, Request::Export { .. } | Request::Repoint { .. }) { &self.export_turn } else { &self.turn };
         let _turn = turn.try_lock().or_else(|_| {
             step("waiting for other work to finish");
             turn.lock()
@@ -324,6 +329,7 @@ impl Service {
             Request::Compact { vm, disk } => self.compact(vm, disk, step),
             Request::GrowPartition { vm, disk } => self.grow_partition(vm, disk, step),
             Request::Export { vm, disk, into, format } => self.export(vm, disk, into, *format, step),
+            Request::Repoint { from, to } => self.repoint(from, to, step),
             Request::Inspect { staged } => self.inspect(staged).and_then(|i| Ok(serde_json::to_string(&i)?)),
             Request::Import { staged, into, cloud_init } => self.import(staged, into, *cloud_init, step),
         }
@@ -510,6 +516,55 @@ impl Service {
         Ok("exported".into())
     }
 
+    fn repoint(&self, from: &Image, to: &Image, step: &dyn Fn(&str)) -> Result<String> {
+        let (old, new) = self.hv.with(|c| {
+            let look = |i: &Image| {
+                if !is_templates_pool(&i.pool) {
+                    bail!("{} is not one of VMpire's template stores", i.pool);
+                }
+                let v = c.lookup_storage_pool_by_name(&i.pool).and_then(|p| p.lookup_storage_vol_by_name(&i.volume)).map_err(|_| anyhow!("there is no template image {}", i.volume))?;
+                let path = v.path().map_err(err)?;
+                alone(&v.xml_desc(0).map_err(err)?).with_context(|| path.clone())?;
+                Ok((path, v.info().map_err(err)?.capacity))
+            };
+            Ok((look(from)?, look(to)?))
+        })?;
+        let find = || self.hv.with(|c| crate::relink::linked(c, std::slice::from_ref(&old.0)));
+        if find()?.disks.is_empty() {
+            return Ok("nothing is linked to it".into());
+        }
+        if old.0 == new.0 || old.1 != new.1 {
+            bail!("{} is not a copy of {}", new.0, old.0);
+        }
+        let work = Work::new(self.tools)?;
+        step("comparing the images");
+        let mut c = work.command(QEMU_IMG);
+        c.args(["compare", "-p", "-f", "qcow2", "-F", "qcow2", "--", &old.0, &new.0]);
+        work.run_for(LONG_LIMIT, c, step).with_context(|| format!("cannot make sure that {} is a copy of {}", new.0, old.0))?;
+        // (the old one will be deleted: the copy must survive a power cut)
+        std::fs::File::open(&new.0)?.sync_all()?;
+        // Looked at again, as that took a while, and with no other tool at
+        // work on the disks.
+        let _turn = self.turn.lock().unwrap_or_else(|p| p.into_inner());
+        let disks = find()?.disks;
+        step("pointing the disks to the copy");
+        for d in &disks {
+            let lent = Lent::new(d, self.tools)?;
+            let mut c = work.command(QEMU_IMG);
+            c.args(["rebase", "-u", "-f", "qcow2", "-F", "qcow2", "-b", &new.0, "--"]).arg(d);
+            work.run(c, step).with_context(|| format!("cannot change {}", d.display()))?;
+            lent.file.sync_all()?;
+        }
+        // (libvirt remembers what they were on)
+        self.hv.with(|c| {
+            for p in crate::storage::known_pools(c)?.iter().filter(|p| p.active && is_images_pool(&p.name)) {
+                p.pool.refresh(0).map_err(err)?;
+            }
+            Ok(())
+        })?;
+        Ok(format!("pointed {} disks to the copy", disks.len()))
+    }
+
     /// A staged image: a plain file in the ISO folder, by the name VMpire
     /// gives them.
     fn staged(&self, name: &str) -> Result<PathBuf> {
@@ -693,7 +748,7 @@ fn replaced() -> bool {
 }
 
 /// Whether a definition of a VM or volume names a file.
-fn names(xml: &str, file: &str) -> bool {
+pub(crate) fn names(xml: &str, file: &str) -> bool {
     let Ok(d) = roxmltree::Document::parse(xml) else { return true };
     d.descendants().any(|n| n.attribute("file") == Some(file) || n.text().is_some_and(|t| t.trim() == file))
 }

@@ -878,9 +878,19 @@ click **Move**. The VM may be running: it goes on working, and changes to
 the copy when that is complete. Meanwhile its hardware cannot be changed.
 If the VM is stopped, the new disk fills up or VMpire is restarted before
 the end, the disk stays where it was. A VM with snapshots cannot have its
-disks moved. Administrators can move a template from the Templates page,
-but only one that no VM was made from: clones' disks name the template's
-file.
+disks moved.
+
+**Moving a template.** Administrators choose the location on the Templates
+page and click **Move**; the page shows the progress. VMs made from the
+template (clones) follow it: their disks are changed to use its new file.
+All of them must be shut off, without snapshots or a saved state, and they
+cannot be started until the move is done. VMpire copies the template,
+compares the copy with it, changes the VMs' disks and only then deletes
+the old file. If something fails, or VMpire is restarted before the end,
+the template stays where it was and VMpire tidies up by itself. Have a
+backup first. If VMs use the template, this needs `guestfs-tools` on the
+host. Disks outside VMpire's storage that were made from the template by
+hand are not seen, and would lose it.
 
 **A missing disk.** VMpire remembers where a location's disk was mounted.
 When nothing is mounted there, the location is shown as **missing**,
@@ -2417,6 +2427,8 @@ running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
   file system too (Linux), and **Compact** gives space the guest has freed
   back to the host. **Export disk** makes a qcow2, VMDK or VHDX file of a
   disk to download ([section 5.3](#53-a-vms-page)).
+- **Templates that VMs use can be moved** to another storage location, while
+  those VMs are shut off.
 - **VMs with a saved state** (from `virsh managedsave`): **Guest settings**
   now refuses to change their disks, which would damage the guest's file
   systems when it resumes.
@@ -2705,8 +2717,7 @@ work goes on.
 The order of the work. VMs come first; containers and clustering wait until
 the VM side is reasonably complete.
 
-**Now and next:** disk operations (stage 6 part 5), then My VMs, on the
-host (stage 7 part 4), then snapshots and backups (stage 8).
+**Now and next:** My VMs, on the host (stage 7 part 4), then snapshots and backups (stage 8).
 
 ### 14.1 Stage 1: single-host VM management
 
@@ -3061,12 +3072,13 @@ What until now is done by hand on the host with `virt-sysprep`,
       after a broken connection; images compressed with xz unpacked by
       VMpire.
 
-5. **Disk operations** (in progress) on a VM's hardware page, run by the
+5. **Disk operations** (done) on a VM's hardware page, run by the
     helper service of part 1, with their progress. Those that change a disk need the
     VM shut off, and say to have a backup first.
-    - **Moving a template in use** to another storage location, with all
-      the VMs linked to it shut off: their disks are pointed to its new
-      file (`qemu-img rebase -u`).
+    - **Moving a template in use** (done) to another storage location, with
+      all the VMs linked to it shut off: their disks are pointed to its new
+      file (`qemu-img rebase -u`), after comparing that with the old one. A
+      move that fails or is interrupted is undone.
     - **Compact** (done): gives space the guest has freed back to the host
       (`virt-sparsify --in-place`, so a linked clone stays one). VMpire's disks already pass on the guest's
       own discards (TRIM), so this is for guests that do not trim, and

@@ -2506,13 +2506,16 @@ struct TemplatesPage {
 async fn template_list(st: &S, user: User, mut notice: Option<String>, mut error: Option<String>) -> TemplateList {
     // (how imports ended is told once, on whichever page asks first)
     let mut imports = Vec::new();
-    for key in st.hv.job_keys("import:") {
-        let name = key.trim_start_matches("import:").to_string();
+    let moves = if user.is_admin() { st.hv.job_keys("template:") } else { vec![] };
+    for key in st.hv.job_keys("import:").into_iter().chain(moves) {
+        let (kind, name) = key.split_once(':').unwrap_or_default();
+        let moving = kind == "template";
         if let Some((what, n)) = st.hv.job(&key) {
-            imports.push(Running::new(st, &user, &key, &name, what, n));
+            imports.push(Running::new(st, &user, &key, name, if moving { format!("being moved: {what}") } else { what }, n));
         } else if let Some(r) = st.hv.job_result(&key) {
             let (to, m) = match r {
                 Ok(m) => (&mut notice, m),
+                Err(e) if moving => (&mut error, format!("Moving failed: {e}")),
                 Err(e) => (&mut error, format!("Importing the image as {name} failed: {e}")),
             };
             *to = Some(match to.take() {
@@ -2961,38 +2964,26 @@ struct TemplateMoveForm {
     storage: String,
 }
 
-/// Moves a template no VM uses: its images are copied, then the old go.
+/// Starts moving a template; VMs linked to it follow (relink.rs).
 async fn template_move(State(st): State<S>, Auth(s): Auth, Form(f): Form<TemplateMoveForm>) -> Response {
     if !s.user.is_admin() {
         return denied();
     }
     let act = Act::new(&st, &s, "template", "Move template", &f.name);
+    let refused = Act::new(&st, &s, "template", "Move template", &f.name);
     let (st2, user) = (st.clone(), s.user.clone());
     let r = blocking(move || {
-        let lock = || st2.db.lock().unwrap_or_else(|p| p.into_inner());
-        let hv = &st2.hv;
         let to = location(&st2, &user, &f.storage)?;
-        let _busy = hv.claim(&crate::moves::template_key(&f.name), "moving the template")?;
-        let t = crate::templates::get(&lock(), &f.name)?;
-        if !storage::templates_in(&to, std::slice::from_ref(&t)).is_empty() {
-            anyhow::bail!("{} is in {} already", t.name, to.name);
-        }
-        let users = hv.overlays_on(&t.disks)?;
-        if !users.is_empty() {
-            anyhow::bail!("{} is used by {}; only a template no VM uses can be moved", t.name, users.join(", "));
-        }
-        let (xml, disks) = hv.copy_template(&t, &to)?;
-        crate::templates::set_images(&lock(), &t.name, &xml, &disks)?;
-        hv.delete_template_images(&t).context("the template was moved, but its old images could not be deleted")?;
-        Ok(format!("Moved the template {} to {}.", t.name, to.name))
+        let t = crate::templates::get(&st2.db.lock().unwrap_or_else(|p| p.into_inner()), &f.name)?;
+        st2.hv.move_template(&st2.helper, t, &to, st2.db.clone(), move |r| act.end(r))
     })
     .await;
-    act.end(&r);
-    let (notice, error) = match r {
-        Ok(m) => (Some(m), None),
-        Err(e) => (None, Some(format!("{e:#}"))),
-    };
-    render(template_list(&st, s.user, notice, error).await)
+    // (what was started is shown by its progress)
+    let error = r.err().map(|e| format!("{e:#}"));
+    if let Some(e) = &error {
+        refused.end(&Err::<String, _>(e));
+    }
+    render(template_list(&st, s.user, None, error).await)
 }
 
 async fn template_delete(State(st): State<S>, Auth(s): Auth, Form(f): Form<TemplateForm>) -> Response {
@@ -3009,6 +3000,8 @@ async fn template_delete(State(st): State<S>, Auth(s): Auth, Form(f): Form<Templ
         if !t.deletable_by(&user) {
             anyhow::bail!("only administrators and the template's maker delete it");
         }
+        st2.hv.not_busy(&crate::moves::template_key(&t.name))?;
+        crate::relink::check_settled(&st2.db.lock().unwrap_or_else(|p| p.into_inner()), &t)?;
         let pools = {
             let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
             crate::pools::using_template(&db, t.id)?

@@ -18,6 +18,8 @@ shut-off VM. It also checks and converts disk images imported as templates
 (such as cloud images), and writes the cloud-init settings of VMs made from
 them. On a shut-off VM's page it compacts disks, and grows a disk's last
 partition and file system; and it converts disks into files to download.
+When a template is moved, it points the disks of the VMs made from it to
+the template's new files.
 It is not run by hand.
 .PP
 systemd starts it when
@@ -92,6 +94,14 @@ made for it in a hidden folder
 in the ISO folder, if there is room for it. Only
 .B vmpired
 can read the file; it removes it after a day, and when it starts.
+.SH MOVED TEMPLATES
+Before it changes any disk, it makes sure with
+.B qemu\-img compare
+that the new image is the same as the old one, and that all VMs whose disks
+are made from it are shut off, without snapshots or a saved state. It finds
+those disks itself, in VMpire's storage. Then
+.B qemu\-img rebase \-u
+changes the name of the template's image in each.
 .SH REQUIREMENTS
 .B guestfs-tools
 on the host (recommended by the package), and

@@ -341,7 +341,7 @@ impl Hypervisor {
         }
     }
 
-    fn delete_base(&self, path: &str) -> Result<()> {
+    pub(crate) fn delete_base(&self, path: &str) -> Result<()> {
         self.with(|c| c.lookup_storage_vol_by_path(path).and_then(|v| v.delete(0)).map_err(err))
     }
 

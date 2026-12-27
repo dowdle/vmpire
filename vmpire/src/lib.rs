@@ -34,6 +34,7 @@ pub mod memory;
 pub mod metrics;
 pub mod moves;
 pub mod people;
+pub mod relink;
 pub mod report;
 pub mod pools;
 pub mod reach;

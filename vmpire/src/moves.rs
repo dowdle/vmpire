@@ -320,6 +320,13 @@ impl Hypervisor {
         }
     }
 
+    /// Shows a job's progress by how large a file has grown.
+    fn set_file(&self, key: &str, file: String, total: u64) {
+        if let Some(j) = self.jobs().0.get_mut(&key.to_ascii_lowercase()) {
+            j.progress = Progress::File(file, total);
+        }
+    }
+
     /// Does long work on something in the background, which is busy until
     /// then. `work` is given a way to tell how far it is; `done` is told
     /// how it ended, as `job_result` is.
@@ -496,11 +503,12 @@ impl Hypervisor {
         Ok(())
     }
 
-    /// Copies an unused template's images to another location. Returns its
+    /// Copies a template's images to another location. Returns its
     /// new definition and images; the old ones are left.
     pub fn copy_template(&self, t: &crate::templates::Template, to: &Location) -> Result<(String, Vec<String>)> {
         let c = self.own()?;
         let pool = Hypervisor::pool(&c, &to.templates_pool)?;
+        let dir = known_pools(&c)?.into_iter().find(|p| p.name == to.templates_pool).map(|p| p.dir).unwrap_or_default();
         let mode = if self.uri().contains("session") { "0644" } else { "0444" };
         let mut xml = t.domain_xml.clone();
         let mut made: Vec<StorageVol> = Vec::new();
@@ -509,6 +517,8 @@ impl Hypervisor {
             for old in &t.disks {
                 let src = c.lookup_storage_vol_by_path(old).map_err(|_| anyhow!("the template's image {old} is missing"))?;
                 let name = src.name().map_err(err)?;
+                let dest = dir.join(&name).to_string_lossy().into_owned();
+                self.set_file(&template_key(&t.name), dest, src.info().map_err(err)?.allocation);
                 let vx = format!(
                     "<volume><name>{}</name><capacity>0</capacity><target><format type='qcow2'/>\
                      <permissions><mode>{mode}</mode></permissions></target></volume>",

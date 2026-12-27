@@ -214,6 +214,12 @@ const SCHEMA: &[&str] = &[
     CREATE UNIQUE INDEX pool_vms_owner ON pool_vms (pool_id, owner) WHERE owner IS NOT NULL;",
     // version 18: accounts that log in with the host's password (host.rs)
     "ALTER TABLE users ADD COLUMN host_login INTEGER NOT NULL DEFAULT 0;",
+    // version 19: templates being moved, until that is settled (relink.rs)
+    "CREATE TABLE template_moves (
+        template_id INTEGER PRIMARY KEY,
+        from_files TEXT NOT NULL,
+        to_files TEXT NOT NULL
+    );",
 ];
 
 /// Opens (creating if needed) the database and brings its schema up to date.

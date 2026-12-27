@@ -110,6 +110,9 @@ fn run() -> Result<()> {
                 if let Err(e) = st.hv.settle_moves(&st.db) {
                     eprintln!("vmpired: warning: unfinished moves: {e:#}");
                 }
+                if let Err(e) = st.hv.settle_template_moves(&st.helper, &st.db) {
+                    eprintln!("vmpired: warning: unfinished moves of templates: {e:#}");
+                }
                 std::thread::sleep(std::time::Duration::from_secs(30));
             }
         });
