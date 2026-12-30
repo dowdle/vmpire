@@ -317,13 +317,10 @@ impl Hypervisor {
         stop.check()?;
         let capacity = info.virtual_size.max(t.spec.disk_gib << 30);
         let target = if t.spec.os == crate::spec::OsKind::Linux { "vda" } else { "sda" };
-        let volume = format!("{}-{target}.qcow2", t.name);
-        let path = self.with(|c| {
+        let (path, volume) = self.with(|c| {
             let pool = Self::pool(c, &t.templates_pool)?;
             let _ = pool.refresh(0);
-            if pool.lookup_storage_vol_by_name(&volume).is_ok() {
-                bail!("a template image named {volume} already exists");
-            }
+            let volume = crate::templates::free_file(&pool, &format!("{}-{target}", t.name))?;
             let free = pool.info().map_err(err)?.available;
             if info.required + SPARE > free {
                 bail!("the image takes {} as qcow2, and its template store has {} free", crate::hv::size_label(info.required), crate::hv::size_label(free));
@@ -337,7 +334,7 @@ impl Hypervisor {
                 crate::spec::esc(&volume)
             );
             let v = StorageVol::create_xml(&pool, &xml, 0).map_err(err).with_context(|| format!("cannot create the template image {volume}"))?;
-            v.path().map_err(err)
+            Ok((v.path().map_err(err)?, volume))
         })?;
         let r = (|| {
             tell(&format!("converting it ({})", info.label()), 20);

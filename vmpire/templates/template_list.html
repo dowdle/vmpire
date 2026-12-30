@@ -24,15 +24,19 @@
         {% if i.t.deletable_by(user) %}<details class="note"><summary>{% if i.t.note().is_empty() %}Add a note{% else %}Change the note{% endif %}</summary>
           <form class="form" hx-post="/templates/note" hx-target="#template-list" hx-disabled-elt="find button"><input type="hidden" name="name" value="{{ i.t.name }}">
             <textarea name="note" rows="4" maxlength="{{ crate::templates::MAX_NOTE }}" aria-label="Note about {{ i.t.name }}" placeholder="Who can log in, what is installed">{{ i.t.note() }}</textarea>
-            <div><button class="btn small" type="submit">Save</button></div></form></details>{% endif %}</td>
+            <div><button class="btn small" type="submit">Save</button></div></form></details>
+        <details class="note"><summary>Rename</summary>
+          <form class="form" hx-post="/templates/rename" hx-target="#template-list" hx-disabled-elt="find button"><input type="hidden" name="name" value="{{ i.t.name }}">
+            <input name="new" value="{{ i.t.name }}" aria-label="New name for {{ i.t.name }}" required maxlength="64" pattern="[A-Za-z0-9_][A-Za-z0-9._\-]*">
+            <div><button class="btn small" type="submit">Rename</button></div></form></details>{% endif %}</td>
       <td>{{ i.t.os_label() }}</td>
       <td>{{ i.vcpus }} CPUs, {{ i.memory() }}<br><span class="muted">{{ i.firmware }}{% if i.tpm %}, TPM{% endif %}</span></td>
       <td class="nowrap">{{ i.disk_summary() }}</td>
       <td class="num">{{ i.stored() }}{% if user.is_admin() && storages.len() > 1 %}<br><span class="muted">in {{ places[loop.index0] }}</span>{% endif %}</td>
       <td>{{ i.t.source_vm }}<br><span class="muted nowrap">{{ i.t.created() }}{% if let Some(b) = i.t.created_by %} by {{ b }}{% endif %}</span></td>
-      <td>{% if i.used_by.is_empty() %}<span class="muted">no VMs</span>{% else %}{{ i.used_by.join(", ") }}{% endif %}</td>
+      <td>{% if i.used_by.is_empty() %}<span class="muted">no VMs</span>{% else %}{{ i.used_by.join(", ") }}{% endif %}{% if i.t.deletable_by(user) && !in_use[loop.index0].is_empty() %}<br><small class="muted">{{ in_use[loop.index0] }}</small>{% endif %}</td>
       <td class="actions"><a class="btn small" href="/vms/new?template={{ i.t.name|urlencode }}">New VM</a>
-        {% if i.t.deletable_by(user) && i.used_by.is_empty() %}<button class="btn small danger" hx-post="/templates/delete" hx-vals='{"name": "{{ i.t.name }}"}' hx-target="#template-list" hx-confirm="Delete the template {{ i.t.name }} and its base images? This cannot be undone.">Delete</button>{% endif %}
+        {% if i.t.deletable_by(user) %}{% if !in_use[loop.index0].is_empty() %}<button class="btn small danger" type="button" disabled title="{{ in_use[loop.index0] }}">Delete</button>{% else %}<button class="btn small danger" hx-post="/templates/delete" hx-vals='{"name": "{{ i.t.name }}"}' hx-target="#template-list" hx-confirm="Delete the template {{ i.t.name }} and its base images? This cannot be undone.">Delete</button>{% endif %}{% endif %}
         {% if user.is_admin() && storages.len() > 1 %}<form class="mini" hx-post="/templates/move" hx-target="#template-list" hx-disabled-elt="find button"{% if !i.used_by.is_empty() %} hx-confirm="Move the template {{ i.t.name }}? The VMs that use it must be shut off, and cannot be started until it is done. Have a backup first."{% endif %}><input type="hidden" name="name" value="{{ i.t.name }}"><select name="storage" aria-label="Storage location">{% for l in storages %}<option value="{{ l.0 }}">{{ l.1 }}</option>{% endfor %}</select><button class="btn small" type="submit">Move</button></form>{% endif %}</td>
     </tr>
   {% endfor %}

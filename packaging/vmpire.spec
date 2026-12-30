@@ -4,7 +4,7 @@
 
 Name:           vmpire
 Version:        0.8.0
-Release:        0.10.test%{?dist}
+Release:        0.11.test%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
 License:        GPL-3.0-or-later AND 0BSD
@@ -152,6 +152,11 @@ fi
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
+* Wed Dec 30 2026 VMpire developers - 0.8.0-0.11.test
+- VMs and templates can be renamed. New VMs and templates can take a name
+  whose files belong to one that was renamed.
+- The Templates page always shows Delete, and what uses the template.
+
 * Wed Dec 30 2026 VMpire developers - 0.8.0-0.10.test
 - People from a list can get a user of their own in their VM (user_password),
   who may use sudo or not, instead of root's password or as well. The page

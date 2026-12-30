@@ -177,6 +177,11 @@ pub fn forget_vm(db: &Connection, uuid: &str) -> Result<()> {
     Ok(())
 }
 
+pub fn rename_template(db: &Connection, name: &str, new: &str) -> Result<()> {
+    db.execute("UPDATE OR REPLACE distros SET key = ?2 WHERE key = ?1", params![template(name), template(new)])?;
+    Ok(())
+}
+
 pub fn forget_template(db: &Connection, name: &str) -> Result<()> {
     db.execute("DELETE FROM distros WHERE key = ?1", params![template(name)])?;
     Ok(())

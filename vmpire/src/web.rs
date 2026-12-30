@@ -85,6 +85,7 @@ pub fn router(state: S) -> Router {
         .route("/vms/{uuid}/delete", post(vm_delete))
         .route("/vms/{uuid}/access/{op}", post(vm_access_op))
         .route("/vms/{uuid}/template", post(vm_make_template))
+        .route("/vms/{uuid}/rename", post(vm_rename))
         .route("/templates", get(templates_page))
         .route("/vms/new-from-template", post(new_vm_from_template))
         .route("/pools", get(pools_page))
@@ -122,6 +123,7 @@ pub fn router(state: S) -> Router {
         .route("/storage/{op}", post(storage_op))
         .route("/templates/move", post(template_move))
         .route("/templates/note", post(template_note))
+        .route("/templates/rename", post(template_rename))
         .route("/templates/cloud-init", get(about_cloud_init))
         .route("/templates/list", get(template_list_part))
         .route("/templates/import/cancel", post(template_import_cancel))
@@ -1088,6 +1090,8 @@ struct VmPage {
     access: Option<VmAccess>,
     notes: NotesPanel,
     icon: String,
+    /// It can be given another name here.
+    may_rename: bool,
 }
 
 #[derive(Template)]
@@ -1311,7 +1315,11 @@ async fn vm_page(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) -
     };
     let notes = vm_notes_panel(&st, role, &hw.d.summary.uuid, None, None, None);
     let icon = distro_img(&vm_distro(&st, &hw.d), "big");
-    render(VmPage { c: chrome(&st, s, "vms").await, name: hw.d.summary.name.clone(), uuid: hw.d.summary.uuid.clone(), status, hw, access, notes, icon })
+    let may_rename = role.manages() && {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::pools::of_vm(&db, &hw.d.summary.uuid).is_ok_and(|p| p.is_none())
+    };
+    render(VmPage { may_rename, c: chrome(&st, s, "vms").await, name: hw.d.summary.name.clone(), uuid: hw.d.summary.uuid.clone(), status, hw, access, notes, icon })
 }
 
 fn vm_notes_panel(st: &S, role: Role, uuid: &str, mine: Option<String>, notice: Option<String>, error: Option<String>) -> NotesPanel {
@@ -1633,6 +1641,40 @@ async fn vm_action(
 #[derive(Deserialize)]
 struct DeleteForm {
     disks: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RenameForm {
+    new: String,
+}
+
+/// Renames a shut-off VM. A pool's VMs are named by their numbers.
+async fn vm_rename(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>, Form(f): Form<RenameForm>) -> Response {
+    if let Err(r) = vm_manager(&st, &s, &uuid) {
+        return r;
+    }
+    let act = Act::on_vm(&st, &s, "vm", "Rename", &uuid).await;
+    let (st2, u, new) = (st.clone(), uuid.clone(), f.new.trim().to_string());
+    let r = blocking(move || {
+        let pool = {
+            let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
+            crate::pools::of_vm(&db, &u)?
+        };
+        if let Some((p, _)) = pool {
+            anyhow::bail!("it belongs to the pool {p}, whose VMs are named by their numbers");
+        }
+        st2.hv.rename_vm(&u, &new)?;
+        Ok(new)
+    })
+    .await;
+    act.end(&r.as_ref().map(|n| format!("to {n}")));
+    match r {
+        Ok(_) => hx_redirect(&format!("/vms/{uuid}")),
+        Err(e) => match status(&st, &s.user, Role::Manage, uuid, Some(format!("Renaming failed: {e:#}"))).await {
+            Ok(t) => render(t),
+            Err(r) => r,
+        },
+    }
 }
 
 async fn vm_delete(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>, Form(f): Form<DeleteForm>) -> Response {
@@ -2506,6 +2548,8 @@ struct TemplateList {
     /// Where each is kept, and where it could go (administrators).
     places: Vec<String>,
     storages: Vec<(String, String)>,
+    /// Why each cannot be deleted; empty: it can.
+    in_use: Vec<String>,
     /// Images being imported.
     imports: Vec<Running>,
     may_import: bool,
@@ -2579,7 +2623,22 @@ async fn template_list(st: &S, user: User, mut notice: Option<String>, mut error
             })
             .collect()
     };
-    TemplateList { user, items, places, storages, imports, may_import, icons, error, notice }
+    let in_use = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        items
+            .iter()
+            .map(|i| {
+                let pools = crate::pools::using_template(&db, i.t.id).unwrap_or_default();
+                match (i.used_by.len(), pools.len()) {
+                    (0, 0) => String::new(),
+                    (0, _) => format!("To delete it, first delete the pool {}, which has no VMs now.", pools.join(" and the pool ")),
+                    (n, 0) => format!("To delete it, first delete {}.", if n == 1 { "the VM that uses it".into() } else { format!("the {n} VMs that use it") }),
+                    (_, _) => format!("To delete it, first delete the pool {}, and any other VMs that use it.", pools.join(" and the pool ")),
+                }
+            })
+            .collect()
+    };
+    TemplateList { in_use, user, items, places, storages, imports, may_import, icons, error, notice }
 }
 
 #[derive(Deserialize)]
@@ -3031,6 +3090,53 @@ async fn template_note(State(st): State<S>, Auth(s): Auth, Form(f): Form<Templat
         })
     };
     let r = r.map(|_| format!("Saved the note about {}.", f.name)).map_err(|e| format!("{e:#}"));
+    act.end(&r);
+    let (notice, error) = match r {
+        Ok(m) => (Some(m), None),
+        Err(e) => (None, Some(e)),
+    };
+    render(template_list(&st, s.user, notice, error).await)
+}
+
+#[derive(Deserialize)]
+struct TemplateRenameForm {
+    name: String,
+    new: String,
+}
+
+/// By those who may delete it. VMs and pools made from it go on as before.
+async fn template_rename(State(st): State<S>, Auth(s): Auth, Form(f): Form<TemplateRenameForm>) -> Response {
+    if !s.user.may_create() {
+        return denied();
+    }
+    let act = Act::new(&st, &s, "template", "Rename template", &f.name);
+    let (st2, user, name, new) = (st.clone(), s.user.clone(), f.name.clone(), f.new.trim().to_string());
+    let r = blocking(move || {
+        use crate::moves::{import_key, pool_key, template_key};
+        let lock = || st2.db.lock().unwrap_or_else(|p| p.into_inner());
+        let (t, pools) = {
+            let db = lock();
+            let t = crate::templates::get(&db, &name)?;
+            crate::relink::check_settled(&db, &t)?;
+            let pools = crate::pools::using_template(&db, t.id)?;
+            (t, pools)
+        };
+        if !t.deletable_by(&user) {
+            anyhow::bail!("only administrators and the template's maker rename it");
+        }
+        let _busy = st2.hv.claim(&template_key(&t.name), "renaming")?;
+        if st2.hv.job(&import_key(&new)).is_some() {
+            anyhow::bail!("an image is being imported as {new}");
+        }
+        for p in pools {
+            st2.hv.not_busy(&pool_key(&p)).with_context(|| format!("the pool {p} uses it"))?;
+        }
+        crate::templates::rename(&lock(), &t.name, &new)?;
+        let left = st2.hv.rename_made_from(&t.name, &new).map_or_else(|e| format!(" Its VMs still show the old name: {e:#}."), |l| if l.is_empty() { String::new() } else { format!(" These VMs still show the old name: {}.", l.join(", ")) });
+        Ok(format!("Renamed the template {} to {new}.{left}", t.name))
+    })
+    .await
+    .map_err(|e| format!("Renaming {} failed: {e:#}", f.name));
     act.end(&r);
     let (notice, error) = match r {
         Ok(m) => (Some(m), None),

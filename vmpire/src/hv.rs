@@ -524,10 +524,7 @@ impl Hypervisor {
                 bail!("there is already a VM named {}", spec.name);
             }
             let pool = Self::pool(c, images)?;
-            let vol_name = format!("{}.qcow2", spec.name);
-            if pool.lookup_storage_vol_by_name(&vol_name).is_ok() {
-                bail!("a disk image named {vol_name} already exists");
-            }
+            let vol_name = crate::templates::free_file(&pool, &spec.name)?;
             let vol_xml = format!(
                 "<volume><name>{}</name><capacity unit='GiB'>{}</capacity><allocation>0</allocation>                 <target><format type='qcow2'/></target></volume>",
                 esc(&vol_name),
@@ -535,11 +532,11 @@ impl Hypervisor {
             );
             let vol = StorageVol::create_xml(&pool, &vol_xml, 0).map_err(err).context("cannot create the disk image")?;
             let path = vol.path().map_err(err)?;
-            let dom = match c.define_domain_xml(&spec.domain_xml(&path)) {
+            let dom = match crate::templates::define_new(c, &spec.domain_xml(&path)) {
                 Ok(d) => d,
                 Err(e) => {
                     let _ = vol.delete(0);
-                    return Err(err(e)).context("libvirt refused the VM definition");
+                    return Err(e);
                 }
             };
             let uuid = dom.uuid_string().map_err(err)?;

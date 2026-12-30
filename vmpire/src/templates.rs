@@ -12,6 +12,9 @@ use crate::spec::{esc, valid_vm_name};
 use anyhow::{Context, Result, anyhow, bail};
 use roxmltree::Document;
 use rusqlite::{Connection, OptionalExtension, params};
+use virt::connect::Connect;
+use virt::domain::Domain;
+use virt::storage_pool::StoragePool;
 use virt::storage_vol::StorageVol;
 use virt::sys;
 
@@ -152,6 +155,26 @@ pub fn insert(db: &Connection, t: &Template, by: &User) -> Result<()> {
     Ok(())
 }
 
+/// Gives a template another name. Its images keep the names they have.
+pub fn rename(db: &Connection, name: &str, new: &str) -> Result<()> {
+    if !valid_vm_name(new) {
+        bail!("template names may use letters, digits and . _ - (up to 64, not starting with . or -)");
+    }
+    if name == new {
+        bail!("it has that name already");
+    }
+    let t = get(db, name)?;
+    // (names differ by more than case; its own may change that)
+    if db.query_row("SELECT 1 FROM templates WHERE name = ?1 AND id <> ?2", params![new, t.id], |_| Ok(())).optional()?.is_some() {
+        bail!("there is already a template named {new}");
+    }
+    let tx = db.unchecked_transaction()?;
+    tx.execute("UPDATE templates SET name = ?2 WHERE id = ?1", params![t.id, new])?;
+    crate::distro::rename_template(&tx, name, new)?;
+    tx.commit()?;
+    Ok(())
+}
+
 pub fn remove(db: &Connection, name: &str) -> Result<()> {
     db.execute("DELETE FROM templates WHERE name = ?1", params![name])?;
     Ok(())
@@ -284,10 +307,7 @@ impl Hypervisor {
                         bail!("{target} is an overlay on {b}, which is not one of VMpire's template images");
                     }
                 }
-                let base = format!("{name}-{target}.qcow2");
-                if pool.lookup_storage_vol_by_name(&base).is_ok() {
-                    bail!("a template image named {base} already exists");
-                }
+                let base = free_file(&pool, &format!("{name}-{target}"))?;
                 sources.push((target.clone(), file.clone(), v, base));
             }
             let mut made: Vec<StorageVol> = Vec::new();
@@ -465,11 +485,9 @@ impl Hypervisor {
             };
             let mut overlays = Vec::new();
             for (i, (target, base)) in disks.iter().enumerate() {
-                let file = if i == 0 { format!("{name}.qcow2") } else { format!("{name}-{target}.qcow2") };
+                let stem = if i == 0 { name.to_string() } else { format!("{name}-{target}") };
                 let r = (|| -> Result<String> {
-                    if pool.lookup_storage_vol_by_name(&file).is_ok() {
-                        bail!("a disk image named {file} already exists");
-                    }
+                    let file = free_file(&pool, &stem)?;
                     let bv = c.lookup_storage_vol_by_path(base).map_err(|_| anyhow!("the template's image {base} is missing"))?;
                     let mut cap = bv.info().map_err(err)?.capacity;
                     if i == 0 && let Some(g) = grow {
@@ -497,11 +515,11 @@ impl Hypervisor {
                     return Err(e);
                 }
             };
-            let dom = match c.define_domain_xml(&xml) {
+            let dom = match define_new(c, &xml) {
                 Ok(d) => d,
                 Err(e) => {
                     cleanup(made);
-                    return Err(err(e)).context("libvirt refused the VM definition");
+                    return Err(e);
                 }
             };
             let uuid = dom.uuid_string().map_err(err)?;
@@ -621,6 +639,106 @@ pub fn vm_xml(template_xml: &str, name: &str, template: &str, overlays: &[(Strin
     Ok(splice(template_xml, edits))
 }
 
+/// A name for a new image that no file has yet. A VM or template that was
+/// renamed keeps its files, so one that is new may find its name taken.
+pub(crate) fn free_file(pool: &StoragePool, stem: &str) -> Result<String> {
+    std::iter::once(format!("{stem}.qcow2"))
+        .chain((2..1000).map(|i| format!("{stem}_{i}.qcow2")))
+        .find(|f| pool.lookup_storage_vol_by_name(f).is_err())
+        .ok_or_else(|| anyhow!("too many disk images named {stem}"))
+}
+
+/// The file with a VM's UEFI settings, and where it is in the definition.
+fn nvram(xml: &str) -> Option<(String, std::ops::Range<usize>)> {
+    let doc = Document::parse(xml).ok()?;
+    let n = child(child(doc.root_element(), "os")?, "nvram")?;
+    // (libvirt may write the path as text or as a source)
+    let t = n.children().find(|t| t.is_text() && t.text().is_some_and(|t| t.starts_with('/')));
+    let t = t.map(|t| (t.text().unwrap_or_default().to_string(), t.range()));
+    t.or_else(|| child(n, "source").and_then(|s| s.attribute_node("file")).map(|a| (a.value().to_string(), a.range_value())))
+}
+
+/// Defines a new VM. libvirt names the file with its UEFI settings after it,
+/// but a VM that had the name before and was renamed still uses that file.
+pub(crate) fn define_new(c: &Connect, xml: &str) -> Result<Domain> {
+    let d = c.define_domain_xml(xml).map_err(err).context("libvirt refused the VM definition")?;
+    let r = (|| {
+        let x = d.xml_desc(sys::VIR_DOMAIN_XML_INACTIVE).map_err(err)?;
+        let Some((file, at)) = nvram(&x) else { return Ok(()) };
+        let uuid = d.uuid_string().map_err(err)?;
+        for o in c.list_all_domains(0).map_err(err)? {
+            if o.uuid_string().is_ok_and(|u| u != uuid) && o.xml_desc(sys::VIR_DOMAIN_XML_INACTIVE).ok().and_then(|x| nvram(&x)).is_some_and(|n| n.0 == file) {
+                let (dir, name) = file.rsplit_once('/').ok_or_else(|| anyhow!("no folder in {file}"))?;
+                c.define_domain_xml(&splice(&x, vec![(at, esc(&format!("{dir}/{uuid}_{name}")))])).map_err(err)?;
+                break;
+            }
+        }
+        anyhow::Ok(())
+    })();
+    if let Err(e) = r {
+        // (not with its UEFI settings: they may be the other VM's)
+        let _ = d.undefine_flags(sys::VIR_DOMAIN_UNDEFINE_KEEP_NVRAM);
+        return Err(e.context("cannot give the VM a file of its own for its UEFI settings"));
+    }
+    Ok(d)
+}
+
+/// VMpire's metadata with another template's name in it, if it has `old`:
+/// as libvirt gives it on its own, without the namespace.
+fn made_from_renamed(metadata: &str, old: &str, new: &str) -> Option<String> {
+    let doc = Document::parse(metadata).ok()?;
+    let n = doc.descendants().find(|n| n.tag_name().name() == "template").filter(|n| n.text() == Some(old))?;
+    let t = n.first_child()?.range();
+    Some(splice(metadata, vec![(t, esc(new))]))
+}
+
+impl Hypervisor {
+    /// Renames a shut-off VM. Its files keep their names.
+    pub fn rename_vm(&self, uuid: &str, new: &str) -> Result<String> {
+        if !valid_vm_name(new) {
+            bail!("VM names may use letters, digits and . _ - (up to 64, not starting with . or -)");
+        }
+        let _busy = self.claim(uuid, "renaming")?;
+        self.with(|c| {
+            let d = c.lookup_domain_by_uuid_string(uuid).map_err(|_| anyhow!("no such VM"))?;
+            let sum = summary(&d)?;
+            if sum.name == new {
+                bail!("it has that name already");
+            }
+            if sum.state.is_active() {
+                bail!("{} is {}; shut it down first", sum.name, sum.state.label());
+            }
+            if d.has_managed_save(0).unwrap_or(false) {
+                bail!("{} has a saved state: start it and shut it down first", sum.name);
+            }
+            if c.lookup_domain_by_name(new).is_ok() {
+                bail!("there is already a VM named {new}");
+            }
+            d.rename(new, 0).map_err(err)?;
+            Ok(sum.name)
+        })
+    }
+
+    /// Has the VMs made from a template say its new name. Returns those
+    /// that do not.
+    pub fn rename_made_from(&self, old: &str, new: &str) -> Result<Vec<String>> {
+        const NS: &str = "https://github.com/dowdle/vmpire";
+        self.with(|c| {
+            let mut left = Vec::new();
+            for d in c.list_all_domains(0).map_err(err)? {
+                let kind = sys::VIR_DOMAIN_METADATA_ELEMENT as i32;
+                let Ok(had) = d.metadata(kind, Some(NS), sys::VIR_DOMAIN_AFFECT_CONFIG) else { continue };
+                let Some(now) = made_from_renamed(&had, old, new) else { continue };
+                let live = if d.is_active().unwrap_or(false) { sys::VIR_DOMAIN_AFFECT_LIVE } else { 0 };
+                if d.set_metadata(kind, Some(&now), Some("vmpire"), Some(NS), sys::VIR_DOMAIN_AFFECT_CONFIG | live).is_err() {
+                    left.push(d.name().unwrap_or_default());
+                }
+            }
+            Ok(left)
+        })
+    }
+}
+
 /// VMpire's metadata element naming the template a VM was made from.
 fn is_made_from(n: &roxmltree::Node) -> bool {
     n.tag_name().name() == "template" && n.tag_name().namespace() == Some("https://github.com/dowdle/vmpire")
@@ -657,6 +775,46 @@ mod tests {
     <interface type='user'><mac address='52:54:00:12:34:56'/><backend type='passt'/><model type='virtio'/></interface>
   </devices>
 </domain>";
+
+    #[test]
+    fn renamed() {
+        let db = crate::db::open_memory().unwrap();
+        crate::accounts::add_user(&db, "ann", "a long password", crate::accounts::Level::Admin, true).unwrap();
+        let ann = crate::accounts::get_user(&db, "ann").unwrap();
+        for n in ["deb", "other"] {
+            insert(&db, &Template { id: 0, name: n.into(), os: "linux".into(), domain_xml: "<domain/>".into(), disks: vec![], source_vm: "x".into(), created_by: None, created_by_id: None, created_at: 0, note: None }, &ann).unwrap();
+        }
+        crate::distro::set_template(&db, "deb", "debian", 1).unwrap();
+        for bad in ["other", "OTHER", "deb", "a b", ""] {
+            assert!(rename(&db, "deb", bad).is_err(), "{bad}");
+        }
+        rename(&db, "deb", "Deb").unwrap();
+        assert_eq!(crate::distro::of_template(&db, "Deb").as_deref(), Some("debian"));
+        rename(&db, "Deb", "class").unwrap();
+        assert!(!exists(&db, "deb").unwrap() && exists(&db, "class").unwrap());
+        assert_eq!((crate::distro::of_template(&db, "class").as_deref(), crate::distro::of_template(&db, "deb")), (Some("debian"), None));
+
+        let m = "<vm>\n  <os>linux</os>\n  <template>deb</template>\n</vm>";
+        assert_eq!(made_from_renamed(m, "deb", "class").unwrap(), m.replace(">deb<", ">class<"));
+        assert!(made_from_renamed(m, "de", "class").is_none());
+        // both ways that libvirt writes where the UEFI settings are
+        let x = VM.replace("web1_VARS.fd</nvram>", "web1_VARS.fd</nvram>\n");
+        let (f, at) = nvram(&x).unwrap();
+        assert_eq!((f.as_str(), &x[at]), ("/var/lib/libvirt/qemu/nvram/web1_VARS.fd", "/var/lib/libvirt/qemu/nvram/web1_VARS.fd"));
+        let x = "<domain><os><nvram type='file'><source file='/n/a.fd'/></nvram></os></domain>";
+        let (f, at) = nvram(x).unwrap();
+        assert_eq!((f.as_str(), &x[at]), ("/n/a.fd", "/n/a.fd"));
+        assert!(nvram("<domain><os/></domain>").is_none());
+    }
+
+    /// libvirt's test driver.
+    #[test]
+    fn vm_renamed() {
+        let hv = Hypervisor::new("test:///default");
+        let v = hv.list().unwrap().into_iter().find(|v| v.name == "test").unwrap();
+        assert!(hv.rename_vm(&v.uuid, "b").unwrap_err().to_string().contains("shut it down"));
+        assert!(hv.rename_vm(&v.uuid, "a b").is_err() && hv.rename_vm(&v.uuid, "test").is_err());
+    }
 
     #[test]
     fn notes() {

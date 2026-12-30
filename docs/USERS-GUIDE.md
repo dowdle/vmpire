@@ -584,6 +584,12 @@ Below them are tabs. Each shows one part of the page, and only those you
 may use are there. The page's address keeps the tab, so a link or bookmark
 opens it again. Changing tabs keeps what you have typed but not saved.
 
+- **Rename**, under the VM's name, gives a shut-off VM another one (for those
+  who manage it). Access, notes, fixed addresses and history stay with it.
+  Its disk files keep the old name, and a new VM may take that name. The
+  host name inside the guest does not change: that is under **Guest
+  settings**. The VMs of a pool are named by their numbers and cannot be
+  renamed.
 - **Notes:** what the VM is for, and anything worth knowing about it as
   it ages: what was changed or upgraded, and who to ask. Those who manage
   the VM change them; those who use it read them. Below them is who
@@ -1330,7 +1336,12 @@ template's state again; its size, any disks added later, its UEFI
 variables and TPM are kept. That is handy for classrooms, tests and
 demonstrations.
 
-A template cannot be deleted while VMs use it.
+A template cannot be deleted while VMs or a pool use it: the button is
+greyed out then, and **Used by** says what to delete first.
+
+**Rename**, under a template's name, gives it another one (for those who may
+delete it). VMs and pools made from it go on as before, also running ones,
+and show the new name. The files of its images keep the old name.
 
 **Disk size**, left empty, gives the VM a first disk as large as the
 template's. A larger size gives it more room: a guest from a cloud image
@@ -2584,6 +2595,9 @@ running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
   Active Directory accounts were tried with a Samba domain, but **not yet
   with Microsoft's own**
   ([section 10.5](#105-logging-in-with-the-hosts-password)).
+- **VMs and templates can be renamed** ([section 5.3](#53-a-vms-page),
+  [section 6.2](#62-making-a-template)), and the Templates page says why a
+  template cannot be deleted yet.
 - **CPUs and memory for a whole pool,** at once
   ([section 6.5](#65-pools)).
 - **Disks:** growing a shut-off VM's disk can grow its last partition and
