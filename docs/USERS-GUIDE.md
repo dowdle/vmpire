@@ -1316,6 +1316,21 @@ tick them under **Keep**:
   address, which copies should not share;
 - **users' cron jobs.**
 
+**If an IP address was typed in inside the VM,** leave **Generalize** ticked
+and **network connections** unticked. Otherwise every copy has that same
+address: the copies get in each other's way, and never ask for the fixed
+addresses VMpire has for them ([section 10.4](#104-fixed-addresses)). Without
+stored connections, NetworkManager asks for an address by DHCP. The exception
+is a guest with the package `NetworkManager-config-server`
+(`rpm -q NetworkManager-config-server`), which then has no network at all. In
+such a guest, set the connection to DHCP before making the template, and do
+tick **network connections**. `nmcli connection show` lists the names; here it
+is `enp1s0`:
+
+```
+sudo nmcli connection modify "enp1s0" ipv4.method auto ipv4.gateway "" ipv4.addresses "" ipv4.dns ""
+```
+
 It is done to the template's copy of the disks, in a few seconds; a VM you
 keep stays as it was. It needs the package `guestfs-tools` on the host,
 which is normally installed along with VMpire; without it the page says so.
@@ -2237,7 +2252,8 @@ VMs that people reach by address from the host:
   addresses** on the pool's page changes them later, for all its VMs.
 
 VMpire reserves the address in libvirt's DHCP server, so there is nothing to
-set in the guest: it must use DHCP, as most do. The address stays through
+set in the guest: it must use DHCP, as most do. A template with an address
+typed in inside it does not ([section 6.2](#62-making-a-template)). The address stays through
 **Reset to template** and goes when the VM is deleted. Other VMs are not
 interrupted.
 
@@ -2465,6 +2481,10 @@ Active Directory) in the template.
   addresses by DHCP. If the template was imported without cloud-init, its
   VMs get no network setup at all: import it again with **It is a cloud
   image** ticked.
+- **VMs do not get their fixed addresses, or all have the same one:** the
+  template probably has an address typed in inside it. `ip -4 addr` in one of
+  the VMs shows it. Make the template again without it
+  ([section 6.2](#62-making-a-template)), and the VMs from the new one.
 - **Who did that?** See the Log page ([section 5.13](#513-the-activity-log)).
 - **Logs:** `journalctl -u vmpired`, and libvirt's own logs in
   `/var/log/libvirt/qemu/` for a VM that will not start.
@@ -2661,7 +2681,9 @@ running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
 - **Release notes** are a page in VMpire. The dashboard shows VMpire's whole
   version, such as `0.8.1-1.fc45`; click it to open them.
 - **In this guide:** how the host can reach VMs by name
-  ([section 3.5](#35-reaching-vms-by-name-from-the-host)).
+  ([section 3.5](#35-reaching-vms-by-name-from-the-host)), and what to do
+  about an address typed in inside a VM before making a template of it
+  ([section 6.2](#62-making-a-template)).
 
 ### 0.8.0 (December 2026)
 
