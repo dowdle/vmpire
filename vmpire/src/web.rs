@@ -1581,7 +1581,7 @@ fn customize_vm(st: &S, by: &User, uuid: &str, i: &GuestInput) -> anyhow::Result
     }
     // (what was installed and run stays in the settings for a reset)
     let now = g.since(&kept);
-    st.hv.customize(uuid, &st.helper, &now, secret, false)?;
+    st.hv.customize(uuid, &st.helper, &now, secret, None, false)?;
     let more = if now.at_first_start() { " Packages and scripts follow when it starts." } else { "" };
     if let Some((p, _)) = pool {
         return Ok(format!("Set up the guest: {}.{more} After a reset it gets the settings of the pool {p} again.", now.label()));
@@ -1923,7 +1923,7 @@ fn make_customized(st: &S, t: &crate::templates::Template, name: &str, start: bo
     }
     let uuid = st.hv.create_from_template(t, name, false, images, grow)?;
     inherit_distro(st, &uuid, &t.name);
-    if let Err(e) = st.hv.customize(&uuid, &st.helper, g, secret, true) {
+    if let Err(e) = st.hv.customize(&uuid, &st.helper, g, secret, None, true) {
         st.hv.delete_vm(&uuid, true).with_context(|| format!("setting up the guest failed ({e:#}), and the new VM could not be removed"))?;
         return Err(e.context("setting up the guest failed, so no VM was made"));
     }
@@ -1995,10 +1995,15 @@ fn inherit_distro(st: &S, uuid: &str, template: &str) {
 /// Resets a VM to its template and sets up the guest again as it was.
 /// Returns what there is to say besides that it was reset.
 fn reset_vm(st: &S, uuid: &str, secret: Option<Secret>) -> anyhow::Result<String> {
+    reset_vm_for(st, uuid, secret, None)
+}
+
+/// `person`: gets a user of their own in it.
+fn reset_vm_for(st: &S, uuid: &str, secret: Option<Secret>, person: Option<crate::customize::Person>) -> anyhow::Result<String> {
     let name = st.hv.get(uuid)?.name;
     let g = {
         let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
-        crate::customize::after_reset(&db, uuid, &name)?
+        crate::customize::after_reset(&db, uuid, &name)?.or_else(|| person.is_some().then(|| Settings::default().named(&name)))
     };
     if g.is_some() && let Some(why) = st.helper.missing() {
         anyhow::bail!("its guest could not be set up again ({why}); nothing was changed");
@@ -2016,7 +2021,7 @@ fn reset_vm(st: &S, uuid: &str, secret: Option<Secret>) -> anyhow::Result<String
     }
     if let Some(g) = g {
         let no_password = g.set_password && secret.is_none();
-        st.hv.customize(uuid, &st.helper, &g, secret, true).with_context(|| format!("{name} was reset, but its guest was not set up again"))?;
+        st.hv.customize(uuid, &st.helper, &g, secret, person, true).with_context(|| format!("{name} was reset, but its guest was not set up again"))?;
         said += " Its guest was set up again.";
         if no_password {
             said += &if cloud {
@@ -4159,18 +4164,27 @@ fn people_pool(st: &S, name: &str) -> anyhow::Result<crate::pools::Pool> {
 }
 
 /// Whom the passwords of a list are for in the VMs: the user of the pool's
-/// guest settings, or root. None: they cannot be set.
+/// guest settings, or root. None: they cannot be set (cloud-init has no
+/// root, so there the pool has to name someone).
 fn pool_guest_user(st: &S, p: &crate::pools::Pool) -> Option<String> {
     let linux = {
         let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
         crate::templates::get(&db, &p.template).is_ok_and(|t| !t.os.starts_with("windows"))
     };
-    linux.then(|| pool_settings(st, p).map(|g| g.user).filter(|u| !u.is_empty()).unwrap_or_else(|| "root".into()))
+    let named = pool_settings(st, p).map(|g| g.user).filter(|u| !u.is_empty());
+    if pool_cloud(st, p) {
+        return named.filter(|u| u != "root");
+    }
+    linux.then(|| named.unwrap_or_else(|| "root".into()))
+}
+
+fn pool_cloud(st: &S, p: &crate::pools::Pool) -> bool {
+    p.vms.iter().find_map(|(_, u)| st.hv.uses_cloud_init(u).ok()).unwrap_or(false)
 }
 
 /// What a list would do as things are now.
 fn people_plan(st: &S, p: &crate::pools::Pool, list: &roster::List, wish: Wish) -> anyhow::Result<roster::Plan> {
-    let mut f = roster::Facts { guest_user: pool_guest_user(st, p), ..Default::default() };
+    let mut f = roster::Facts { guest_user: pool_guest_user(st, p), cloud: pool_cloud(st, p), ..Default::default() };
     for (n, u) in &p.vms {
         match st.hv.get(u) {
             Ok(v) if v.state.is_active() => drop(f.running.insert(*n)),
@@ -4272,16 +4286,17 @@ async fn pool_people(State(st): State<S>, Auth(s): Auth, Path(name): Path<String
 }
 
 /// Puts the starting passwords in, VM by VM, and starts the VMs.
-fn people_vms(st: &S, p: &crate::pools::Pool, work: Vec<(u32, Option<Secret>)>, start: bool, tell: &dyn Fn(&str, u64)) -> anyhow::Result<String> {
+fn people_vms(st: &S, p: &crate::pools::Pool, work: Vec<(u32, Option<roster::Row>)>, start: bool, tell: &dyn Fn(&str, u64)) -> anyhow::Result<String> {
     let (mut set, mut failed) = (0, Vec::new());
     let all = work.len();
-    for (i, (n, secret)) in work.into_iter().enumerate() {
+    for (i, (n, row)) in work.into_iter().enumerate() {
         let vm = p.vm_name(n);
         tell(&format!("setting up {vm}"), (i * 100 / all) as u64);
         let r = (|| {
             let u = p.vms.iter().find(|v| v.0 == n).map(|v| v.1.clone()).ok_or_else(|| anyhow::anyhow!("it is gone"))?;
-            if secret.is_some() {
-                reset_vm(st, &u, secret)?;
+            if let Some(r) = row {
+                let person = r.person().transpose()?;
+                reset_vm_for(st, &u, r.password, person)?;
                 set += 1;
             }
             if start && !st.hv.get(&u)?.state.is_active() {
@@ -4342,17 +4357,17 @@ async fn pool_people_apply(State(st): State<S>, Auth(s): Auth, Path(name): Path<
             roster::apply(&db, &p, &plan, &hashes, wish.web == Web::Host)?;
             // (the resets below, and later ones, set this user's password)
             let g = crate::customize::of_pool(&db, p.id)?.unwrap_or_default();
-            if plan.resets() > 0 && !g.set_password {
+            if plan.lines.iter().any(|l| l.for_root) && !g.set_password {
                 let user = if g.user.is_empty() { "root".into() } else { g.user.clone() };
                 crate::customize::keep_for_pool(&db, p.id, Some(&Settings { set_password: true, user, ..g }))?;
             }
         }
-        let work: Vec<(u32, Option<Secret>)> = plan
+        let work: Vec<(u32, Option<roster::Row>)> = plan
             .lines
             .iter()
             .zip(held.list.rows)
             .filter(|(l, _)| l.password || (wish.start && !l.had))
-            .filter_map(|(l, r)| Some((l.number?, r.password.filter(|_| l.password))))
+            .filter_map(|(l, r)| Some((l.number?, l.password.then_some(r))))
             .collect();
         let mut said = format!("New accounts: {}. VMs given out: {}.", plan.accounts(), plan.given());
         act.ok(&said);

@@ -1,0 +1,6 @@
+username,full_name,user_password,sudo
+user1,User One,password01,yes
+user2,User Two,password02,yes
+user3,User Three,password03,no
+user4,User Four,password04,no
+user5,User Five,password05,no

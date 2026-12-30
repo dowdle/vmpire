@@ -4,7 +4,7 @@
 
 Name:           vmpire
 Version:        0.8.0
-Release:        0.9.test%{?dist}
+Release:        0.10.test%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
 License:        GPL-3.0-or-later AND 0BSD
@@ -79,6 +79,7 @@ cargo build --release --frozen --offline
 packaging/stage.sh %{buildroot}
 install -D -m 644 docs/INSTALL.md %{buildroot}%{_docdir}/%{name}/INSTALL.md
 install -D -m 644 docs/sample-people.csv %{buildroot}%{_docdir}/%{name}/sample-people.csv
+install -D -m 644 docs/sample-people-users.csv %{buildroot}%{_docdir}/%{name}/sample-people-users.csv
 
 %check
 export RUSTFLAGS="%{build_rustflags}"
@@ -121,6 +122,7 @@ fi
 %doc README.md
 %{_docdir}/%{name}/INSTALL.md
 %{_docdir}/%{name}/sample-people.csv
+%{_docdir}/%{name}/sample-people-users.csv
 %{_bindir}/vmpired
 %{_bindir}/vmpire-admin
 %{_bindir}/vmpire-simulate-use
@@ -150,6 +152,13 @@ fi
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
+* Wed Dec 30 2026 VMpire developers - 0.8.0-0.10.test
+- People from a list can get a user of their own in their VM (user_password),
+  who may use sudo or not, instead of root's password or as well. The page
+  explains the two kinds of list, and there is a sample of each.
+- A list is refused in the preview when the template has cloud-init and the
+  pool names no user for it.
+
 * Wed Dec 30 2026 VMpire developers - 0.8.0-0.9.test
 - CPUs and memory can be set for all VMs of a pool at once, and when making it.
 - People from a list: the VM number is optional and no longer in the sample,

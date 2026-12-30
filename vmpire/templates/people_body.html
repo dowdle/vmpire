@@ -19,7 +19,7 @@
     {% for p in plan.problems %}<div class="notice error">{{ p }}</div>{% endfor %}
     {% if plan.errors() > 0 %}<div class="notice error">{{ plan.errors() }} of {{ plan.lines.len() }} lines have errors. Nothing can be done until they are right: change the file and choose it again.</div>{% endif %}
     {% if plan.lost() > 0 %}<div class="notice error">This would reset {{ self.vms(plan.lost()) }} that people have already: everything changed on the template disks is lost.</div>{% endif %}
-    {% if plan.ok() %}<p>People in the list: {{ plan.lines.len() }}. New accounts: {{ plan.accounts() }}. VMs given out: {{ plan.given() }}. VMs reset to the template to put in a starting password: {{ plan.resets() }}.{% if plan.resets() > 0 %}{% if let Some(u) = guest_user %} The passwords are for <strong>{{ u }}</strong> in each VM.{% endif %}{% endif %}</p>{% endif %}
+    {% if plan.ok() %}<p>People in the list: {{ plan.lines.len() }}. New accounts: {{ plan.accounts() }}. VMs given out: {{ plan.given() }}. VMs reset to the template to put in a starting password: {{ plan.resets() }}.{% if plan.resets() > 0 %}{% if plan.only_own() %} Root keeps the template's password, so make sure that people do not know it.{% endif %}{% endif %}</p>{% endif %}
     {% if !v.ignored.is_empty() %}<p class="muted">Columns not used: {{ v.ignored.join(", ") }}.</p>{% endif %}
     <table class="list">
       <thead><tr><th class="num">Line</th><th>User</th><th>VM</th><th>Starting password</th><th></th></tr></thead>
@@ -28,7 +28,7 @@
           <td class="num muted">{{ l.line }}</td>
           <td><strong>{{ l.username }}</strong>{% if l.new && l.errors.is_empty() %} <span class="tag">new account</span>{% endif %}{% if !l.full_name.is_empty() %}<br><span class="muted">{{ l.full_name }}</span>{% endif %}</td>
           <td>{% if let Some(n) = l.number %}{{ self.vm_name(n) }}{% if l.had %} <span class="muted">(has it already)</span>{% endif %}{% else %}<span class="muted">none</span>{% endif %}</td>
-          <td>{% if l.password %}put in; the VM is reset{% else %}<span class="muted">not put in</span>{% endif %}</td>
+          <td>{% if l.password %}{{ l.puts }}; the VM is reset{% else %}<span class="muted">not put in</span>{% endif %}</td>
           <td>{% for e in l.errors %}<div class="error-text">{{ e }}</div>{% endfor %}{% for n in l.notes %}<div><span class="tag">check</span> {{ n }}</div>{% endfor %}</td>
         </tr>
       {% endfor %}</tbody>
@@ -46,14 +46,31 @@
   {% if done.is_none() %}
   <section class="panel">
     <h2>{% if preview.is_some() %}Another file{% else %}The file{% endif %}</h2>
+    <p>The file is a CSV file, as any spreadsheet saves one. Its first line names the columns, and those decide what people get. There are two kinds of list, and only <code>username</code> is needed in both:</p>
+    <div class="cols">
+      <div>
+        <h3>People get root</h3>
+        <pre class="report">username,password
+user1,first-password
+user2,second-password</pre>
+        <p class="muted">For classes in system administration, where each person looks after a whole system and makes users as part of the work. <code>password</code> is for {% if let Some(u) = guest_user %}<strong>{{ u }}</strong>, who{% else %}a user that{% endif %} is in the template already.</p>
+      </div>
+      <div>
+        <h3>People get a user of their own</h3>
+        <pre class="report">username,user_password,sudo
+user1,first-password,yes
+user2,second-password,no</pre>
+        <p class="muted">For people who only use the system: programming, databases, desktops. <code>user_password</code> makes a user with their name in their VM. With <code>sudo</code> yes, they can also do what root can; left out, they cannot. Needs a template without cloud-init.</p>
+      </div>
+    </div>
+    <p class="muted">Both together also work: with <code>password</code> and <code>user_password</code>, each person has root's password and a user. Columns you can add to either: <code>full_name</code> and <code>email</code>, for their profile in VMpire, and <code>vm_number</code>, to choose who gets which VM; without it, people get them in the order of the list. Other columns are left out. The users in a VM last until it is reset.</p>
     <form class="form upload" hx-post="/pools/{{ pool|urlencode }}/people" hx-encoding="multipart/form-data" hx-target="#people" hx-swap="outerHTML" hx-disabled-elt="find button">
-      <label>CSV file <input type="file" name="file" accept=".csv,.txt,.tsv,text/csv" required>
-        <small>The first line names the columns: <code>username</code>, and if you like <code>full_name</code>, <code>email</code>, <code>vm_number</code> and <code>password</code>. Without a number, people get the VMs in the order of the list. Other columns are left out.</small></label>
+      <label>CSV file <input type="file" name="file" accept=".csv,.txt,.tsv,text/csv" required></label>
       <label>Starting passwords, inside the VMs <select name="passwords">
         <option value="new"{% if wish.passwords == Passwords::New %} selected{% endif %}>for people who get a VM by this list</option>
         <option value="all"{% if wish.passwords == Passwords::All %} selected{% endif %}>for everyone in it: resets the VMs they have, too</option>
         <option value="nobody"{% if wish.passwords == Passwords::Nobody %} selected{% endif %}>do not put any in</option></select>
-        <small>{% if let Some(u) = guest_user %}For the user <strong>{{ u }}</strong> in each VM.{% else %}This works only in Linux VMs.{% endif %} A VM is reset to the template to put one in, and must be shut off. VMpire does not keep them.</small></label>
+        <small>Only in Linux VMs. A VM is reset to the template to put one in, and must be shut off. VMpire does not keep them.</small></label>
       <label>To log in to VMpire's web pages, accounts without a password get <select name="web">
         {% if host_on %}<option value="host"{% if wish.web == Web::Host %} selected{% endif %}>the password they have on the host</option>{% endif %}
         <option value="random"{% if wish.web == Web::Random %} selected{% endif %}>a random password, shown to you once</option>

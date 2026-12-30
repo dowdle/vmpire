@@ -2076,25 +2076,51 @@ each with a starting password of their own, from a CSV file (any spreadsheet
 saves one):
 
 ```
-username,full_name,email,password
-a12b345,Jane Example,jane.example@example.edu,01234567
+username,password
+a12b345,01234567
 ```
 
-Only `username` is needed. People get the pool's free VMs in the order of the
-list: the first person the lowest number, and so on. To choose who gets which,
-add a column `vm_number`, with 101 for `kvm-101`; it can be left empty for
-those who may get any. Columns with other names are left out.
+The first line names the columns, and those decide what people get. There are
+two kinds of list:
 
-A sample to try, or to start your own from, is
-`/usr/share/doc/vmpire/sample-people.csv`: `user1` to `user20`, with the passwords `password01` to `password20`. It is for
-testing only, as anyone can guess those. The list has no VM numbers or
-addresses, as the pool has them: with **First number** 101 and a **Fixed
-address of the first VM** that ends in 101, `user1` gets the VM 101 at the
-address that ends in 101.
+| | People get root | People get a user of their own |
+|---|---|---|
+| For | classes in system administration: each person looks after a whole system, and makes users as part of the work | people who only use the system: programming, databases, desktops |
+| Columns | `username,password` | `username,user_password,sudo` |
+| In the VM | the password is for `root`, or for another user of the template that the pool's **Guest settings** name | a user with the person's name is made, with that password |
+| `sudo` | | `yes`: they can also do what root can. `no`, or left out: they cannot |
+| Template | any Linux; with cloud-init, the pool must name the user, not `root` | Linux without cloud-init; for `sudo`, with sudo installed and its usual rule for the group `wheel` or `sudo` |
+| Sample | `sample-people.csv` | `sample-people-users.csv` |
 
-1. Make the pool with enough VMs, and leave them shut off. The passwords in
-   the list are for `root` in each VM. If they are for another user of the
-   template, name that user in the pool's **Guest settings**. (Putting them
+With both `password` and `user_password`, each person has root's password and
+a user of their own. A list with only `user_password` leaves root as it is in
+the template: make sure that people do not know that password.
+
+Only `username` is needed. Columns you can add to either kind:
+
+- `full_name` and `email`: for the person's profile in VMpire. The name is
+  also given to their own user in the VM. VMpire sends nothing to the
+  address.
+- `vm_number`: who gets which VM, such as 101 for `kvm-101`. Without it, or
+  where it is empty, people get the pool's free VMs in the order of the list,
+  the lowest number first.
+
+Columns with other names are left out. The user made in a VM is named as the
+account in VMpire, in lower case and without a directory's `@domain`. The
+name must be one that Linux takes: starting with a letter, and not one the
+system uses itself, such as `bin`. The user is made once: a reset removes it
+with all else, for the next class.
+
+The samples to try, or to start your own from, are in
+`/usr/share/doc/vmpire/`, with the passwords `password01`, `password02` and so
+on. They are for testing only, as anyone can guess those. The first has 20
+people and the second 5. They have no VM numbers or addresses, as the pool has
+them: with **First number** 101 and a **Fixed address of the first VM** that
+ends in 101, `user1` gets the VM 101 at the address that ends in 101.
+
+1. Make the pool with enough VMs, and leave them shut off. If the
+   list's `password` is not for `root`, name the user it is for in the pool's
+   **Guest settings**. (Putting them
    in turns on **Set up the guests** and **Ask for this user's password each
    time** there, so a later reset by hand asks for a password.)
 2. Choose the file and click **Show what would be done**. This changes
@@ -2550,8 +2576,8 @@ running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
 ### 0.8.0 (December 2026)
 
 - **A VM for each person,** for classes and labs: pools whose VMs each belong
-  to one person, people and starting passwords from a list (a sample is
-  installed), **Take back all** for when a class is over, fixed addresses,
+  to one person, people and starting passwords from a list, for root or for
+  a user of their own in the VM (samples are installed), **Take back all** for when a class is over, fixed addresses,
   and logging in to VMpire with the host's password, such as Active
   Directory's. All of it is optional, and has a chapter of its own
   ([chapter 10](#10-a-vm-for-each-person-classes-and-labs)). Logins with

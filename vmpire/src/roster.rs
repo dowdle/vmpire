@@ -5,6 +5,7 @@
 //! in memory until then, and never kept.
 
 use crate::accounts;
+use crate::customize::Person;
 use crate::helper::Secret;
 use crate::pools::{Place, Pool};
 use crate::profiles;
@@ -26,7 +27,30 @@ pub struct Row {
     pub full_name: String,
     pub email: String,
     pub number: String,
+    /// For root, or whom the pool names, in the VM.
     pub password: Option<Secret>,
+    /// For a user of their own, which is made in the VM.
+    pub user_password: Option<Secret>,
+    /// As it is written; that user may use sudo.
+    pub sudo: String,
+}
+
+impl Row {
+    fn has_password(&self) -> bool {
+        self.password.is_some() || self.user_password.is_some()
+    }
+    /// None: neither yes nor no.
+    fn may_sudo(&self) -> Option<bool> {
+        match self.sudo.to_lowercase().as_str() {
+            "yes" | "y" | "true" | "1" | "x" => Some(true),
+            "" | "no" | "n" | "false" | "0" => Some(false),
+            _ => None,
+        }
+    }
+    /// The user of their own, if they get one.
+    pub fn person(&self) -> Option<Result<Person>> {
+        self.user_password.clone().map(|p| Person::new(&self.username, &self.full_name, p, self.may_sudo() == Some(true)))
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -112,6 +136,8 @@ enum Column {
     Email,
     Number,
     Password,
+    UserPassword,
+    Sudo,
 }
 
 fn column(head: &str) -> Option<Column> {
@@ -124,6 +150,8 @@ fn column(head: &str) -> Option<Column> {
         "email" | "emailaddress" | "mail" => Column::Email,
         "vmnumber" | "vm" | "number" => Column::Number,
         "password" | "startingpassword" => Column::Password,
+        "userpassword" | "ownpassword" => Column::UserPassword,
+        "sudo" | "maysudo" => Column::Sudo,
         _ => return None,
     })
 }
@@ -152,7 +180,8 @@ pub fn parse(bytes: &[u8]) -> Result<List> {
         let get = |c: Column| cols.iter().position(|x| *x == Some(c)).and_then(|i| rec.get(i)).map(|f| f.trim().to_string()).unwrap_or_default();
         let name = get(Column::FullName);
         let full_name = if name.is_empty() { format!("{} {}", get(Column::FirstName), get(Column::LastName)).trim().to_string() } else { name };
-        out.rows.push(Row { line, username: get(Column::Username), full_name, email: get(Column::Email), number: get(Column::Number), password: Some(get(Column::Password)).filter(|p| !p.is_empty()).map(Secret) });
+        let secret = |c: Column| Some(get(c)).filter(|p| !p.is_empty()).map(Secret);
+        out.rows.push(Row { line, username: get(Column::Username), full_name, email: get(Column::Email), number: get(Column::Number), password: secret(Column::Password), user_password: secret(Column::UserPassword), sudo: get(Column::Sudo) });
         if out.rows.len() > MAX_ROWS {
             bail!("a list can have at most {MAX_ROWS} people");
         }
@@ -203,6 +232,8 @@ pub struct Facts {
     pub missing: HashSet<u32>,
     /// Whom the pool's guest settings give a password.
     pub guest_user: Option<String>,
+    /// The template has cloud-init, which makes the users itself.
+    pub cloud: bool,
     /// Who is to log in with the host's password, but is not known there:
     /// names in lower case.
     pub strangers: HashSet<String>,
@@ -222,6 +253,10 @@ pub struct Line {
     pub had: bool,
     /// The VM is reset, and their starting password put in.
     pub password: bool,
+    /// One for root, or whom the pool names, is among them.
+    pub for_root: bool,
+    /// Whose passwords, in words.
+    pub puts: String,
     pub errors: Vec<String>,
     pub notes: Vec<String>,
 }
@@ -242,6 +277,10 @@ impl Plan {
     pub fn errors(&self) -> usize {
         self.lines.iter().filter(|l| !l.errors.is_empty()).count()
     }
+    /// Nobody's VM gets a password for root, though some are reset.
+    pub fn only_own(&self) -> bool {
+        self.resets() > 0 && !self.lines.iter().any(|l| l.for_root)
+    }
     pub fn accounts(&self) -> usize {
         self.lines.iter().filter(|l| l.new).count()
     }
@@ -258,15 +297,16 @@ impl Plan {
 }
 
 /// The length that most passwords have, if most have one.
-fn usual_length(list: &List) -> Option<usize> {
-    let lens: Vec<usize> = list.rows.iter().filter_map(|r| r.password.as_ref()).map(|p| p.0.chars().count()).collect();
+fn usual_length(list: &List, of: fn(&Row) -> Option<&Secret>) -> Option<usize> {
+    let lens: Vec<usize> = list.rows.iter().filter_map(of).map(|p| p.0.chars().count()).collect();
     lens.iter().copied().find(|n| lens.iter().filter(|x| *x == n).count() * 2 > lens.len())
 }
 
 pub fn plan(p: &Pool, list: &List, f: &Facts, passwords: Passwords) -> Plan {
     let mut out = Plan::default();
-    let usual = usual_length(list);
-    let some_have = list.rows.iter().any(|r| r.password.is_some());
+    let kinds: [fn(&Row) -> Option<&Secret>; 2] = [|r| r.password.as_ref(), |r| r.user_password.as_ref()];
+    let usual = kinds.map(|of| usual_length(list, of));
+    let some_have = list.rows.iter().any(Row::has_password);
     let mut names: HashMap<String, usize> = HashMap::new();
     let mut taken: HashMap<u32, usize> = HashMap::new();
     for r in &list.rows {
@@ -333,7 +373,7 @@ pub fn plan(p: &Pool, list: &List, f: &Facts, passwords: Passwords) -> Plan {
         if !r.number.is_empty() {
             continue;
         }
-        let reset = r.password.is_some() && passwords != Passwords::Nobody;
+        let reset = r.has_password() && passwords != Passwords::Nobody;
         l.number = fresh.next().or_else(|| if reset { used.next() } else { None });
         short += usize::from(l.number.is_none());
     }
@@ -345,14 +385,37 @@ pub fn plan(p: &Pool, list: &List, f: &Facts, passwords: Passwords) -> Plan {
     for (l, r) in out.lines.iter_mut().zip(&list.rows) {
         let Some(n) = l.number else { continue };
         let vm = p.vm_name(n);
-        l.password = r.password.is_some() && match passwords {
+        l.password = r.has_password() && match passwords {
             Passwords::New => !l.had,
             Passwords::All => true,
             Passwords::Nobody => false,
         };
         if l.password {
-            if let Some(Err(e)) = r.password.as_ref().map(|s| crate::customize::check_password(&s.0)) {
-                l.errors.push(format!("{e:#}"));
+            l.for_root = r.password.is_some();
+            let mut puts = Vec::new();
+            if let (Some(_), Some(u)) = (&r.password, &f.guest_user) {
+                puts.push(format!("for {u}"));
+            }
+            match r.person() {
+                Some(Ok(who)) => {
+                    puts.push(format!("for a new user {}{}", who.name, if who.sudo { ", with sudo" } else { "" }));
+                    if f.guest_user.as_ref().is_some_and(|u| *u == who.name) && r.password.is_some() {
+                        l.errors.push(format!("has two passwords for {}: the pool's guest settings name that user too", who.name));
+                    }
+                }
+                Some(Err(e)) if l.errors.is_empty() => l.errors.push(format!("{e:#}")),
+                _ => {}
+            }
+            l.puts = puts.join(", and ");
+            match r.may_sudo() {
+                None => l.errors.push(format!("sudo is yes or no, not {}", r.sudo)),
+                Some(true) if r.user_password.is_none() => l.notes.push("sudo is for a user of their own: that needs a user_password".into()),
+                _ => {}
+            }
+            for s in kinds.iter().filter_map(|of| of(r)) {
+                if let Err(e) = crate::customize::check_password(&s.0) {
+                    l.errors.push(format!("{e:#}"));
+                }
             }
             if f.missing.contains(&n) && l.had {
                 l.errors.push(format!("{vm} is missing from libvirt"));
@@ -360,18 +423,23 @@ pub fn plan(p: &Pool, list: &List, f: &Facts, passwords: Passwords) -> Plan {
             if f.running.contains(&n) {
                 l.errors.push(format!("{vm} runs: shut it down first, to put the password in"));
             }
-            let len = r.password.as_ref().map_or(0, |s| s.0.chars().count());
-            if usual.is_some_and(|u| len < u) {
-                l.notes.push(format!("the password has {len} characters, most have {}: did a spreadsheet drop leading zeros?", usual.unwrap_or_default()));
+            for (of, usual) in kinds.iter().zip(usual) {
+                if let (Some(s), Some(u)) = (of(r), usual) && s.0.chars().count() < u {
+                    l.notes.push(format!("the password has {} characters, most have {u}: did a spreadsheet drop leading zeros?", s.0.chars().count()));
+                }
             }
-        } else if r.password.is_none() && some_have && passwords != Passwords::Nobody && (!l.had || passwords == Passwords::All) {
+        } else if !r.has_password() && some_have && passwords != Passwords::Nobody && (!l.had || passwords == Passwords::All) {
             l.notes.push("has no starting password in the list".into());
         }
         if !l.had && let Some(who) = f.places.iter().find(|x| x.number == n).and_then(|x| x.used_by.as_ref()) {
             l.notes.push(if l.password { format!("{who} had {vm}: the reset removes their files") } else { format!("{vm} still has {who}'s files") });
         }
     }
-    if out.resets() > 0 && f.guest_user.is_none() {
+    if f.cloud && out.lines.iter().zip(&list.rows).any(|(l, r)| l.password && r.user_password.is_some()) {
+        out.problems.push("the template has cloud-init, which makes the user in each VM itself: a user for each person needs a template without it".into());
+    } else if f.cloud && out.resets() > 0 && f.guest_user.is_none() {
+        out.problems.push("the template has cloud-init, which makes the user in each VM: on the pool's page, under Guest settings, tick \"Set up the guests\" and \"Ask for this user's password each time\", and name that user (not root)".into());
+    } else if out.resets() > 0 && f.guest_user.is_none() {
         out.problems.push("the starting passwords cannot be put in: that works only in Linux VMs. Choose \"do not put any in\"".into());
     }
     out.others = f.places.iter().filter_map(|x| x.owner.clone().map(|o| (o, x.number))).filter(|(o, _)| !names.contains_key(&o.to_lowercase())).collect();
@@ -496,7 +564,7 @@ mod tests {
     #[test]
     fn files() {
         let l = parse("\u{feff}username,full_name,email,vm_number,password\r\na12b345,Jane Example,jane.example@example.edu,101,01234567\r\n\r\n".as_bytes()).unwrap();
-        assert_eq!(l.rows, vec![Row { line: 2, username: "a12b345".into(), full_name: "Jane Example".into(), email: "jane.example@example.edu".into(), number: "101".into(), password: Some(Secret("01234567".into())) }]);
+        assert_eq!(l.rows, vec![Row { line: 2, username: "a12b345".into(), full_name: "Jane Example".into(), email: "jane.example@example.edu".into(), number: "101".into(), password: Some(Secret("01234567".into())), ..Default::default() }]);
         assert!(!format!("{l:?}").contains("01234567"), "passwords are not shown");
         // semicolons, quotes, other headings, a column of no use, Latin-1
         let l = parse(b"Last Name;First Name;NetID;Section;Password\n\"O;Neil\";Zo\xeb;z1;2;\"a\"\"b\"\n\"Two\nLines\";X;z2\n").unwrap();
@@ -514,6 +582,9 @@ mod tests {
 
     #[test]
     fn sample() {
+        let l = parse(include_bytes!("../../docs/sample-people-users.csv")).unwrap();
+        assert!(l.ignored.is_empty() && l.rows.len() == 5);
+        assert!(l.rows.iter().all(|r| r.person().unwrap().is_ok() && r.password.is_none() && r.may_sudo().is_some()));
         let l = parse(include_bytes!("../../docs/sample-people.csv")).unwrap();
         assert!(l.ignored.is_empty());
         let (_db, p) = lab();
@@ -639,6 +710,26 @@ mod tests {
         assert!(apply(&db, &p, &a, &HashMap::new(), false).is_err());
         f.guest_user = None;
         assert!(plan(&p, &parse(b"user,password\njan,x\n").unwrap(), &Facts { running: HashSet::new(), ..f }, Passwords::New).problems[0].contains("only in Linux"));
+    }
+
+    #[test]
+    fn a_user_for_each_person() {
+        let (db, p) = lab();
+        let l = parse(b"username,full_name,user_password,sudo,password\nAnn@x.org,Ann A,first123,yes,rootpw\nbob,,second12,,\ncleo,,,yes,rootpw\ndan,,fourth12,maybe,\n").unwrap();
+        let mut f = facts(&db, &p);
+        f.guest_user = Some("root".into());
+        let a = plan(&p, &l, &f, Passwords::New);
+        assert_eq!(a.lines.iter().map(|l| (l.puts.as_str(), l.for_root)).collect::<Vec<_>>(), [("for root, and for a new user ann, with sudo", true), ("for a new user bob", false), ("for root", true), ("for a new user dan", false)]);
+        assert!(a.lines[2].notes[0].contains("user_password") && a.lines[3].errors[0].contains("yes or no") && !a.only_own());
+        let l = parse(b"username,user_password\nann,first123\n12345,second12\nroot2,x\n").unwrap();
+        let a = plan(&p, &l, &f, Passwords::New);
+        assert!(a.lines[1].errors[0].contains("name in a VM") && a.lines[2].notes[0].contains("leading zeros") && a.only_own());
+        assert!(plan(&p, &l, &f, Passwords::Nobody).ok());
+        // cloud-init makes its user itself
+        f.cloud = true;
+        assert!(plan(&p, &l, &f, Passwords::New).problems[0].contains("without it"));
+        f.guest_user = None;
+        assert!(plan(&p, &parse(b"username,password\nann,first123\n").unwrap(), &f, Passwords::New).problems[0].contains("not root"));
     }
 
     #[test]

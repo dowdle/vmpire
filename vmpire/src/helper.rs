@@ -111,6 +111,8 @@ pub enum Request {
         settings: Box<Settings>,
         password: Option<Secret>,
         #[serde(default)]
+        person: Option<customize::Person>,
+        #[serde(default)]
         first: bool,
     },
     /// Says what a staged image (in the ISO folder) is: images::Info.
@@ -141,7 +143,10 @@ impl Request {
     fn label(&self) -> String {
         match self {
             Request::Generalize { images, keep } => format!("generalize {images:?}, keep {keep:?}"),
-            Request::Customize { vm, settings, first, .. } => format!("customize the VM {vm}{}: {}", if *first { " (first start)" } else { "" }, settings.label()),
+            Request::Customize { vm, settings, person, first, .. } => {
+                let own = person.as_ref().map(|p| format!("; the user {}{}", p.name, if p.sudo { ", with sudo" } else { "" })).unwrap_or_default();
+                format!("customize the VM {vm}{}: {}{own}", if *first { " (first start)" } else { "" }, settings.label())
+            }
             Request::Compact { vm, disk } => format!("compact {disk} of the VM {vm}"),
             Request::GrowPartition { vm, disk } => format!("grow the last partition on {disk} of the VM {vm}"),
             Request::SelfGrow { vm, on } => format!("switch the guest's own growing {} in the VM {vm}", if *on { "on" } else { "off" }),
@@ -330,7 +335,7 @@ impl Service {
         }).unwrap_or_else(|p| p.into_inner());
         match r {
             Request::Generalize { images, keep } => self.generalize(images, keep, step),
-            Request::Customize { vm, settings, password, first } => self.customize(vm, settings, password.as_ref(), *first, step),
+            Request::Customize { vm, settings, password, person, first } => self.customize(vm, settings, password.as_ref(), person.as_ref(), *first, step),
             Request::Compact { vm, disk } => self.compact(vm, disk, step),
             Request::GrowPartition { vm, disk } => self.grow_partition(vm, disk, step),
             Request::SelfGrow { vm, on } => self.self_grow(vm, *on, step),
@@ -368,18 +373,24 @@ impl Service {
         Ok("generalized".into())
     }
 
-    fn customize(&self, vm: &str, s: &Settings, password: Option<&Secret>, first: bool, step: &dyn Fn(&str)) -> Result<String> {
+    fn customize(&self, vm: &str, s: &Settings, password: Option<&Secret>, person: Option<&customize::Person>, first: bool, step: &dyn Fn(&str)) -> Result<String> {
         s.check()?;
         if let Some(p) = password {
             customize::check_password(&p.0)?;
         }
-        if s.set_password != password.is_some() || s.is_empty() {
+        if let Some(p) = person {
+            p.check()?;
+        }
+        if s.set_password != password.is_some() || (s.is_empty() && person.is_none()) {
             bail!("the settings are not complete");
         }
         let Images { paths, cloud_init, .. } = self.vm_images(vm, true)?;
         let seed = cloud_init && first;
         if seed {
             cloudinit::check(s, password.is_some())?;
+            if person.is_some() {
+                bail!("cloud-init makes the users in this VM; a user for each person needs a template without it");
+            }
         }
         let work = Work::new(self.tools)?;
         let _lent = paths.iter().map(|p| Lent::new(p, self.tools)).collect::<Result<Vec<_>>>()?;
@@ -392,6 +403,10 @@ impl Service {
         // (a cloud image's user is made by cloud-init, later)
         if !seed {
             c.arg("--run").arg(work.file("check", &customize::checks(s))?);
+        }
+        if let Some(p) = person {
+            c.arg("--run").arg(work.file("check-person", &p.checks(s))?);
+            c.arg("--run").arg(work.file("make-person", &p.make())?);
         }
         if let Some(h) = &s.hostname {
             c.args(["--hostname", h]);
@@ -442,6 +457,9 @@ impl Service {
         if let Some(p) = password {
             // (in a file: command lines can be seen by others)
             c.arg("--password").arg(format!("{}:file:{}", s.user, file("password", &format!("{}\n", p.0))?));
+        }
+        if let Some(p) = person {
+            c.arg("--password").arg(format!("{}:file:{}", p.name, file("person-password", &format!("{}\n", p.password.0))?));
         }
         work.run(c, step)?;
         Ok("set up".into())
@@ -1208,9 +1226,9 @@ mod tests {
     #[test]
     fn passwords_are_not_shown() {
         let settings = Settings { user: "ann".into(), set_password: true, script: Some("token=abc".into()), ..Default::default() };
-        let r = Request::Customize { vm: "u".into(), settings: Box::new(settings), password: Some(Secret("hunter2".into())), first: false };
+        let r = Request::Customize { vm: "u".into(), settings: Box::new(settings), password: Some(Secret("hunter2".into())), person: Some(customize::Person { name: "bob".into(), full_name: String::new(), password: Secret("hunter2".into()), sudo: true }), first: false };
         assert!(!format!("{r:?}").contains("hunter2"));
-        assert_eq!(r.label(), "customize the VM u: password, script");
+        assert_eq!(r.label(), "customize the VM u: password, script; the user bob, with sudo");
         let t = serde_json::to_string(&r).unwrap();
         assert!(t.contains("hunter2") && !t.contains('\n'));
         assert_eq!(serde_json::from_str::<Request>(&t).unwrap(), r);

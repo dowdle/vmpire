@@ -32,6 +32,99 @@ pub struct Settings {
     pub script: Option<String>,
 }
 
+/// Someone who gets a user of their own in a VM, made once: it is not among
+/// the settings that are kept, so a reset later ends it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Person {
+    pub name: String,
+    pub full_name: String,
+    pub password: Secret,
+    /// Is put in the group that may use sudo.
+    pub sudo: bool,
+}
+
+fn valid_user(u: &str) -> bool {
+    u.len() <= 32 && u.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && u.chars().all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c))
+}
+
+/// Someone's user name in their VM, from that of their account: a
+/// directory's domain goes, and Linux has them in lower case.
+pub fn guest_name(account: &str) -> Result<String> {
+    let u = account.split('@').next().unwrap_or_default().to_lowercase();
+    if !valid_user(&u) {
+        bail!("{account} cannot be a user's name in a VM: those have letters, digits and _ - . (up to 32, starting with a letter or _)");
+    }
+    if u == "root" {
+        bail!("root is there in every VM already, and cannot be a person's own user");
+    }
+    Ok(u)
+}
+
+impl Person {
+    pub fn new(account: &str, full_name: &str, password: Secret, sudo: bool) -> Result<Person> {
+        let full_name = full_name.chars().map(|c| if c.is_control() || c == ':' { ' ' } else { c }).take(100).collect::<String>().trim().to_string();
+        Ok(Person { name: guest_name(account)?, full_name, password, sudo })
+    }
+
+    pub fn check(&self) -> Result<()> {
+        if guest_name(&self.name)? != self.name || self.full_name.len() > 400 || self.full_name.chars().any(|c| c.is_control() || c == ':') {
+            bail!("that is not a user's name");
+        }
+        check_password(&self.password.0)
+    }
+
+    /// Run in the guest's system first, as `checks`.
+    pub fn checks(&self, s: &Settings) -> String {
+        let u = &self.name;
+        // A user of the system itself is not to become a person's.
+        let mut t = format!(
+            "#!/bin/sh\n\
+             id=$(awk -F: '$1 == \"{u}\" {{ print $3 }}' /etc/passwd)\n\
+             if [ -n \"$id\" ] && [ \"$id\" -lt 1000 ]; then echo '{MARK}{u} is a user of the system in the guest, and cannot be a person' >&2; exit 1; fi\n\
+             command -v useradd >/dev/null || {{ echo '{MARK}the guest has no useradd to make the user {u} with' >&2; exit 1; }}\n"
+        );
+        if self.sudo {
+            t += SUDO_GROUP;
+            // (installed at the first start: its rules are not there yet)
+            let none = if s.packages.iter().any(|p| p == "sudo") { "$h" } else { "$g" };
+            t += &format!("[ -n \"{none}\" ] || {{ echo '{MARK}sudo is not ready in the guest: the template needs sudo, with a rule for the group wheel or sudo' >&2; exit 1; }}\n");
+        }
+        t + "exit 0\n"
+    }
+
+    /// Makes the user, if there is none. The password comes after it.
+    pub fn make(&self) -> String {
+        let u = &self.name;
+        let mut t = format!(
+            "#!/bin/sh\n\
+             if ! awk -F: '$1 == \"{u}\" {{ f = 1 }} END {{ exit !f }}' /etc/passwd; then\n\
+             \x20 sh=/bin/bash; [ -x $sh ] || sh=/bin/sh\n\
+             \x20 useradd -m -s $sh '{u}' || {{ echo '{MARK}the user {u} could not be made' >&2; exit 1; }}\n\
+             fi\n"
+        );
+        if !self.full_name.is_empty() {
+            // (only a name: without it, all the same)
+            t += &format!("usermod -c '{}' '{u}' || :\n", self.full_name.replace('\'', "'\\''"));
+        }
+        if self.sudo {
+            t += SUDO_GROUP;
+            t += &format!("usermod -aG \"${{g:-$h}}\" '{u}' || {{ echo '{MARK}the user {u} could not be put in the group for sudo' >&2; exit 1; }}\n");
+        }
+        t + "exit 0\n"
+    }
+}
+
+/// $g: the group whose members may use sudo by the guest's own rules; $h:
+/// one that is there for it, whatever the rules say.
+const SUDO_GROUP: &str = r#"g=; h=
+for x in wheel sudo; do
+  grep -q "^$x:" /etc/group || continue
+  [ -n "$h" ] || h=$x
+  if [ -z "$g" ] && command -v sudo >/dev/null && cat /etc/sudoers /etc/sudoers.d/* /usr/etc/sudoers /usr/etc/sudoers.d/* 2>/dev/null | grep -q "^[[:space:]]*%$x[[:space:]].*ALL"; then g=$x; fi
+done
+"#;
+
 fn valid_hostname(h: &str) -> bool {
     h.len() <= 64
         && h.split('.').all(|l| (1..=63).contains(&l.len()) && !l.starts_with('-') && !l.ends_with('-') && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
@@ -87,8 +180,7 @@ impl Settings {
             }
         }
         if self.needs_user() {
-            let u = &self.user;
-            if u.len() > 32 || !u.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') || !u.chars().all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c)) {
+            if !valid_user(&self.user) {
                 bail!("user names may use letters, digits and _ - . (up to 32, starting with a letter or _)");
             }
         }
@@ -218,18 +310,19 @@ impl Hypervisor {
     /// Puts settings on a shut-off VM's disks. Without a password, one that
     /// the settings speak of is left as it is.
     /// `first`: the VM has never started (it is new, or was just reset).
-    pub fn customize(&self, uuid: &str, helper: &Helper, s: &Settings, password: Option<Secret>, first: bool) -> Result<()> {
+    /// `person`: gets a user of their own.
+    pub fn customize(&self, uuid: &str, helper: &Helper, s: &Settings, password: Option<Secret>, person: Option<crate::customize::Person>, first: bool) -> Result<()> {
         if let Some(why) = helper.missing() {
             bail!("{why}");
         }
         let mut s = s.clone();
         s.set_password = password.is_some();
         s.check()?;
-        if s.is_empty() {
+        if s.is_empty() && person.is_none() {
             return Ok(());
         }
         let _busy = self.claim(uuid, "setting up the guest")?;
-        helper.ask(&Request::Customize { vm: uuid.into(), settings: Box::new(s), password, first }, |_| {})?;
+        helper.ask(&Request::Customize { vm: uuid.into(), settings: Box::new(s), password, person, first }, |_| {})?;
         Ok(())
     }
 }
@@ -487,8 +580,24 @@ mod tests {
     }
 
     #[test]
+    fn a_persons_own_user() {
+        for (a, u) in [("user1", "user1"), ("Ann", "ann"), ("a12b345@student.example.org", "a12b345")] {
+            assert_eq!(guest_name(a).unwrap(), u);
+        }
+        for a in ["root", "Root@x", "1234567", "@x", "a'b", &"a".repeat(33)] {
+            assert!(guest_name(a).is_err(), "{a}");
+        }
+        let ann = Person::new("Ann@x.org", "Ann: O'Neil", Secret("pw".into()), true).unwrap();
+        assert_eq!((ann.name.as_str(), ann.full_name.as_str()), ("ann", "Ann  O'Neil"));
+        ann.check().unwrap();
+        assert!(Person { name: "a;b".into(), ..ann.clone() }.check().is_err() && Person { password: Secret(String::new()), ..ann.clone() }.check().is_err());
+        assert!(ann.make().contains("usermod -aG") && !Person { sudo: false, ..ann }.make().contains("-aG"));
+    }
+
+    #[test]
     fn the_guests_scripts_are_shell() {
-        for t in [checks(&all()), finish(&all()), FIRST_START.into(), checks(&Settings::default()), finish(&Settings::default()), script_text("echo a\r\necho b")] {
+        let ann = Person::new("ann", "Zoë O'Neil", Secret("pw".into()), true).unwrap();
+        for t in [ann.checks(&all()), ann.checks(&Settings::default()), ann.make(), checks(&all()), finish(&all()), FIRST_START.into(), checks(&Settings::default()), finish(&Settings::default()), script_text("echo a\r\necho b")] {
             let mut c = std::process::Command::new("sh").args(["-n", "/dev/stdin"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
             std::io::Write::write_all(c.stdin.as_mut().unwrap(), t.as_bytes()).unwrap();
             drop(c.stdin.take());
