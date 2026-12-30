@@ -1344,7 +1344,7 @@ to give a Linux VM what makes it its own, without logging in to it:
 
 | Setting | What it does |
 |---|---|
-| Host name | The VM's name, unless you type another. Characters that host names cannot have become hyphens: `web_1` becomes `web-1`. |
+| Host name | The VM's name, unless you type another. Characters that host names cannot have become hyphens: `web_1` becomes `web-1`. The name is also added to the guest's `/etc/hosts` (as `127.0.1.1`) if it is not there, so that the guest can look itself up. Guests with `myhostname` in `/etc/nsswitch.conf`, as Fedora, Debian's cloud images and Enterprise Linux have, do that without such a line, with their real address, and get none. |
 | Time zone | Such as `Europe/London`. |
 | User in the guest | Whose password and SSH keys are set: `root`, or a user the template has. |
 | New password | For that user. VMpire does not keep it. |
@@ -2025,7 +2025,8 @@ password, to start their VM or use its console.
    starting password.
 6. A student's VM is broken: an administrator resets it, or the student
    repairs it on its console. Students cannot reset it themselves.
-7. After the course, take the VMs back with a reset, or delete the pool.
+7. After the course, click **Take back all** and upload the next list, or
+   delete the pool. Make a new pool if the template has changed.
 
 ### 10.2 A pool with one person for each VM
 
@@ -2045,6 +2046,12 @@ VMs** on the pool.
   minute. Tick **Reset it to the template** to remove what they changed
   (the VM must be shut off; disks added to it later are not reset). Accounts
   inside the VM are separate: without a reset, they still work.
+- **Take back all**, when a class is over, does that for everyone at once.
+  To give the VMs to the next class, upload its list
+  ([section 10.3](#103-people-from-a-list)) with a `vm_number` and a
+  password for each person: that resets their VMs, so there is no need to
+  reset them here too. Without a new list, tick **Reset them to the
+  template**; that also resets VMs that somebody had earlier.
 - The list shows whose each VM is. When somebody's VM is taken back, or
   their VMpire account removed, without a reset, it says who had it: their
   files are still there. Such a VM is never the next free one until it is
@@ -2069,6 +2076,13 @@ a12b345,Jane Example,jane.example@example.edu,101,01234567
 
 Only `username` is needed. Without a `vm_number`, people get the next free
 VMs in the order of the list. Columns with other names are left out.
+
+A sample to try, or to start your own from, is
+`/usr/share/doc/vmpire/sample-people.csv`: `user1` to `user20`, for the VMs
+101 to 120, with the passwords `password01` to `password20`. It is for
+testing only, as anyone can guess those. The list has no addresses: make the
+pool with **First number** 101 and a **Fixed address of the first VM** that
+ends in 101, and each VM's address ends in its number.
 
 1. Make the pool with enough VMs, and tick **Set up the guests** with **Ask
    for this user's password each time**, naming the user in the VMs whose
@@ -2541,6 +2555,9 @@ running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
 - **About cloud-init:** a page in VMpire says what it does, what VMpire does
   about it, and how to turn it off. The forms for new VMs and pools show what
   is so for the template you choose.
+- **A VM can look up its own name:** setting a host name also adds it to the
+  guest's `/etc/hosts`, unless the guest finds itself without that
+  ([section 6.3](#63-vms-from-a-template-clones)).
 - **Growing only a disk** also works for guests that grow their partition
   with `systemd-repart`, as Fedora Server does.
 - **`vmpire-admin update`** tells whether a newer package of VMpire is on

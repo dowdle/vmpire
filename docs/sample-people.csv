@@ -1,0 +1,21 @@
+username,full_name,email,vm_number,password
+user1,User One,user1@example.edu,101,password01
+user2,User Two,user2@example.edu,102,password02
+user3,User Three,user3@example.edu,103,password03
+user4,User Four,user4@example.edu,104,password04
+user5,User Five,user5@example.edu,105,password05
+user6,User Six,user6@example.edu,106,password06
+user7,User Seven,user7@example.edu,107,password07
+user8,User Eight,user8@example.edu,108,password08
+user9,User Nine,user9@example.edu,109,password09
+user10,User Ten,user10@example.edu,110,password10
+user11,User Eleven,user11@example.edu,111,password11
+user12,User Twelve,user12@example.edu,112,password12
+user13,User Thirteen,user13@example.edu,113,password13
+user14,User Fourteen,user14@example.edu,114,password14
+user15,User Fifteen,user15@example.edu,115,password15
+user16,User Sixteen,user16@example.edu,116,password16
+user17,User Seventeen,user17@example.edu,117,password17
+user18,User Eighteen,user18@example.edu,118,password18
+user19,User Nineteen,user19@example.edu,119,password19
+user20,User Twenty,user20@example.edu,120,password20

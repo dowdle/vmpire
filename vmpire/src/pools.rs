@@ -202,6 +202,11 @@ pub fn take_back(db: &Connection, p: &Pool, number: u32) -> Result<String> {
     Ok(owner)
 }
 
+/// Takes all of them back. Returns how many belonged to someone.
+pub fn take_back_all(db: &Connection, p: &Pool) -> Result<usize> {
+    Ok(db.execute("UPDATE pool_vms SET owner = NULL WHERE pool_id = ?1 AND owner IS NOT NULL", params![p.id])?)
+}
+
 /// A VM was reset: only its present owner has files in it from now on.
 pub fn was_reset(db: &Connection, uuid: &str) -> Result<()> {
     db.execute("UPDATE pool_vms SET used_by = (SELECT username FROM users WHERE id = owner) WHERE vm_uuid = ?1", params![uuid.trim().to_ascii_lowercase()])?;
@@ -437,6 +442,14 @@ mod tests {
         assert_eq!(assign(&db, &p, Kind::User, "bob", None, &[]).unwrap()[0].1, 2);
         was_reset(&db, "b").unwrap();
         assert_eq!(places(&db, id).unwrap()[1].used_by.as_deref(), Some("bob"), "bob's own after his reset");
+        // all at once, in this pool only; their files are still known
+        db.execute_batch("SAVEPOINT s").unwrap();
+        let owned = places(&db, id).unwrap().iter().filter(|x| x.owner.is_some()).count();
+        assert!(owned > 1);
+        assert_eq!((take_back_all(&db, &p).unwrap(), take_back_all(&db, &p).unwrap()), (owned, 0));
+        assert!(places(&db, id).unwrap().iter().all(|x| x.owner.is_none()) && role("bob", "b").is_none());
+        assert_eq!(places(&db, id).unwrap()[1].used_by.as_deref(), Some("bob"));
+        db.execute_batch("ROLLBACK TO s; RELEASE s").unwrap();
         // nor is the VM of a removed account
         crate::accounts::remove_user(&db, "bob").unwrap();
         assert_eq!(places(&db, id).unwrap()[1], Place { number: 2, uuid: "b".into(), owner: None, used_by: Some("bob".into()) });

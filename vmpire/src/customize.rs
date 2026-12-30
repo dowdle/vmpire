@@ -269,6 +269,17 @@ pub fn finish(s: &Settings) -> String {
         let short = h.split('.').next().unwrap_or(h);
         let both = if short == h { h.clone() } else { format!("{h} {short}") };
         t += &format!("[ ! -f /etc/hosts ] || sed -i 's/^127\\.0\\.1\\.1[[:space:]].*/127.0.1.1\\t{both}/' /etc/hosts\n");
+        // The guest is to find itself by its name. Most do without a line
+        // here (nss-myhostname, which gives the address others see: a line
+        // would come before that). Ubuntu's cloud image has only
+        // systemd-resolved for it, so there the line helps when that is off.
+        t += &format!(
+            "if [ -f /etc/hosts ] && ! awk '{{ sub(/#.*/, \"\"); for (i = 2; i <= NF; i++) if (tolower($i) == tolower(\"{h}\")) f = 1 }} END {{ exit !f }}' /etc/hosts \\\n\
+             \x20 && ! grep -qs '^hosts:.*myhostname' /etc/nsswitch.conf; then\n\
+             \x20 [ -z \"$(tail -c 1 /etc/hosts)\" ] || echo >> /etc/hosts\n\
+             \x20 printf '127.0.1.1\\t%s\\n' '{both}' >> /etc/hosts\n\
+             fi\n"
+        );
     }
     if !s.ssh_keys.is_empty() {
         // (the same key again adds nothing)
@@ -406,6 +417,32 @@ mod tests {
         }
         assert!(check_password("two words'\"$").is_ok() && check_password("a\nb").is_err() && check_password("").is_err());
         assert!(timezones().iter().any(|z| z == "UTC"));
+    }
+
+    #[test]
+    fn own_name_in_hosts() {
+        let dir = std::env::temp_dir().join(format!("vmpire-hosts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let after = |hosts: &str, nss: &str, name: &str| {
+            std::fs::write(dir.join("hosts"), hosts).unwrap();
+            std::fs::write(dir.join("nsswitch.conf"), nss).unwrap();
+            let t = finish(&Settings { hostname: Some(name.into()), ..Default::default() }).replace("/etc/", &format!("{}/", dir.display()));
+            for _ in 0..2 {
+                assert!(std::process::Command::new("sh").arg("-c").arg(&t).status().unwrap().success());
+            }
+            std::fs::read_to_string(dir.join("hosts")).unwrap()
+        };
+        let (plain, own) = ("hosts: files dns\n", "hosts: files dns myhostname\n");
+        let local = "127.0.0.1 localhost\n";
+        assert_eq!(after(local, plain, "web-1"), "127.0.0.1 localhost\n127.0.1.1\tweb-1\n");
+        assert_eq!(after("127.0.0.1 localhost", plain, "web-1.example.org"), "127.0.0.1 localhost\n127.0.1.1\tweb-1.example.org web-1\n");
+        // the guest finds itself without it
+        assert_eq!(after(local, own, "web-1"), local);
+        // there already, or under its old name; a comment or part of a name does not count
+        assert_eq!(after("10.0.0.5 Web-1\n", plain, "web-1"), "10.0.0.5 Web-1\n");
+        assert_eq!(after("127.0.1.1 old\n", own, "web-1"), "127.0.1.1\tweb-1\n");
+        assert_eq!(after("10.0.0.5 web-10 # web-1\n", plain, "web-1"), "10.0.0.5 web-10 # web-1\n127.0.1.1\tweb-1\n");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

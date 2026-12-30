@@ -509,6 +509,17 @@ mod tests {
         }
     }
 
+    #[test]
+    fn sample() {
+        let l = parse(include_bytes!("../../docs/sample-people.csv")).unwrap();
+        assert!(l.ignored.is_empty());
+        let (_db, p) = lab();
+        let f = Facts { places: (101..=120).map(|n| place(n, None, None)).collect(), guest_user: Some("root".into()), ..Default::default() };
+        let plan = plan(&p, &l, &f, Passwords::New);
+        assert!(plan.ok() && plan.lines.iter().all(|l| l.notes.is_empty()));
+        assert_eq!((plan.accounts(), plan.given(), plan.resets()), (20, 20, 20));
+    }
+
     fn place(number: u32, owner: Option<&str>, used_by: Option<&str>) -> Place {
         Place { number, uuid: format!("u{number}"), owner: owner.map(Into::into), used_by: used_by.map(Into::into) }
     }

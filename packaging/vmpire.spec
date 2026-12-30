@@ -4,7 +4,7 @@
 
 Name:           vmpire
 Version:        0.8.0
-Release:        0.7.test%{?dist}
+Release:        0.8.test%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
 License:        GPL-3.0-or-later AND 0BSD
@@ -78,6 +78,7 @@ cargo build --release --frozen --offline
 %install
 packaging/stage.sh %{buildroot}
 install -D -m 644 docs/INSTALL.md %{buildroot}%{_docdir}/%{name}/INSTALL.md
+install -D -m 644 docs/sample-people.csv %{buildroot}%{_docdir}/%{name}/sample-people.csv
 
 %check
 export RUSTFLAGS="%{build_rustflags}"
@@ -119,6 +120,7 @@ fi
 %license LICENSE vmpire/assets/htmx-LICENSE vmpire/assets/logos/debian-logo-LICENSE
 %doc README.md
 %{_docdir}/%{name}/INSTALL.md
+%{_docdir}/%{name}/sample-people.csv
 %{_bindir}/vmpired
 %{_bindir}/vmpire-admin
 %{_bindir}/vmpire-simulate-use
@@ -148,6 +150,12 @@ fi
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
+* Wed Dec 30 2026 VMpire developers - 0.8.0-0.8.test
+- Setting a guest's host name also adds it to its /etc/hosts, unless the guest
+  has nss-myhostname to look itself up with.
+- Take back all: ends whose the VMs of a pool are, for everyone at once.
+- A sample list of 20 people for a pool: sample-people.csv, with the docs.
+
 * Wed Dec 30 2026 VMpire developers - 0.8.0-0.7.test
 - The list of cloud images says which have cloud-init, and has two that do
   not: Debian's nocloud image and Fedora Server's.

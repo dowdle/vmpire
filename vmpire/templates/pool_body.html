@@ -35,7 +35,14 @@
       <label class="check"><input type="checkbox" name="reset" value="yes"> Reset it to the template</label>
       {% if let Some(u) = self.ask_for() %}<label>{{ u }}'s password after a reset <input name="password" type="password" autocomplete="new-password" maxlength="256"></label>{% endif %}
       <button class="btn danger" type="submit">Take back</button>
-    </form>{% endif %}
+    </form>
+    <form class="inline" hx-post="/pools/{{ p|urlencode }}/take-back-all" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="find button" hx-confirm="Take every VM of {{ p }} back ({{ self.taken().len() }} of them belong to someone)? They can no longer open them. If you chose to reset them, everything changed on their template disks is lost.">
+      <span>When a class is over:</span>
+      <label class="check"><input type="checkbox" name="reset" value="yes"> Reset them to the template</label>
+      {% if let Some(u) = self.ask_for() %}<label>{{ u }}'s password after a reset <input name="password" type="password" autocomplete="new-password" maxlength="256"></label>{% endif %}
+      <button class="btn danger" type="submit">Take back all</button>
+    </form>
+    <p class="muted">No reset is needed if a new list follows that has a VM number and a password for each person: it resets their VMs.</p>{% endif %}
     <p class="muted">They can open its console and desktop, and start, stop, reboot and pause it. The next free VM is never one that still has someone's files: reset those first. Nothing is reset or deleted by itself.</p>
     {% else %}<p class="muted">As it is now, everyone with a role on the pool has that role on all its VMs.</p>{% endif %}
   </section>

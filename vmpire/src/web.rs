@@ -3736,6 +3736,7 @@ async fn pool_op(
         "one-each" => "Change who a pool is for",
         "assign" => "Assign pool VM",
         "take-back" => "Take pool VM back",
+        "take-back-all" => "Take all pool VMs back",
         "grant" => "Give access to pool",
         "revoke" => "Take pool access away",
         "delete" => "Delete pool",
@@ -3929,6 +3930,49 @@ async fn pool_op(
                             let who = take()?;
                             let said = reset_vm(&st2, &u, secret).with_context(|| format!("{vm2} is no longer {who}'s, but was not reset"))?;
                             Ok(format!("{vm2} is no longer {who}'s. {said}"))
+                        },
+                        move |r| act2.end(r),
+                    )?;
+                    background();
+                    return Ok((String::new(), false));
+                }
+            }
+            "take-back-all" => {
+                let reset = get("reset") == "yes";
+                let secret = if reset { password(&get("password"))? } else { None };
+                // (also those that somebody had before, and are not reset yet)
+                let had: Vec<(u32, String)> = pool_places(&st, &p).into_iter().filter(|x| x.owner.is_some() || x.used_by.is_some()).map(|x| (x.number, x.uuid)).collect();
+                if reset {
+                    let busy = not_off(&st, &had);
+                    if !busy.is_empty() {
+                        anyhow::bail!("shut down {} first: only shut-off VMs can be reset; nothing was changed", busy.join(", "));
+                    }
+                    if settings.is_some() && let Some(why) = st.helper.missing() {
+                        anyhow::bail!("the guests could not be set up again ({why}); nothing was changed");
+                    }
+                }
+                let take = {
+                    let (st, p) = (st.clone(), p.clone());
+                    move || {
+                        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+                        match crate::pools::take_back_all(&db, &p)? {
+                            0 if !reset => Err(anyhow::anyhow!("none of its VMs belongs to anyone")),
+                            n => Ok(format!("Took back {}.", vms(n))),
+                        }
+                    }
+                };
+                if !reset {
+                    format!("{} Their files are still there. A new list that has a vm_number and a password for each person resets those VMs; the others must be reset before someone gets them.", take()?)
+                } else {
+                    // (first, so that nobody can start one meanwhile)
+                    let (st2, p2) = (st.clone(), crate::pools::Pool { vms: had, ..p.clone() });
+                    st.hv.in_background(
+                        &key,
+                        "resetting VMs",
+                        move |tell| {
+                            let said = take()?;
+                            let more = reset_pool(&st2, &p2, secret, tell).with_context(|| said.clone())?;
+                            Ok(format!("{said} {more}"))
                         },
                         move |r| act2.end(r),
                     )?;
