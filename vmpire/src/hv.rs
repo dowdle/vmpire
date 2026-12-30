@@ -20,7 +20,7 @@ pub struct Hypervisor {
     conn: Mutex<Option<Connect>>,
     jobs: Mutex<crate::moves::Jobs>,
     /// MAC addresses of deleted VMs, whose addresses may still be leased.
-    pub(crate) gone: Mutex<std::collections::HashSet<String>>,
+    pub(crate) gone: Mutex<crate::addresses::Gone>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -709,7 +709,7 @@ impl Hypervisor {
             let cards = crate::addresses::cards(&xml).unwrap_or_default();
             d.undefine_flags(flags).map_err(err)?;
             crate::addresses::forget(c, &cards);
-            self.gone.lock().unwrap_or_else(|p| p.into_inner()).extend(cards.into_iter().map(|x| x.0));
+            self.gone.lock().unwrap_or_else(|p| p.into_inner()).add(cards.into_iter().map(|x| x.0), crate::db::now());
             let mut report = DeleteReport::default();
             for f in files {
                 if delete_disks && ours(&f).is_some() {

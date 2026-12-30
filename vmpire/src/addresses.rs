@@ -9,6 +9,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use roxmltree::Document;
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
+use std::path::PathBuf;
 use virt::connect::Connect;
 use virt::network::Network;
 use virt::sys;
@@ -36,6 +37,56 @@ pub struct Lease {
     pub vm: Option<String>,
     /// It was a VM's that VMpire has deleted.
     pub gone: bool,
+}
+
+/// The MAC addresses of deleted VMs, by when they were deleted. In a file
+/// too, if there is one: a restart of VMpire, such as an upgrade between two
+/// classes, must not forget them.
+#[derive(Debug, Default)]
+pub struct Gone {
+    macs: HashMap<String, i64>,
+    file: Option<PathBuf>,
+}
+
+/// (seconds: longer than any address is likely to be kept)
+const GONE_FOR: i64 = 7 * 24 * 3600;
+
+impl Gone {
+    /// Reads the file, if it is there, and keeps it up to date from now on.
+    fn open(file: PathBuf, now: i64) -> Gone {
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        let line = |l: &str| {
+            let (mac, at) = l.split_once(' ')?;
+            Some((mac.to_string(), at.trim().parse().ok()?))
+        };
+        let macs = text.lines().filter_map(line).filter(|m: &(String, i64)| now - m.1 < GONE_FOR).collect();
+        Gone { macs, file: Some(file) }
+    }
+
+    pub(crate) fn add(&mut self, macs: impl Iterator<Item = String>, now: i64) {
+        self.macs.retain(|_, at| now - *at < GONE_FOR);
+        self.macs.extend(macs.map(|m| (m.to_ascii_lowercase(), now)));
+        self.save();
+    }
+
+    fn has(&self, mac: &str) -> bool {
+        self.macs.contains_key(mac)
+    }
+
+    fn remove(&mut self, mac: &str) {
+        self.macs.remove(mac);
+        self.save();
+    }
+
+    fn save(&self) {
+        let Some(file) = &self.file else { return };
+        let mut lines: Vec<_> = self.macs.iter().map(|(m, at)| format!("{m} {at}\n")).collect();
+        lines.sort();
+        let new = file.with_extension("new");
+        if let Err(e) = std::fs::write(&new, lines.concat()).and_then(|()| std::fs::rename(&new, file)) {
+            eprintln!("vmpired: warning: cannot write {}: {e}", file.display());
+        }
+    }
 }
 
 impl Subnet {
@@ -244,6 +295,11 @@ pub(crate) fn forget(c: &Connect, cards: &[(String, String)]) {
 }
 
 impl Hypervisor {
+    /// Keeps the MAC addresses of deleted VMs in this file, for after a restart.
+    pub fn keep_gone(&self, file: PathBuf) {
+        *self.gone.lock().unwrap_or_else(|p| p.into_inner()) = Gone::open(file, crate::db::now());
+    }
+
     /// A libvirt network's addresses, and who uses them now.
     pub fn subnet(&self, network: &str) -> Result<Subnet> {
         self.with(|c| self.look(c, network))
@@ -264,7 +320,7 @@ impl Hypervisor {
             vms.extend(cards(&xml)?.into_iter().map(|x| (x.0, name.clone())));
         }
         let gone = self.gone.lock().unwrap_or_else(|p| p.into_inner());
-        s.leased = leases.into_iter().map(|(mac, address, until)| Lease { vm: vms.get(&mac).cloned(), gone: gone.contains(&mac), mac, address, until }).collect();
+        s.leased = leases.into_iter().map(|(mac, address, until)| Lease { vm: vms.get(&mac).cloned(), gone: gone.has(&mac), mac, address, until }).collect();
         Ok(s)
     }
 
@@ -355,6 +411,23 @@ mod tests {
     const NET: &str = "<network><name>default</name><forward mode='nat'/><ip family='ipv6' address='fd00::1' prefix='64'><dhcp/></ip>\
         <ip address='192.168.122.1' netmask='255.255.255.0'><dhcp><range start='192.168.122.2' end='192.168.122.254'/>\
         <host mac='52:54:00:AA:00:01' ip='192.168.122.50'/></dhcp></ip></network>";
+
+    #[test]
+    fn deleted_vms_are_remembered() {
+        let dir = std::env::temp_dir().join(format!("vmpire-gone-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let open = |now| Gone::open(dir.join("deleted-macs"), now);
+        let mut g = open(100);
+        g.add(["52:54:00:AA:00:01".to_string(), "52:54:00:aa:00:02".to_string()].into_iter(), 100);
+        let mut g = open(200);
+        assert!(g.has("52:54:00:aa:00:01") && g.has("52:54:00:aa:00:02"));
+        g.remove("52:54:00:aa:00:01");
+        assert!(!open(200).has("52:54:00:aa:00:01") && open(200).has("52:54:00:aa:00:02"));
+        assert!(!open(100 + GONE_FOR).has("52:54:00:aa:00:02"));
+        std::fs::write(dir.join("deleted-macs"), "nonsense\nx y\n").unwrap();
+        assert!(open(200).macs.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn networks() {

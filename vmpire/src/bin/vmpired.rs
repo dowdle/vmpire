@@ -44,6 +44,7 @@ fn run() -> Result<()> {
         eprintln!("vmpired: no VMpire accounts yet; create one with: sudo vmpire-admin add NAME");
     }
     let hv = Arc::new(Hypervisor::new(&config.libvirt_uri));
+    hv.keep_gone(config.state_dir.join("deleted-macs"));
     match hv.list() {
         Ok(v) => eprintln!("vmpired: connected to {} ({} VMs)", config.libvirt_uri, v.len()),
         Err(e) => eprintln!("vmpired: warning: {e:#} (will keep trying)"),

@@ -240,3 +240,23 @@ document.addEventListener('htmx:afterSwap', (e) => {
   window.addEventListener('pageshow', all);
   all();
 })();
+
+// <button data-dialog="name"> opens <dialog id="name">; it closes with Escape,
+// a button with data-close, or once the answer to its form is shown.
+(() => {
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest && e.target.closest('[data-dialog], [data-close]');
+    if (!b) return;
+    if (b.dataset.dialog) {
+      const d = document.getElementById(b.dataset.dialog);
+      if (d) d.showModal();
+    } else {
+      b.closest('dialog').close();
+    }
+  });
+  document.addEventListener('htmx:afterSwap', (e) => {
+    const from = e.detail.requestConfig && e.detail.requestConfig.elt;
+    const d = from && from.closest && from.closest('dialog[open]');
+    if (d) d.close();
+  });
+})();

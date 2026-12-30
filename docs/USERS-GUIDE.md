@@ -593,7 +593,7 @@ Below them are tabs. Each shows one part of the page, and only those you
 may use are there. The page's address keeps the tab, so a link or bookmark
 opens it again. Changing tabs keeps what you have typed but not saved.
 
-- **Rename**, under the VM's name, gives a shut-off VM another one (for those
+- **Rename**, beside **Start**, gives a shut-off VM another name (for those
   who manage it). Access, notes, fixed addresses and history stay with it.
   Its disk files keep the old name, and a new VM may take that name. The
   host name inside the guest does not change: that is under **Guest
@@ -2213,7 +2213,7 @@ Good to know:
 - VMpire refuses an address that is not on the network, is another VM's, or
   is in use. The DHCP server keeps an address for up to an hour after its
   VM is shut off. VMs of a new pool take over those of VMs deleted
-  before it without waiting (unless vmpired was restarted in between).
+  before it without waiting.
 - It works on libvirt's own networks only. On a bridged network, the LAN's
   DHCP server gives out the addresses: reserve them there, by the card's
   MAC address.
@@ -2612,6 +2612,11 @@ running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
   storage location turned it into a full copy, which took more space and could
   no longer be reset to its template. A VM whose disk was moved that way with
   an earlier version stays a full copy.
+- **Fixed:** a new pool could not take over the fixed addresses of VMs deleted
+  within the last hour if VMpire had been restarted since, such as by an
+  upgrade.
+- **Rename** is a button beside **Start** on a VM's page. It is always there for
+  those who manage the VM, and says why it cannot be used.
 
 ### 0.8.0 (December 2026)
 

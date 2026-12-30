@@ -276,3 +276,5 @@ nav.tabs a[hidden], [data-tab][hidden] { display: none !important; }
 details.note { margin-top: 4px; font-size: .85em; }
 details.note summary { cursor: pointer; color: var(--muted); }
 details.note form { margin-top: 6px; min-width: 220px; }
+dialog.panel { margin: auto; width: 460px; max-width: calc(100vw - 32px); color: var(--ink); }
+dialog.panel::backdrop { background: rgb(29 34 48 / .45); }

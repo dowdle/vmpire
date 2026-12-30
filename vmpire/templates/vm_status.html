@@ -5,7 +5,9 @@
   {% if vm.state.is_active() %}<a class="btn primary" href="/vms/{{ vm.uuid }}/console" target="_blank" rel="noopener">Console</a>{% endif %}
   <span class="actions">
   {% for b in buttons %}<button class="btn{% if b.danger %} danger{% endif %}" hx-post="/vms/{{ vm.uuid }}/{{ b.slug }}?view=status" hx-target="#vm-status" hx-swap="outerHTML" hx-disabled-elt="this"{% if let Some(cf) = b.confirm %} hx-confirm="{{ cf }}"{% endif %}>{{ b.label }}</button>{% endfor %}
+  {% if manage %}<button class="btn" type="button" data-dialog="rename"{% if let Some(p) = pool %} disabled title="The pool {{ p }} names its VMs by their numbers"{% else if vm.state != VmState::ShutOff %} disabled title="Shut the VM down first"{% endif %}>Rename</button>{% endif %}
   </span>
+  {% if manage %}{% if let Some(p) = pool %}<small class="muted">Named by the pool {{ p }}</small>{% endif %}{% endif %}
 </div>
 <nav class="tabs" aria-label="Parts of this page"><a href="#overview">Overview</a><a href="#use">Use</a><a href="#hardware">Hardware</a><a href="#guest-settings">Guest settings</a><a href="#notes">Notes</a><a href="#access">Access</a><a href="#activity">Activity</a><a href="#manage">Template and delete</a></nav>
 {% if (can_template || manage) && vm.state.is_active() %}<section class="panel" data-tab="manage"><p class="muted">Shut the VM down first: then it can be {% if can_template %}made into a template{% if manage %}, or {% endif %}{% endif %}{% if manage %}deleted{% endif %} here.</p></section>{% endif %}

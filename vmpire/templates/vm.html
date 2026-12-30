@@ -3,12 +3,12 @@
 {% block content %}
   <p class="crumbs"><a href="/vms">Virtual machines</a> /</p>
   <h1 class="with-icon">{{ icon|safe }}{{ name }}</h1>
-  {% if may_rename %}<details class="note rename"><summary>Rename</summary>
-    <form class="inline" hx-post="/vms/{{ uuid }}/rename" hx-target="#vm-status" hx-swap="outerHTML" hx-disabled-elt="find button">
-      <label>New name <input name="new" value="{{ name }}" required maxlength="64" pattern="[A-Za-z0-9_][A-Za-z0-9._\-]*"></label>
-      <button class="btn small" type="submit">Rename</button>
-    </form>
-    <p class="muted">The VM must be shut off. Its disk files keep their names, and the host name inside the guest stays as it is: change that under Guest settings.</p></details>{% endif %}
+  {% if status.manage && status.pool.is_none() %}<dialog id="rename" class="panel"><h2>Rename {{ name }}</h2>
+    <form class="form" hx-post="/vms/{{ uuid }}/rename" hx-target="#vm-status" hx-swap="outerHTML" hx-disabled-elt="find button">
+      <label>New name <input name="new" value="{{ name }}" required maxlength="64" pattern="[A-Za-z0-9_][A-Za-z0-9._\-]*" autofocus></label>
+      <p class="muted">Its disk files keep their names, and the host name inside the guest stays as it is: change that under Guest settings.</p>
+      <div><button class="btn primary" type="submit">Rename</button> <button class="btn" type="button" data-close>Cancel</button></div>
+    </form></dialog>{% endif %}
   {{ status|safe }}
   {{ notes|safe }}
   <section class="panel" id="vm-usage" data-tab="use" hx-get="/vms/{{ uuid }}/usage" hx-trigger="load, every 5s" hx-swap="outerHTML"><h2>Use</h2><p class="muted">Looking…</p></section>

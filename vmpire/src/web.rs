@@ -1107,6 +1107,8 @@ struct VmStatus {
     buttons: Vec<Button>,
     error: Option<String>,
     manage: bool,
+    /// The pool it belongs to, which gives it its name.
+    pool: Option<String>,
     /// May turn the VM into a template.
     can_template: bool,
     storages: Vec<(String, String)>,
@@ -1135,8 +1137,6 @@ struct VmPage {
     access: Option<VmAccess>,
     notes: NotesPanel,
     icon: String,
-    /// It can be given another name here.
-    may_rename: bool,
 }
 
 #[derive(Template)]
@@ -1256,6 +1256,10 @@ struct VmHw {
 async fn status(st: &S, user: &User, role: Role, uuid: String, error: Option<String>) -> Result<VmStatus, Response> {
     let hv = st.hv.clone();
     let can_template = may_template(user, role);
+    let pool = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::pools::of_vm(&db, &uuid).ok().flatten().map(|p| p.0)
+    };
     let r = blocking(move || {
         let vm = hv.get(&uuid)?;
         let os = if can_template && !vm.state.is_active() { hv.os_kind(&uuid)? } else { String::new() };
@@ -1267,6 +1271,7 @@ async fn status(st: &S, user: &User, role: Role, uuid: String, error: Option<Str
             vm,
             error,
             manage: role.manages(),
+            pool,
             can_template,
             storages: if can_template { location_choices(st, user) } else { vec![] },
             windows: os.starts_with("windows"),
@@ -1368,11 +1373,7 @@ async fn vm_page(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) -
     };
     let notes = vm_notes_panel(&st, role, &hw.d.summary.uuid, None, None, None);
     let icon = distro_img(&vm_distro(&st, &hw.d), "big");
-    let may_rename = role.manages() && {
-        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
-        crate::pools::of_vm(&db, &hw.d.summary.uuid).is_ok_and(|p| p.is_none())
-    };
-    render(VmPage { may_rename, c: chrome(&st, s, "vms").await, name: hw.d.summary.name.clone(), uuid: hw.d.summary.uuid.clone(), status, hw, access, notes, icon })
+    render(VmPage { c: chrome(&st, s, "vms").await, name: hw.d.summary.name.clone(), uuid: hw.d.summary.uuid.clone(), status, hw, access, notes, icon })
 }
 
 fn vm_notes_panel(st: &S, role: Role, uuid: &str, mine: Option<String>, notice: Option<String>, error: Option<String>) -> NotesPanel {

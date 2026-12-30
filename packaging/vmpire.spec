@@ -4,7 +4,7 @@
 
 Name:           vmpire
 Version:        0.8.1
-Release:        0.1.test%{?dist}
+Release:        0.2.test%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
 License:        GPL-3.0-or-later AND 0BSD
@@ -152,6 +152,12 @@ fi
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
+* Wed Dec 30 2026 VMpire developers - 0.8.1-0.2.test
+- A new pool can take over the fixed addresses of VMs deleted shortly before
+  it, also when VMpire was restarted in between.
+- Rename is a button beside Start on a VM's page, and says why it cannot be
+  used while the VM runs or belongs to a pool.
+
 * Wed Dec 30 2026 VMpire developers - 0.8.1-0.1.test
 - Moving the disk of a shut-off VM that was made from a template no longer
   makes it a full copy: it still takes little space, and the VM can still be
