@@ -3379,6 +3379,9 @@ those who do not use it; pools shared by a group stay as they are.
       quickly guessed from a hash. After a reset they are given again:
       typed, or from the same file for several VMs at once. The guide
       advises changing them at the first login.
+    - **A user of their own:** a list can also make a user with the person's
+      name in their VM, who may use `sudo` or not, instead of giving them
+      root or as well. A reset removes that user.
     - They do not open VMpire's own pages. New accounts have no password
       for those, or a random one that is shown once.
 

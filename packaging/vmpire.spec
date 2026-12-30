@@ -4,7 +4,7 @@
 
 Name:           vmpire
 Version:        0.8.0
-Release:        0.14.test%{?dist}
+Release:        1%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
 License:        GPL-3.0-or-later AND 0BSD
@@ -152,52 +152,27 @@ fi
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
-* Wed Dec 30 2026 VMpire developers - 0.8.0-0.14.test
-- The Users page and a pool's list of VMs can be filtered, by user name, full
-  name, group or VM; both lists show people's full names.
-- People from a list: the page says that each line is one person with one VM,
-  and why more VMs are needed.
-
-* Wed Dec 30 2026 VMpire developers - 0.8.0-0.13.test
-- The list of VMs puts the VMs of a pool together in one row that opens and
-  closes, with how many are in which state, and can be filtered by name.
-
-* Wed Dec 30 2026 VMpire developers - 0.8.0-0.12.test
-- Moving a template or a disk: the choices leave out where it is now.
-- The lists of VMs show every VM's distribution, not only of those whose page
-  was opened, and a pool's page shows it too.
-
-* Wed Dec 30 2026 VMpire developers - 0.8.0-0.11.test
-- VMs and templates can be renamed. New VMs and templates can take a name
-  whose files belong to one that was renamed.
-- The Templates page always shows Delete, and what uses the template.
-
-* Wed Dec 30 2026 VMpire developers - 0.8.0-0.10.test
-- People from a list can get a user of their own in their VM (user_password),
-  who may use sudo or not, instead of root's password or as well. The page
-  explains the two kinds of list, and there is a sample of each.
-- A list is refused in the preview when the template has cloud-init and the
-  pool names no user for it.
-
-* Wed Dec 30 2026 VMpire developers - 0.8.0-0.9.test
-- CPUs and memory can be set for all VMs of a pool at once, and when making it.
-- People from a list: the VM number is optional and no longer in the sample,
-  VMs taken back are given out again, and the passwords are for root unless
-  the pool's guest settings name another user. The button is always shown.
-
 * Wed Dec 30 2026 VMpire developers - 0.8.0-1
 - Pools can give each VM to one person, also from a list (CSV) that makes
-  the accounts and puts a starting password into each VM; a sample list is
+  the accounts and puts starting passwords into the VMs: for root, for a user
+  of their own (who may use sudo or not), or both. Samples of both kinds are
   with the docs. Take back all ends it for everyone at once.
 - VMs and pools can have fixed addresses on libvirt's own networks.
+- CPUs and memory can be set for all VMs of a pool at once.
 - Accounts can log in with the password they have on the host, such as
   Active Directory's (host_logins in vmpire.conf; off by default).
+- The list of VMs puts those of a pool together in one row that opens and
+  closes. It, the Users page and a pool's list of VMs can be filtered.
+- VMs and templates can be renamed. The Templates page says what uses a
+  template, and so why it cannot be deleted yet.
 - The long pages are split into tabs.
 - Disks of shut-off VMs can be compacted, and exported as qcow2, VMDK or
   VHDX to download. Growing a disk can grow a Linux guest's last partition
   and its file system too, or keep the guest from growing them by itself.
 - Templates can be moved to another storage location while VMs are linked to
   them, if those are shut off.
+- The lists of VMs show every VM's distribution, not only of those whose page
+  was opened.
 - The list of cloud images says which have cloud-init, and has two that do
   not: Debian's nocloud image and Fedora Server's. It has Debian's generic
   image instead of genericcloud, whose kernel lacks what desktops need.
