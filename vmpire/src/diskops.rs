@@ -83,12 +83,45 @@ impl Hypervisor {
         let doing = what.clone();
         let work = move |tell: &dyn Fn(&str, u64)| {
             tell(&doing, 50);
-            Ok(match helper.ask(&Request::GrowPartition { vm, disk: disk.clone() }, |_| {}) {
+            let grown = helper.ask(&Request::GrowPartition { vm: vm.clone(), disk: disk.clone() }, |_| {});
+            // (as it was before a disk was grown without its partition; if this
+            // fails, the guest just goes on not doing it)
+            let _ = helper.ask(&Request::SelfGrow { vm, on: true }, |_| {});
+            Ok(match grown {
                 Ok(grown) => format!("{disk} is now {gib} GiB, and so grew {grown}."),
                 Err(e) => format!("{disk} is now {gib} GiB, but nothing inside it was grown: {e:#}. Grow the partition and file system inside the VM to use it."),
             })
         };
         self.in_background(uuid, &what, work, done)?;
         Ok(format!("{target} is now {gib} GiB. Started {what}."))
+    }
+
+    /// Makes a shut-off VM's disk larger and nothing in it, now or later:
+    /// many guests make the file system fill the disk at the next start
+    /// (cloud-init, growroot), so that is switched off in the guest first.
+    pub fn grow_disk_only(self: &Arc<Self>, helper: &Helper, uuid: &str, target: &str, gib: u64, done: impl FnOnce(&Result<String, String>) + Send + 'static) -> Result<String> {
+        self.ready(helper, uuid, target)?;
+        let least = self.details(uuid)?.disks.into_iter().find(|k| k.target == target).ok_or_else(|| anyhow!("no disk {target}"))?.grow_min();
+        if gib < least {
+            bail!("disks can only grow: {target} can be {least} GiB or more");
+        }
+        let cloud = self.uses_cloud_init(uuid)?;
+        let (hv, helper, vm, disk) = (self.clone(), helper.clone(), uuid.to_string(), target.to_string());
+        let what = format!("growing {target}");
+        let doing = what.clone();
+        let work = move |tell: &dyn Fn(&str, u64)| {
+            tell(&doing, 50);
+            let left = match helper.ask(&Request::SelfGrow { vm: vm.clone(), on: false }, |_| {}) {
+                Ok(t) if t == "off" => "Its partitions and file systems stay as they are: the guest was told not to grow them when it starts.",
+                Ok(_) => "Its partitions and file systems stay as they are.",
+                // (better not at all than against what was asked)
+                Err(e) if cloud => return Err(e.context(format!("{disk} was not grown, as the guest could not be told to leave its file system alone"))),
+                Err(_) => "VMpire changed nothing inside it, but could not look whether the guest grows its file system by itself.",
+            };
+            hv.edit_now(&vm, Edit::GrowDisk { target: disk.clone(), gib })?;
+            Ok(format!("{disk} is now {gib} GiB. {left}"))
+        };
+        self.in_background(uuid, &what, work, done)?;
+        Ok(format!("Started {what}."))
     }
 }

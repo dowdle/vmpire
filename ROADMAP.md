@@ -373,6 +373,8 @@ What until now is done by hand on the host with `virt-sysprep`,
      and its file system (ext4, XFS, Btrfs, and LVM on it) in Linux
      guests. Where the layout does not allow it, such as a partition
      in the way, VMpire says so and changes only the disk.
+     Without it the guest is left alone; cloud-init, which would fill the
+     disk at the next start, is told not to.
    - **Export** (done) a disk as qcow2, VMDK or VHDX, to download, for those
      who manage the VM. (Importing one is part 4.)
      Export of a linked clone's disk includes what it shares with its template.

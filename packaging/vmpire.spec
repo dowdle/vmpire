@@ -4,7 +4,7 @@
 
 Name:           vmpire
 Version:        0.8.0
-Release:        0.5.test%{?dist}
+Release:        0.6.test%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
 License:        GPL-3.0-or-later AND 0BSD
@@ -148,6 +148,10 @@ fi
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
+* Tue Dec 29 2026 VMpire developers - 0.8.0-0.6.test
+- Growing a shut-off VM's disk without its partition also keeps cloud-init
+  in the guest from growing the file system at the next start.
+
 * Sat Dec 26 2026 VMpire developers - 0.8.0-0.5.test
 - Templates can be moved to another storage location while VMs are linked to
   them, if those are shut off.

@@ -1439,7 +1439,7 @@ async fn vm_edit(
         "customize-forget" => "Forget guest settings",
         _ => "Change VM",
     };
-    let later = matches!(op.as_str(), "disk-move" | "disk-compact" | "disk-export") || (op == "disk-grow" && f.get("inside").is_some_and(|v| v == "yes"));
+    let later = matches!(op.as_str(), "disk-move" | "disk-compact" | "disk-export") || (op == "disk-grow" && f.contains_key("choice"));
     let act = Act::on_vm(&st, &s, "vm", what, &uuid).await;
     let act2 = act.clone();
     let hv = st.hv.clone();
@@ -1465,7 +1465,9 @@ async fn vm_edit(
                 return hv.export_disk(&st2.helper, st2.exports.clone(), &st2.isos_dir, &u, &get("target"), format, move |r| act2.end(r));
             }
             "export-remove" => return Ok(if st2.exports.remove(&u) { "Removed the exported file." } else { "The exported file is gone already." }.into()),
-            "disk-grow" if later => return hv.grow_disk_and_partition(&st2.helper, &u, &get("target"), num("gib")?, move |r| act2.end(r)),
+            // (the page offers the choice while the VM is shut off)
+            "disk-grow" if later && get("inside") == "yes" => return hv.grow_disk_and_partition(&st2.helper, &u, &get("target"), num("gib")?, move |r| act2.end(r)),
+            "disk-grow" if later => return hv.grow_disk_only(&st2.helper, &u, &get("target"), num("gib")?, move |r| act2.end(r)),
             "disk-grow" => Edit::GrowDisk { target: get("target"), gib: num("gib")? },
             "disk-remove" => Edit::RemoveDisk { target: get("target"), delete_image: true },
             "cd" => {

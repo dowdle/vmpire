@@ -33,6 +33,39 @@ datasource_list: [ NoCloud, None ]
 preserve_hostname: true
 ";
 
+/// In a guest that is not to grow its file system by itself. cloud-init does
+/// that at every start, so growing just the disk needs this.
+pub const NO_GROW_FILE: &str = "/etc/cloud/cloud.cfg.d/91-vmpire-no-grow.cfg";
+
+/// Run in the guest's system: nothing in it grows the root partition or its
+/// file system. Debian's and others' images also do that before cloud-init
+/// starts, with cloud-utils' "growroot", which has a switch of its own.
+pub const NO_GROW: &str = "\
+#!/bin/sh
+set -e
+umask 022
+if [ -d /etc/cloud/cloud.cfg.d ]; then cat > /etc/cloud/cloud.cfg.d/91-vmpire-no-grow.cfg << 'END'
+# Written by VMpire when this VM's disk was grown without its partition:
+# cloud-init leaves the partition and the file system as they are. VMpire
+# removes this file, and /etc/growroot-disabled, when the disk is next grown
+# with its partition; without them the partition and file system are made to
+# fill the disk at the next start.
+growpart:
+  mode: \"off\"
+resize_rootfs: false
+END
+fi
+[ -e /etc/growroot-disabled ] || echo 'Written by VMpire; see /etc/cloud/cloud.cfg.d/91-vmpire-no-grow.cfg' > /etc/growroot-disabled
+";
+
+/// The opposite: takes away what NO_GROW wrote (not what others did).
+pub const GROW_AGAIN: &str = "\
+#!/bin/sh
+rm -f /etc/cloud/cloud.cfg.d/91-vmpire-no-grow.cfg
+if grep -qs '^Written by VMpire' /etc/growroot-disabled; then rm -f /etc/growroot-disabled; fi
+exit 0
+";
+
 /// Where user-data's script is put in the guest; cloud-init runs it.
 const SCRIPT: &str = "/var/lib/vmpire/script";
 
@@ -144,6 +177,28 @@ mod tests {
         assert!(h.starts_with("$6$"));
         assert!(sha_crypt::sha512_check("cloud test 1", &h).is_ok());
         assert_ne!(h, hash("cloud test 1").unwrap(), "a new salt each time");
+    }
+
+    #[test]
+    fn not_growing() {
+        assert!(NO_GROW.contains(NO_GROW_FILE) && GROW_AGAIN.contains(NO_GROW_FILE));
+        // run for real, in a folder that stands for the guest
+        let dir = std::env::temp_dir().join(format!("vmpire-grow-{}", std::process::id()));
+        let etc = dir.join("etc");
+        std::fs::create_dir_all(etc.join("cloud/cloud.cfg.d")).unwrap();
+        let run = |t: &str| assert!(std::process::Command::new("sh").arg("-c").arg(t.replace("/etc/", &format!("{}/", etc.display()))).status().unwrap().success());
+        let (cfg, own) = (etc.join("cloud/cloud.cfg.d/91-vmpire-no-grow.cfg"), etc.join("growroot-disabled"));
+        run(NO_GROW);
+        assert!(std::fs::read_to_string(&cfg).unwrap().ends_with("growpart:\n  mode: \"off\"\nresize_rootfs: false\n") && own.exists());
+        run(NO_GROW);
+        run(GROW_AGAIN);
+        assert!(!cfg.exists() && !own.exists());
+        // (somebody else's stays)
+        std::fs::write(&own, "").unwrap();
+        run(NO_GROW);
+        run(GROW_AGAIN);
+        assert!(!cfg.exists() && own.exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

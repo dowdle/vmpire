@@ -592,11 +592,16 @@ opens it again. Changing tabs keeps what you have typed but not saved.
   (autostart), and how it shares memory
   ([section 5.16](#516-sharing-memory-between-vms)).
 - **Disks and CD:** each disk's file, size and space used. **Grow to**
-  makes a disk bigger. While the VM is shut off, **partition too** also
-  grows the last partition of a Linux guest and its file system (ext4,
+  makes a disk bigger. While the VM is shut off, **partition and file
+  system too** also grows the last partition of a Linux guest and its file system (ext4,
   XFS or Btrfs, also on LVM) to fill it; where something is in the way,
   such as swap space after it, only the disk grows and VMpire says why.
-  Without it, grow the partition inside the guest afterwards.
+  Without it, everything on the disk stays as it is, and you can grow or
+  add partitions inside the guest when you like. In a guest with
+  cloud-init, which would fill the disk at the next start, VMpire switches
+  that off first ([section 6.7](#67-cloud-init-explained)). While the VM
+  runs there is no such choice: shut it down first if cloud-init must not
+  grow the file system.
   **Compact**, while the VM is shut off, gives space the guest has freed
   on a disk back to the host. Most guests do that by themselves (TRIM),
   so it is for those that do not. Have a backup of anything important
@@ -1582,7 +1587,11 @@ new VM (cloud-init calls it a new *instance*), it reads settings from a
   `sudo`;
 - it grows the disk's partition and file system to fill the disk, however
   large the VM's disk is (this it does at every start, so a disk made
-  larger later with **Grow to** is used after the next start too);
+  larger later with **Grow to** is used after the next start too, unless
+  you grew it without **partition and file system too**: VMpire then
+  switches this off, with the files
+  `/etc/cloud/cloud.cfg.d/91-vmpire-no-grow.cfg` and
+  `/etc/growroot-disabled` in the guest, until you grow a disk with it);
 - it makes new SSH host keys, so that no two VMs share them;
 - it configures the network (DHCP on the first network card);
 - it installs packages and runs commands.
@@ -3087,6 +3096,8 @@ What until now is done by hand on the host with `virt-sysprep`,
       and its file system (ext4, XFS, Btrfs, and LVM on it) in Linux
       guests. Where the layout does not allow it, such as a partition
       in the way, VMpire says so and changes only the disk.
+      Without it the guest is left alone; cloud-init, which would fill the
+      disk at the next start, is told not to.
     - **Export** (done) a disk as qcow2, VMDK or VHDX, to download, for those
       who manage the VM. (Importing one is part 4.)
       Export of a linked clone's disk includes what it shares with its template.

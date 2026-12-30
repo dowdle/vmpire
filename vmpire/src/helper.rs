@@ -124,6 +124,10 @@ pub enum Request {
     /// Makes the last partition of a shut-off VM's disk, and its file
     /// system, fill the disk. The answer says what grew.
     GrowPartition { vm: String, disk: String },
+    /// Whether cloud-init in a shut-off VM's guest makes the partition and
+    /// file system fill the disk at every start. The answer is "none" for a
+    /// guest without cloud-init.
+    SelfGrow { vm: String, on: bool },
     /// Converts a shut-off VM's disk into the empty file made for it, in
     /// this folder in the ISO folder. Tells how far it is, as "12%".
     Export { vm: String, disk: String, into: String, format: Format },
@@ -140,6 +144,7 @@ impl Request {
             Request::Customize { vm, settings, first, .. } => format!("customize the VM {vm}{}: {}", if *first { " (first start)" } else { "" }, settings.label()),
             Request::Compact { vm, disk } => format!("compact {disk} of the VM {vm}"),
             Request::GrowPartition { vm, disk } => format!("grow the last partition on {disk} of the VM {vm}"),
+            Request::SelfGrow { vm, on } => format!("switch growing by cloud-init {} in the VM {vm}", if *on { "on" } else { "off" }),
             Request::Export { vm, disk, into, format } => format!("export {disk} of the VM {vm} as {} into {into}", format.label()),
             Request::Repoint { from, to } => format!("point the disks on {from:?} to its copy {to:?}"),
             Request::Inspect { staged } => format!("look at the image {staged}"),
@@ -328,6 +333,7 @@ impl Service {
             Request::Customize { vm, settings, password, first } => self.customize(vm, settings, password.as_ref(), *first, step),
             Request::Compact { vm, disk } => self.compact(vm, disk, step),
             Request::GrowPartition { vm, disk } => self.grow_partition(vm, disk, step),
+            Request::SelfGrow { vm, on } => self.self_grow(vm, *on, step),
             Request::Export { vm, disk, into, format } => self.export(vm, disk, into, *format, step),
             Request::Repoint { from, to } => self.repoint(from, to, step),
             Request::Inspect { staged } => self.inspect(staged).and_then(|i| Ok(serde_json::to_string(&i)?)),
@@ -351,6 +357,8 @@ impl Service {
         c.args(["--no-selinux-relabel", "--format", "qcow2"]);
         disks(&mut c);
         c.args(["--run-command", NEW_SSH_KEYS]);
+        // (VMs made from it may get larger disks, to be filled)
+        c.arg("--run").arg(work.file("grow-again", cloudinit::GROW_AGAIN)?);
         work.run(c, step)?;
         step("clearing its identity");
         let mut c = work.tool(SYSPREP);
@@ -404,6 +412,8 @@ impl Service {
             put(&mut c, "meta-data", &cloudinit::meta_data(vm, s.hostname.as_deref()), &format!("{}/meta-data", cloudinit::SEED), "0644")?;
         }
         if seed {
+            // (a new system fills its disk, whatever its template did)
+            c.arg("--run").arg(work.file("grow-again", cloudinit::GROW_AGAIN)?);
             let hash = password.map(|p| cloudinit::hash(&p.0)).transpose()?;
             put(&mut c, "user-data", &cloudinit::user_data(s, hash.as_deref()), &format!("{}/user-data", cloudinit::SEED), "0600")?;
             c.arg("--run").arg(work.file("finish", &customize::finish(&Settings { hostname: s.hostname.clone(), ..Default::default() }))?);
@@ -485,6 +495,41 @@ impl Service {
         step("growing the partition");
         work.run_for(LONG_LIMIT, fish("--rw", &plan.steps), step)?;
         Ok(plan.what)
+    }
+
+    fn self_grow(&self, vm: &str, on: bool, step: &dyn Fn(&str)) -> Result<String> {
+        let i = self.vm_images(vm, true)?;
+        if i.snapshots {
+            bail!("the VM has snapshots; delete them first");
+        }
+        let work = Work::new(self.tools)?;
+        let _lent = i.paths.iter().map(|p| Lent::new(p, self.tools)).collect::<Result<Vec<_>>>()?;
+        step("looking at the guest");
+        let mut c = work.command(GUESTFISH);
+        c.args(["--ro", "--format=qcow2"]);
+        for p in &i.paths {
+            c.arg("-a").arg(p);
+        }
+        c.args(["-i", "--", "is-dir", "/etc/cloud/cloud.cfg.d", ":", "is-file", cloudinit::NO_GROW_FILE]);
+        let said = work.capture(c)?;
+        let mut said = said.lines().map(|l| l.trim() == "true");
+        let (has, off) = (said.next().unwrap_or(false), said.next().unwrap_or(false));
+        if !has {
+            return Ok("none".into());
+        }
+        if off != on {
+            return Ok(if on { "on" } else { "off" }.into());
+        }
+        step("setting up the guest");
+        let mut c = work.tool(CUSTOMIZE);
+        c.args(["--no-logfile", "--format", "qcow2"]);
+        for p in &i.paths {
+            c.arg("-a").arg(p);
+        }
+        c.arg("--run").arg(work.file("grow", if on { cloudinit::GROW_AGAIN } else { cloudinit::NO_GROW })?);
+        c.arg("--run").arg(work.file("finish", &customize::finish(&Settings::default()))?);
+        work.run(c, step)?;
+        Ok(if on { "on" } else { "off" }.into())
     }
 
     fn export(&self, vm: &str, disk: &str, into: &str, format: Format, step: &dyn Fn(&str)) -> Result<String> {

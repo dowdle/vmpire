@@ -92,6 +92,11 @@ fn next_target(doc: &Document, bus: &str) -> Result<String> {
 impl Hypervisor {
     pub fn edit(&self, uuid: &str, edit: Edit) -> Result<String> {
         self.not_busy(uuid)?;
+        self.edit_now(uuid, edit)
+    }
+
+    /// The same as part of a job the VM is busy with.
+    pub(crate) fn edit_now(&self, uuid: &str, edit: Edit) -> Result<String> {
         self.with(|c| {
             let d = c.lookup_domain_by_uuid_string(uuid).map_err(|_| anyhow!("no such VM"))?;
             let running = summary(&d)?.state.is_active();
@@ -219,9 +224,9 @@ impl Hypervisor {
                     }
                     // (cloud-init grows the first disk's at every start)
                     let inside = if crate::images::uses_cloud_init(&xml) && target.ends_with('a') {
-                        if running { "The guest's file system grows to fill it at its next start (cloud-init)." } else { "The guest's file system grows to fill it when it starts (cloud-init)." }
+                        if running { "The guest's file system grows to fill it at its next start (cloud-init), unless that was switched off by growing a disk without its partition." } else { "The guest's file system grows to fill it when it starts (cloud-init)." }
                     } else {
-                        "Grow the partition and file system inside the VM to use it."
+                        "If the guest does not grow its partition and file system at its next start, grow them inside the VM to use it."
                     };
                     Ok(format!("{target} is now {gib} GiB. {inside}"))
                 }

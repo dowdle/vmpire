@@ -85,7 +85,7 @@
               <input type="hidden" name="target" value="{{ k.target }}">
               <input name="gib" type="number" min="{{ k.grow_min() }}" value="{{ k.grow_min() }}" aria-label="New size in GiB" class="num">
               <button class="btn small" type="submit">Grow to GiB</button>
-              {% if off && no_helper.is_none() && guest.is_some() %}<label class="check" title="Linux guests: also grows the disk's last partition and its file system"><input type="checkbox" name="inside" value="yes" checked> partition too</label>{% endif %}
+              {% if off && no_helper.is_none() && guest.is_some() %}<input type="hidden" name="choice" value="yes"><label class="check" title="Also grows the disk's last partition and its file system. Without it they stay as they are, also in guests with cloud-init, which would grow them at the next start."><input type="checkbox" name="inside" value="yes" checked> partition and file system too</label>{% endif %}
             </form>
             {% if off && no_helper.is_none() %}<button class="btn small" hx-post="/vms/{{ u }}/hw/disk-compact" hx-vals='{"target": "{{ k.target }}"}' hx-target="#vm-hw" hx-swap="outerHTML" hx-disabled-elt="this" hx-confirm="Compact {{ k.target }}? Space its guest has freed goes back to the host. Have a backup of anything important first.">Compact</button>{% endif %}
             {% if off %}<button class="btn small danger" hx-post="/vms/{{ u }}/hw/disk-remove" hx-vals='{"target": "{{ k.target }}"}' hx-target="#vm-hw" hx-swap="outerHTML" hx-confirm="Remove {{ k.target }} from this VM? Its image file is deleted too if it is in VMpire's storage.">Remove</button>{% endif %}
