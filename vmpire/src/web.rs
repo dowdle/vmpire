@@ -121,6 +121,8 @@ pub fn router(state: S) -> Router {
         .route("/storage", get(storage_page))
         .route("/storage/{op}", post(storage_op))
         .route("/templates/move", post(template_move))
+        .route("/templates/note", post(template_note))
+        .route("/templates/cloud-init", get(about_cloud_init))
         .route("/templates/list", get(template_list_part))
         .route("/templates/import/cancel", post(template_import_cancel))
         .route("/templates/import/images", post(cloud_images_check))
@@ -1699,6 +1701,17 @@ struct GuestFields {
     pool: bool,
     /// The password is asked for later, not here.
     ask: bool,
+    /// Whether the template has cloud-init; None: it is chosen in the form
+    /// (app.js then shows what is for that one).
+    cloud: Option<bool>,
+}
+
+/// A template to choose in a form.
+struct TemplateChoice {
+    name: String,
+    label: String,
+    cloud: bool,
+    note: String,
 }
 
 impl GuestFields {
@@ -1832,7 +1845,7 @@ struct FromTemplateForm {
     name: String,
     template: String,
     start: bool,
-    templates: Vec<(String, String)>,
+    templates: Vec<TemplateChoice>,
     storage: String,
     storages: Vec<(String, String)>,
     disk_gib: String,
@@ -1882,8 +1895,9 @@ async fn from_template_form(st: &S, user: &User, i: FromTemplateInput, error: Op
     let templates = infos
         .iter()
         .map(|i| {
-            let cloud = if i.t.cloud_init() { ", cloud image" } else { "" };
-            (i.t.name.clone(), format!("{} ({}, {} CPUs, {}, {}{cloud})", i.t.name, i.t.os_label(), i.vcpus, i.memory(), i.disk_summary()))
+            let cloud = i.t.cloud_init();
+            let label = format!("{} ({}, {} CPUs, {}, {}{})", i.t.name, i.t.os_label(), i.vcpus, i.memory(), i.disk_summary(), if cloud { ", cloud-init" } else { "" });
+            TemplateChoice { name: i.t.name.clone(), label, cloud, note: i.t.note().into() }
         })
         .collect();
     let storages = location_choices(st, user);
@@ -2990,6 +3004,47 @@ async fn template_move(State(st): State<S>, Auth(s): Auth, Form(f): Form<Templat
     render(template_list(&st, s.user, None, error).await)
 }
 
+#[derive(Deserialize)]
+struct TemplateNoteForm {
+    name: String,
+    note: String,
+}
+
+/// What to know about a template, by those who may delete it.
+async fn template_note(State(st): State<S>, Auth(s): Auth, Form(f): Form<TemplateNoteForm>) -> Response {
+    if !s.user.may_create() {
+        return denied();
+    }
+    let act = Act::new(&st, &s, "template", "Change note", &f.name);
+    let r = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::templates::get(&db, &f.name).and_then(|t| {
+            if !t.deletable_by(&s.user) {
+                anyhow::bail!("only administrators and the template's maker change its note");
+            }
+            crate::templates::set_note(&db, &t.name, &f.note)
+        })
+    };
+    let r = r.map(|_| format!("Saved the note about {}.", f.name)).map_err(|e| format!("{e:#}"));
+    act.end(&r);
+    let (notice, error) = match r {
+        Ok(m) => (Some(m), None),
+        Err(e) => (None, Some(e)),
+    };
+    render(template_list(&st, s.user, notice, error).await)
+}
+
+#[derive(Template)]
+#[template(path = "about_cloud_init.html")]
+struct AboutCloudInit {
+    c: Chrome,
+}
+
+/// Any user may read it: guest settings of their VMs speak of it too.
+async fn about_cloud_init(State(st): State<S>, Auth(s): Auth) -> Response {
+    render(AboutCloudInit { c: chrome(&st, s, "templates").await })
+}
+
 async fn template_delete(State(st): State<S>, Auth(s): Auth, Form(f): Form<TemplateForm>) -> Response {
     if !s.user.may_create() {
         return denied();
@@ -3055,7 +3110,7 @@ struct PoolSummary {
 #[template(path = "pool_list.html")]
 struct PoolList {
     pools: Vec<PoolSummary>,
-    templates: Vec<String>,
+    templates: Vec<TemplateChoice>,
     storages: Vec<(String, String)>,
     /// For a new pool's guests.
     guest: GuestFields,
@@ -3274,7 +3329,7 @@ fn rows_of(hv: &Hypervisor, p: &crate::pools::Pool, places: &[crate::pools::Plac
 async fn pool_list(st: &S, notice: Option<String>, error: Option<String>) -> PoolList {
     let (pools, templates, error) = {
         let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
-        let t = crate::templates::list(&db).unwrap_or_default().into_iter().map(|t| t.name).collect();
+        let t = crate::templates::list(&db).unwrap_or_default().into_iter().map(|t| TemplateChoice { cloud: t.cloud_init(), note: t.note().into(), label: String::new(), name: t.name }).collect();
         match crate::pools::list(&db) {
             Ok(p) => {
                 let p: Vec<_> = p.into_iter().map(|p| { 
@@ -3599,7 +3654,8 @@ async fn pool_body(st: &S, user: &User, name: &str, mut notice: Option<String>, 
     };
     let give_back = set.0.or(first.map(|f| f.0)).unwrap_or(true);
     let never_share = set.1.or(first.map(|f| f.1)).unwrap_or(false);
-    let guest = GuestFields { pool: true, ask: true, ..GuestFields::new(&settings.clone().unwrap_or_default(), user) };
+    let cloud = crate::templates::get(&st.db.lock().unwrap_or_else(|p| p.into_inner()), &pool.template).ok().map(|t| t.cloud_init());
+    let guest = GuestFields { pool: true, ask: true, cloud, ..GuestFields::new(&settings.clone().unwrap_or_default(), user) };
     Ok(PoolBody { no_cd, cd_running, give_back, never_share, settings, guest, no_helper: st.helper.missing(), job: st.hv.job(&key), others, pool, rows, list, users, groups, people, all_groups, roles: Role::ALL, notice, error })
 }
 

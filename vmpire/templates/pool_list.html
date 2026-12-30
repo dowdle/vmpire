@@ -21,7 +21,7 @@
   <form class="form" hx-post="/pools/new" data-then="#pools" hx-target="#pool-list" hx-disabled-elt="find button">
     <div class="row3">
       <label>Name <input name="name" required maxlength="60" pattern="[A-Za-z0-9_][A-Za-z0-9._\-]*"><small>VMs are named NAME-01, NAME-02, … from the first number on.</small></label>
-      <label>Template <select name="template">{% for t in templates %}<option>{{ t }}</option>{% endfor %}</select></label>
+      <label>Template <select name="template">{% for t in templates %}<option value="{{ t.name }}" data-cloud="{{ t.cloud }}" data-note="{{ t.note }}">{{ t.name }}</option>{% endfor %}</select><small data-template-note></small></label>
       <label>VMs <input name="count" type="number" min="1" max="200" value="5" required></label>
     </div>
     <div class="row2">
@@ -33,6 +33,7 @@
     {% if let Some(why) = no_helper %}<small class="muted">To set the guests' host names, passwords, SSH keys and more here: {{ why }}.</small>
     {% else %}<fieldset class="guest">
     <label class="check"><input type="checkbox" name="customize" value="yes"> Set up the guests before their first start (Linux): each its own name as host name, and the settings below</label>
+    <small class="muted" data-for="cloud">Required for a template with cloud-init, which has nobody to log in as yet: give a user, with a password or an SSH key. <a href="/templates/cloud-init" target="_blank">About cloud-init</a></small>
     <div class="more">{{ guest|safe }}</div>
   </fieldset>
     {% endif %}

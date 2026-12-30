@@ -4,15 +4,15 @@
   {% else %}<p class="muted">The newest x86_64 cloud image of each distribution, and the images some of them make <strong>without cloud-init</strong>. Download the image (and, to check it, its checksum file), then upload it under <strong>Import</strong>. Only administrators can have VMpire download an image itself.</p>{% endif %}
   {% if let Some(n) = notice %}<div class="notice ok">{{ n }}</div>{% endif %}
   {% if let Some(e) = error %}<div class="notice error">{{ e }}</div>{% endif %}
-  <p class="muted"><strong>With cloud-init</strong>, a VM's user, SSH keys and packages are set up by that program inside the VM when it first starts, and it grows the file system to fill the disk. <strong>Without</strong>, the system stays as its distribution made it, and VMpire sets only what you ask for. No image without cloud-init is listed for Ubuntu, AlmaLinux, Rocky Linux and CentOS Stream: install one VM from an ISO image instead, and make a template from it.</p>
+  <p class="muted"><strong>With cloud-init</strong>, that program inside the VM sets up its user, SSH keys and packages when it first starts, and grows the file system to fill the disk. <strong>Without</strong>, the system stays as its distribution made it, and VMpire sets only what you ask for. <a href="/templates/cloud-init">More about cloud-init</a>. No image without cloud-init is listed for Ubuntu, AlmaLinux, Rocky Linux and CentOS Stream: install one VM from an ISO image instead, and make a template from it.</p>
   <table class="list">
     <thead><tr><th>Distribution</th><th>cloud-init</th><th>Image</th><th>Checksums</th>{% if may_download %}<th></th>{% endif %}</tr></thead>
     <tbody>
     {% for i in c.images %}
       <tr>
         <td>{{ crate::web::distro_img(i.key, "small")|safe }}<a href="{{ i.page }}" target="_blank" rel="noopener noreferrer">{{ i.release }}</a>{% if !i.build.is_empty() %}<br><small class="muted">build {{ i.build }}</small>{% endif %}</td>
-        <td>{% if i.cloud_init %}Yes{% else %}<strong>No</strong><br><small class="muted">{{ i.note() }}</small>{% endif %}</td>
-        <td><a href="{{ i.url }}" rel="noopener noreferrer">{{ i.file() }}</a></td>
+        <td>{% if i.cloud_init %}Yes{% else %}<strong>No</strong>{% endif %}</td>
+        <td><a href="{{ i.url }}" rel="noopener noreferrer">{{ i.file() }}</a>{% if !i.note().is_empty() %}<br><small class="muted">{{ i.note() }}</small>{% endif %}</td>
         <td><a href="{{ i.sums }}" target="_blank" rel="noopener noreferrer">{{ i.sums_file() }}</a></td>
         {% if may_download %}<td><a class="btn small" href="/templates?image={{ i.id() }}#import-image">Use this image</a></td>{% endif %}
       </tr>

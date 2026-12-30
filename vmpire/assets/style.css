@@ -258,3 +258,8 @@ nav.tabs a[hidden], [data-tab][hidden] { display: none !important; }
 .cols.start .panel { display: flex; flex-direction: column; align-items: flex-start; }
 .cols.start .btn { margin-top: auto; }
 .cols.start p { margin-top: 0; }
+
+/* Notes about templates */
+details.note { margin-top: 4px; font-size: .85em; }
+details.note summary { cursor: pointer; color: var(--muted); }
+details.note form { margin-top: 6px; min-width: 220px; }

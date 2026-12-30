@@ -121,3 +121,32 @@ document.addEventListener('htmx:afterSwap', (e) => {
     if (every && pressed && Date.now() - since < 10000 && e.detail.target.contains(pressed)) e.preventDefault();
   });
 })();
+
+// A form that makes VMs from a template says only what is so for the one
+// chosen: parts with data-for="cloud" are for templates with cloud-init,
+// data-for="plain" for the others. The template's note is shown below it.
+(() => {
+  const fit = (select, changed) => {
+    const form = select.form, o = select.selectedOptions[0];
+    if (!form || !o || !o.dataset.cloud) return;
+    const cloud = o.dataset.cloud === 'true';
+    form.querySelectorAll('[data-for]').forEach((el) => { el.hidden = (el.dataset.for === 'cloud') !== cloud; });
+    const note = form.querySelector('[data-template-note]');
+    if (note && (o.dataset.note || changed)) note.textContent = o.dataset.note;
+    // cloud-init needs a user to make, and that is never root
+    const box = form.querySelector('input[name=customize]'), user = form.querySelector('input[name=guest_user]');
+    if (box) {
+      if (cloud) box.checked = true;
+      box.required = cloud;
+    }
+    if (user) {
+      if (cloud && user.value === 'root') user.value = '';
+      if (!cloud && user.value === '') user.value = 'root';
+      user.required = cloud;
+    }
+  };
+  const all = (changed) => document.querySelectorAll('select[name=template]').forEach((s) => fit(s, changed));
+  document.addEventListener('change', (e) => { if (e.target.matches && e.target.matches('select[name=template]')) fit(e.target, true); });
+  document.addEventListener('htmx:afterSwap', () => all(false));
+  all(false);
+})();

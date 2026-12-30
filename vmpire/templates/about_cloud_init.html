@@ -1,0 +1,53 @@
+{% extends "page.html" %}
+{% block title %}About cloud-init · VMpire{% endblock %}
+{% block content %}
+  <p class="crumbs"><a href="/templates">Templates</a> /</p>
+  <h1>About cloud-init</h1>
+  <p class="muted">What the program does in VMs from most cloud images, what VMpire does about it, and how to turn it off.</p>
+  <section class="panel">
+    <h2>In short</h2>
+    <p><strong>cloud-init</strong> is a program inside most Linux cloud images. It sets a new VM up when it first starts, from settings it is given. VMpire puts those settings on the VM's disk before the VM starts; no cloud is asked. The Templates page and the list of <a href="/templates#images">cloud images</a> say which have it. Templates made from a VM that was installed from an ISO image normally do not.</p>
+  </section>
+  <section class="panel">
+    <h2>What it does by default</h2>
+    <table class="list">
+      <thead><tr><th>What</th><th>When</th><th>In VMpire</th></tr></thead>
+      <tbody>
+        <tr><td>Creates a user with sudo, and their password and SSH keys</td><td>First start</td><td>The user you give under <strong>Set up the guest</strong>, instead of the image's own (fedora, debian, …). It cannot be root. A password or an SSH key is required, or nobody could log in.</td></tr>
+        <tr><td>Keeps the SSH server from taking passwords, and root from logging in with a key</td><td>First start</td><td>Passwords are allowed if you tick <strong>Allow SSH logins with a password</strong>.</td></tr>
+        <tr><td>Makes new SSH host keys</td><td>First start</td><td>Left on: every VM gets its own.</td></tr>
+        <tr><td>Sets the network up (DHCP)</td><td>First start</td><td>Left on. The settings stay when cloud-init is turned off later.</td></tr>
+        <tr><td>Installs packages and runs a script</td><td>First start</td><td>Those you give under <strong>Set up the guest</strong>.</td></tr>
+        <tr><td><strong>Grows the last partition and its file system to fill the disk</strong></td><td><strong>Every start</strong></td><td>Left on for new VMs. Growing a shut-off VM's disk without <strong>partition and file system too</strong> turns it off in that VM.</td></tr>
+        <tr><td>Sets the host name</td><td>Every start</td><td>Turned off: VMpire sets it itself.</td></tr>
+        <tr><td>Looks for settings on the network or on a CD</td><td>Every start</td><td>Turned off: it reads only what VMpire put on the disk.</td></tr>
+      </tbody>
+    </table>
+    <p class="muted">It can do much more when told to, such as setting up disks, repositories, or Puppet and Ansible. VMpire does not offer those; <strong>Script to run</strong> can do most of it, in VMs with and without cloud-init. After the first start, changes you make in the VM stay.</p>
+  </section>
+  <section class="panel">
+    <h2>With and without it</h2>
+    <table class="list">
+      <thead><tr><th>In VMpire</th><th>With cloud-init</th><th>Without</th></tr></thead>
+      <tbody>
+        <tr><td>User in the guest</td><td>Made new; not root</td><td>Must be there already, such as root</td></tr>
+        <tr><td>Password or SSH key</td><td>One is required, also after <strong>Reset to template</strong></td><td>If you like</td></tr>
+        <tr><td>A larger disk</td><td>The guest fills it at its next start, unless turned off</td><td>Nothing changes in the guest, unless you tick <strong>partition and file system too</strong>. (Fedora Server's image grows its partition at every start, but not the file system; VMpire can turn that off too.)</td></tr>
+        <tr><td>SSH logins with a password</td><td>Off until allowed</td><td>As the image or template has it</td></tr>
+        <tr><td>Host name, time zone, packages, script</td><td colspan="2">The same</td></tr>
+      </tbody>
+    </table>
+  </section>
+  <section class="panel">
+    <h2>Turning it off in a VM</h2>
+    <p>Once a VM has started and you can log in, it needs cloud-init no more. Inside the VM:</p>
+    <pre><code>sudo touch /etc/cloud/cloud-init.disabled /etc/growroot-disabled</code></pre>
+    <p class="muted">The first file stops cloud-init from the next start on. The second stops a script of Debian's and Ubuntu's images that also grows the partition; elsewhere it does nothing. Delete both files to turn it on again. <strong>Guest settings</strong> keep working. <strong>Reset to template</strong> starts over, with cloud-init on.</p>
+    <p class="muted">To see what it did: <code>cloud-init status --long</code>, and <code>/var/log/cloud-init-output.log</code>.</p>
+  </section>
+  <section class="panel">
+    <h2>Templates without it</h2>
+    <p>The list of <a href="/templates#images">cloud images</a> has some without cloud-init. For other distributions, install one VM from an ISO image, set it up as you like, and make it a template on its page: its copies start as you left it, each with an identity of its own.</p>
+    <p class="muted">More is in the User's Guide, under "cloud-init, explained", and at <a href="https://docs.cloud-init.io/" target="_blank" rel="noopener noreferrer">docs.cloud-init.io</a>.</p>
+  </section>
+{% endblock %}

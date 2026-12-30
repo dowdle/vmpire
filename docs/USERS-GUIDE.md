@@ -1303,6 +1303,13 @@ hardware and which VMs use them:
 **Delete** removes a template that no VM uses (administrators may delete
 any; others the ones they made).
 
+**Notes.** Below a template's name is a short note: what to know when making
+VMs from it, such as who can log in. Templates made from an image of VMpire's
+list of cloud images have one from the start. **Change the note** (or **Add a
+note**) is for those who may delete the template, and takes up to 500
+characters. The note is also shown where a template is chosen for a new VM
+or pool.
+
 ### 6.3 VMs from a template (clones)
 
 **New VM** on the Templates page, or **From a template** on the New VM
@@ -1483,6 +1490,8 @@ each, and says of each whether it has cloud-init
 
 ![Where to get cloud images, on the Templates page](images/cloud-images.png)
 
+- Below each image is what is good to know about it: who can log in, whether
+  it has the guest agent, what it does by itself.
 - The distribution's name links to its page about cloud images; the
   image's and the checksum file's names link to the files themselves.
 - **Use this image** (administrators) opens the **Import** tab with the
@@ -1611,7 +1620,7 @@ as you set it up, two distributions make an image without it, and the
 | Image | What it is like |
 |---|---|
 | [Debian 13](https://cloud.debian.org/images/cloud/) `debian-13-nocloud-amd64.qcow2` | A small Debian with only `root`, and no SSH server or guest agent. Debian says of it that it "does not run cloud-init". It gets its network by DHCP. The partition and file system stay as they are when the disk is larger. |
-| [Fedora 45 Server](https://docs.fedoraproject.org/en-US/fedora-server/virtualization/vm-install-diskimg-fedoraserver/) `Fedora-Server-Guest-Generic-45-1.4.x86_64.qcow2` | Fedora Server as its installer would make it, with the SSH server, Cockpit and the guest agent, on LVM. At the first start it asks on the console for a user and password. The last **partition** grows at every start to fill the disk, by `systemd-repart`, but the logical volume and file system do not. |
+| [Fedora 45 Server](https://docs.fedoraproject.org/en-US/fedora-server/virtualization/vm-install-diskimg-fedoraserver/) `Fedora-Server-Guest-Generic-45-1.4.x86_64.qcow2` | Fedora Server as its installer would make it, with the SSH server, Cockpit and the guest agent, on LVM. At the first start it asks on the console for a user and password. The last **partition** grows at every start to fill the disk, by `systemd-repart`, but the logical volume and file system do not. Growing a shut-off VM's disk without **partition and file system too** stops that. |
 
 The other distributions in the list make none that we know of (December
 2026): the cloud images of Ubuntu (the minimal ones too), Rocky Linux and
@@ -1642,6 +1651,10 @@ can give each its host name and password.
 
 ### 6.7 cloud-init, explained
 
+VMpire has a short version of this section, with what differs in VMs with
+and without cloud-init: **About cloud-init**, linked from the Templates page
+and the forms.
+
 **cloud-init** is a program in nearly every Linux cloud image. It runs
 early each time the system starts. The **first** time a system starts as a
 new VM (cloud-init calls it a new *instance*), it reads settings from a
@@ -1655,7 +1668,9 @@ new VM (cloud-init calls it a new *instance*), it reads settings from a
   you grew it without **partition and file system too**: VMpire then
   switches this off, with the files
   `/etc/cloud/cloud.cfg.d/91-vmpire-no-grow.cfg` and
-  `/etc/growroot-disabled` in the guest, until you grow a disk with it);
+  `/etc/growroot-disabled` in the guest, until you grow a disk with it. In
+  guests where `systemd-repart` grows the partition, it puts the files in
+  `/etc/repart.d` aside too);
 - it makes new SSH host keys, so that no two VMs share them;
 - it configures the network (DHCP on the first network card);
 - it installs packages and runs commands.
@@ -1789,6 +1804,18 @@ console, or over SSH as soon as the VM has an address, and:
 - Editing user-data inside the VM changes nothing: cloud-init read it at
   the first start. (`sudo cloud-init clean --reboot` makes it start over
   as a new instance, for those who know what they are doing.)
+
+**Turning it off.** Once a VM has started and you can log in, it needs
+cloud-init no more. Inside the VM:
+
+```
+sudo touch /etc/cloud/cloud-init.disabled /etc/growroot-disabled
+```
+
+It then stays off from the next start on; the network keeps its settings.
+The second file is for Debian's and Ubuntu's images, where a script of its own
+also grows the partition. Delete both to turn it on again. **Reset to
+template** starts over, with cloud-init on.
 
 To learn more about cloud-init, its documentation is at
 `docs.cloud-init.io`.
@@ -2508,6 +2535,14 @@ running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
 - **Images without cloud-init:** the list of cloud images says which have
   cloud-init, and offers Debian's and Fedora Server's, which do not
   ([section 6.6](#images-without-cloud-init)).
+- **Notes about templates and images** say what to know before using them,
+  such as an image without an SSH server
+  ([section 6.2](#62-making-a-template)).
+- **About cloud-init:** a page in VMpire says what it does, what VMpire does
+  about it, and how to turn it off. The forms for new VMs and pools show what
+  is so for the template you choose.
+- **Growing only a disk** also works for guests that grow their partition
+  with `systemd-repart`, as Fedora Server does.
 - **`vmpire-admin update`** tells whether a newer package of VMpire is on
   GitHub, and with `--download` fetches the one for the host and checks it.
   Installing it is left to you ([section 2.5](#25-upgrading-and-removing)).

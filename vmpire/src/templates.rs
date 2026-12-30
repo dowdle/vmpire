@@ -29,7 +29,12 @@ pub struct Template {
     pub created_by: Option<String>,
     pub created_by_id: Option<i64>,
     pub created_at: i64,
+    /// What an administrator or its maker wrote about it.
+    pub note: Option<String>,
 }
+
+/// The most a template's note may have, in characters.
+pub const MAX_NOTE: usize = 500;
 
 /// VMpire's OS kind of a VM, as its definition says ("other" if it does not).
 pub fn os_kind(domain_xml: &str) -> String {
@@ -64,6 +69,10 @@ impl Template {
     pub fn os_label(&self) -> &'static str {
         crate::spec::OsKind::parse(&self.os).map(|o| o.label()).unwrap_or("Other")
     }
+    /// What to know when making VMs from it.
+    pub fn note(&self) -> &str {
+        self.note.as_deref().unwrap_or_else(|| crate::catalog::about(&self.source_vm))
+    }
     /// Administrators delete any template; others the ones they made.
     pub fn deletable_by(&self, u: &User) -> bool {
         u.is_admin() || self.created_by_id == Some(u.id)
@@ -94,10 +103,11 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Template> {
         created_by_id: r.get(6)?,
         created_by: r.get(7)?,
         created_at: r.get(8)?,
+        note: r.get(9)?,
     })
 }
 
-const SELECT: &str = "SELECT t.id, t.name, t.os, t.domain_xml, t.disks, t.source_vm, t.created_by, u.username, t.created_at
+const SELECT: &str = "SELECT t.id, t.name, t.os, t.domain_xml, t.disks, t.source_vm, t.created_by, u.username, t.created_at, t.note
      FROM templates t LEFT JOIN users u ON u.id = t.created_by";
 
 pub fn list(db: &Connection) -> Result<Vec<Template>> {
@@ -120,6 +130,18 @@ pub fn set_images(db: &Connection, name: &str, domain_xml: &str, disks: &[String
 
 pub fn exists(db: &Connection, name: &str) -> Result<bool> {
     Ok(db.query_row("SELECT 1 FROM templates WHERE name = ?1", params![name], |_| Ok(())).optional()?.is_some())
+}
+
+/// Keeps a note; an empty one too (nothing is then shown).
+pub fn set_note(db: &Connection, name: &str, note: &str) -> Result<()> {
+    let note = note.split_whitespace().collect::<Vec<_>>().join(" ");
+    if note.chars().count() > MAX_NOTE || note.chars().any(char::is_control) {
+        bail!("a note may have up to {MAX_NOTE} characters");
+    }
+    if db.execute("UPDATE templates SET note = ?2 WHERE name = ?1", params![name, note])? == 0 {
+        bail!("there is no template named {name}");
+    }
+    Ok(())
 }
 
 pub fn insert(db: &Connection, t: &Template, by: &User) -> Result<()> {
@@ -319,6 +341,7 @@ impl Hypervisor {
                     created_by: None,
                     created_by_id: None,
                     created_at: now(),
+                    note: None,
                 },
                 vm_uuid: uuid.to_string(),
             })
@@ -634,6 +657,24 @@ mod tests {
     <interface type='user'><mac address='52:54:00:12:34:56'/><backend type='passt'/><model type='virtio'/></interface>
   </devices>
 </domain>";
+
+    #[test]
+    fn notes() {
+        let db = crate::db::open_memory().unwrap();
+        crate::accounts::add_user(&db, "ann", "a long password", crate::accounts::Level::Admin, true).unwrap();
+        let ann = crate::accounts::get_user(&db, "ann").unwrap();
+        let t = |name: &str, from: &str| Template { id: 0, name: name.into(), os: "linux".into(), domain_xml: "<domain/>".into(), disks: vec![], source_vm: from.into(), created_by: None, created_by_id: None, created_at: 0, note: None };
+        insert(&db, &t("deb", "debian-13-nocloud-amd64.qcow2"), &ann).unwrap();
+        insert(&db, &t("mine", "web-01"), &ann).unwrap();
+        // an image's own, until someone writes another
+        assert!(get(&db, "deb").unwrap().note().contains("no SSH server"));
+        assert_eq!(get(&db, "mine").unwrap().note(), "");
+        set_note(&db, "deb", " Has nginx.\n User: ann ").unwrap();
+        assert_eq!(get(&db, "deb").unwrap().note(), "Has nginx. User: ann");
+        set_note(&db, "deb", "").unwrap();
+        assert_eq!(get(&db, "deb").unwrap().note(), "");
+        assert!(set_note(&db, "deb", &"x".repeat(MAX_NOTE + 1)).is_err() && set_note(&db, "none", "x").is_err());
+    }
 
     #[test]
     fn template_definition() {

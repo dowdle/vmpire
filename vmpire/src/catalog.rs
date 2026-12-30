@@ -53,14 +53,9 @@ impl Image {
     pub fn label(&self) -> String {
         if self.cloud_init { self.release.clone() } else { format!("{} without cloud-init", self.release) }
     }
-    /// What to know about an image without cloud-init.
+    /// What to know about it.
     pub fn note(&self) -> &'static str {
-        match self.key.as_str() {
-            _ if self.cloud_init => "",
-            "debian" => "Has only root, and no SSH server. Set a password for root when making a VM from it; without one, it asks at its first start, on its console.",
-            "fedora" => "Fedora Server. Asks for a user and password at its first start, on its console.",
-            _ => "",
-        }
+        about(self.file())
     }
     /// The image's file name.
     pub fn file(&self) -> &str {
@@ -68,6 +63,31 @@ impl Image {
     }
     pub fn sums_file(&self) -> &str {
         self.sums.rsplit('/').next().unwrap_or(&self.sums)
+    }
+}
+
+/// What is good to know about an image of the list, by its file's name:
+/// who can log in, what is missing, what it does by itself. (As found in
+/// the images, December 2026.) Empty for others, such as a VM's name.
+pub fn about(file: &str) -> &'static str {
+    if !file.ends_with(".qcow2") && !file.ends_with(".img") {
+        return "";
+    }
+    let is = |start: &str, part: &str| file.starts_with(start) && file.contains(part);
+    if is("debian-", "-nocloud-") {
+        "Only root, and no SSH server or guest agent. Set a password for root when making a VM; without one, it asks its setup questions on the console at the first start."
+    } else if is("Fedora-Server-Guest-", "") {
+        "Fedora Server, with SSH, a firewall, Cockpit and the guest agent. Asks for a user and password on the console at the first start. Grows its last partition at every start, but not the file system."
+    } else if is("debian-", "-generic") {
+        "SSH takes only keys unless allowed. No guest agent: add qemu-guest-agent to the packages."
+    } else if file.contains("-server-cloudimg-") {
+        "SSH takes only keys unless allowed. No guest agent: add qemu-guest-agent to the packages. Has snap."
+    } else if is("Fedora-Cloud-Base-Generic-", "") {
+        "SSH takes only keys unless allowed. Has the guest agent. No firewall. The file system is Btrfs."
+    } else if is("AlmaLinux-", "-GenericCloud-") || is("Rocky-", "-GenericCloud-") || is("CentOS-Stream-GenericCloud-", "") {
+        "SSH takes only keys unless allowed. Has the guest agent. No firewall."
+    } else {
+        ""
     }
 }
 
@@ -619,7 +639,8 @@ mod tests {
         let ids = |c: &Catalog| c.images.iter().map(Image::id).collect::<Vec<_>>();
         let all = ["fedora", "fedora-plain", "debian", "debian-plain", "ubuntu", "almalinux", "rocky", "centos"];
         assert_eq!(ids(&load(&dir)), all);
-        assert!(load(&dir).images.iter().all(|i| i.cloud_init == i.note().is_empty()));
+        assert!(load(&dir).images.iter().all(|i| !i.note().is_empty() && i.note().len() <= crate::templates::MAX_NOTE));
+        assert!(about("debian-13-generic").is_empty() && about("web-01").is_empty() && about("other.qcow2").is_empty());
         let mut c = built_in();
         c.images.retain(|i| i.id() == "debian");
         c.images[0].release = "Debian 14".into();

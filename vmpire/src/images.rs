@@ -357,6 +357,7 @@ impl Hypervisor {
                 created_by: None,
                 created_by_id: None,
                 created_at: 0,
+                note: None,
             })
         })();
         if r.is_err() {

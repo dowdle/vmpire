@@ -40,6 +40,9 @@ pub const NO_GROW_FILE: &str = "/etc/cloud/cloud.cfg.d/91-vmpire-no-grow.cfg";
 /// Run in the guest's system: nothing in it grows the root partition or its
 /// file system. Debian's and others' images also do that before cloud-init
 /// starts, with cloud-utils' "growroot", which has a switch of its own.
+/// Others, such as Fedora Server's, have systemd-repart grow the partition
+/// at every start: its definitions are put aside (those of /etc renamed,
+/// those of /usr/lib masked, with a list of the masks).
 pub const NO_GROW: &str = "\
 #!/bin/sh
 set -e
@@ -55,14 +58,40 @@ growpart:
 resize_rootfs: false
 END
 fi
-[ -e /etc/growroot-disabled ] || echo 'Written by VMpire; see /etc/cloud/cloud.cfg.d/91-vmpire-no-grow.cfg' > /etc/growroot-disabled
+if [ -d /etc/cloud/cloud.cfg.d ] && [ ! -e /etc/growroot-disabled ]; then
+  echo 'Written by VMpire; see /etc/cloud/cloud.cfg.d/91-vmpire-no-grow.cfg' > /etc/growroot-disabled
+fi
+d=/etc/repart.d
+for f in $d/*.conf; do
+  [ -f \"$f\" ] || continue
+  mv \"$f\" \"$f.vmpire-off\"
+  touch $d/vmpire-no-grow
+done
+for f in /usr/lib/repart.d/*.conf; do
+  n=$d/${f##*/}
+  if [ ! -f \"$f\" ] || [ -e \"$n\" ] || [ -L \"$n\" ]; then continue; fi
+  mkdir -p $d
+  ln -s /dev/null \"$n\"
+  echo \"${f##*/}\" >> $d/vmpire-no-grow
+done
 ";
+
+/// There while VMpire has put systemd-repart's definitions aside.
+pub const NO_REPART_FILE: &str = "/etc/repart.d/vmpire-no-grow";
 
 /// The opposite: takes away what NO_GROW wrote (not what others did).
 pub const GROW_AGAIN: &str = "\
 #!/bin/sh
 rm -f /etc/cloud/cloud.cfg.d/91-vmpire-no-grow.cfg
 if grep -qs '^Written by VMpire' /etc/growroot-disabled; then rm -f /etc/growroot-disabled; fi
+d=/etc/repart.d
+if [ -f $d/vmpire-no-grow ]; then
+  while read -r n; do [ -L \"$d/$n\" ] && rm -f \"$d/$n\"; done < $d/vmpire-no-grow
+  for f in $d/*.conf.vmpire-off; do
+    if [ -f \"$f\" ] && [ ! -e \"${f%.vmpire-off}\" ]; then mv \"$f\" \"${f%.vmpire-off}\"; fi
+  done
+  rm -f $d/vmpire-no-grow
+fi
 exit 0
 ";
 
@@ -186,7 +215,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("vmpire-grow-{}", std::process::id()));
         let etc = dir.join("etc");
         std::fs::create_dir_all(etc.join("cloud/cloud.cfg.d")).unwrap();
-        let run = |t: &str| assert!(std::process::Command::new("sh").arg("-c").arg(t.replace("/etc/", &format!("{}/", etc.display()))).status().unwrap().success());
+        let usr = dir.join("lib");
+        let run = |t: &str| {
+            let t = t.replace("/etc/", &format!("{}/", etc.display())).replace("/usr/lib/", &format!("{}/", usr.display()));
+            assert!(std::process::Command::new("sh").arg("-c").arg(t).status().unwrap().success());
+        };
         let (cfg, own) = (etc.join("cloud/cloud.cfg.d/91-vmpire-no-grow.cfg"), etc.join("growroot-disabled"));
         run(NO_GROW);
         assert!(std::fs::read_to_string(&cfg).unwrap().ends_with("growpart:\n  mode: \"off\"\nresize_rootfs: false\n") && own.exists());
@@ -198,6 +231,23 @@ mod tests {
         run(NO_GROW);
         run(GROW_AGAIN);
         assert!(!cfg.exists() && own.exists());
+        // systemd-repart's definitions, with no cloud-init there
+        std::fs::remove_dir_all(etc.join("cloud")).unwrap();
+        std::fs::remove_file(&own).unwrap();
+        for d in [&etc, &usr] {
+            std::fs::create_dir_all(d.join("repart.d")).unwrap();
+        }
+        let (a, b, masks) = (etc.join("repart.d/50-root.conf"), usr.join("repart.d/60-home.conf"), etc.join("repart.d/60-home.conf"));
+        std::fs::write(&a, "root").unwrap();
+        std::fs::write(&b, "home").unwrap();
+        for _ in 0..2 {
+            run(NO_GROW);
+            assert!(!a.exists() && masks.is_symlink() && b.exists() && !own.exists() && !cfg.exists());
+            assert_eq!(std::fs::read_to_string(etc.join("repart.d/vmpire-no-grow")).unwrap(), "60-home.conf\n");
+        }
+        run(GROW_AGAIN);
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "root");
+        assert_eq!(std::fs::read_dir(etc.join("repart.d")).unwrap().count(), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

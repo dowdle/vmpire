@@ -16,7 +16,7 @@
     </dl>
     {% if d.template.is_some() && manage %}
     <form class="inline" hx-post="/vms/{{ u }}/hw/reset" hx-target="#vm-hw" hx-swap="outerHTML" hx-disabled-elt="find button" hx-confirm="Reset {{ d.summary.name }} to its template? Everything changed on its template disks since it was made is lost.">
-      {% if let Some(a) = ask_for %}<label>{{ a }}'s password after the reset <input name="password" type="password" autocomplete="new-password" maxlength="256"></label>{% endif %}
+      {% if let Some(a) = ask_for %}<label>{{ a }}'s password after the reset <input name="password" type="password" autocomplete="new-password" maxlength="256"><small>With cloud-init, needed unless there is an SSH key.</small></label>{% endif %}
       <button class="btn danger" type="submit"{% if !off %} disabled title="Shut the VM down first"{% endif %}>Reset to template</button>
       <small class="muted">Throws away all changes to its template disks; disks added later are kept.</small>
     </form>
@@ -85,7 +85,7 @@
               <input type="hidden" name="target" value="{{ k.target }}">
               <input name="gib" type="number" min="{{ k.grow_min() }}" value="{{ k.grow_min() }}" aria-label="New size in GiB" class="num">
               <button class="btn small" type="submit">Grow to GiB</button>
-              {% if off && no_helper.is_none() && guest.is_some() %}<input type="hidden" name="choice" value="yes"><label class="check" title="Also grows the disk's last partition and its file system. Without it they stay as they are, also in guests with cloud-init, which would grow them at the next start."><input type="checkbox" name="inside" value="yes" checked> partition and file system too</label>{% endif %}
+              {% if off && no_helper.is_none() && guest.is_some() %}<input type="hidden" name="choice" value="yes"><label class="check"><input type="checkbox" name="inside" value="yes" checked> partition and file system too</label>{% endif %}
             </form>
             {% if off && no_helper.is_none() %}<button class="btn small" hx-post="/vms/{{ u }}/hw/disk-compact" hx-vals='{"target": "{{ k.target }}"}' hx-target="#vm-hw" hx-swap="outerHTML" hx-disabled-elt="this" hx-confirm="Compact {{ k.target }}? Space its guest has freed goes back to the host. Have a backup of anything important first.">Compact</button>{% endif %}
             {% if off %}<button class="btn small danger" hx-post="/vms/{{ u }}/hw/disk-remove" hx-vals='{"target": "{{ k.target }}"}' hx-target="#vm-hw" hx-swap="outerHTML" hx-confirm="Remove {{ k.target }} from this VM? Its image file is deleted too if it is in VMpire's storage.">Remove</button>{% endif %}
@@ -98,7 +98,7 @@
     {% if manage %}
     {% if let Some(e) = export %}<div class="notice info">Exported: <a href="/vms/{{ u }}/export" download>{{ e.name }}</a> ({{ e.size_label() }}), kept until {{ e.until() }}.
       <button class="btn small" hx-post="/vms/{{ u }}/hw/export-remove" hx-target="#vm-hw" hx-swap="outerHTML" hx-disabled-elt="this">Remove</button></div>{% endif %}
-    {% if off %}{% if let Some(why) = no_helper %}<p class="muted">To have VMpire compact and export disks and grow partitions: {{ why }}.</p>{% else %}<p class="muted">Have a backup of anything important before growing a partition or compacting.</p>{% endif %}{% endif %}
+    {% if off %}{% if let Some(why) = no_helper %}<p class="muted">To have VMpire compact and export disks and grow partitions: {{ why }}.</p>{% else %}<p class="muted">Have a backup of anything important before growing a partition or compacting. Growing a disk <strong>without</strong> its partition also stops the guest from growing it by itself at the next start, as <a href="/templates/cloud-init">cloud-init</a> does.</p>{% endif %}{% else %}<p class="muted">Many guests grow their file system to fill a larger disk at their next start, as those with <a href="/templates/cloud-init">cloud-init</a> do. To grow only the disk, shut the VM down first.</p>{% endif %}
     <div class="formrow">
       <form class="inline" hx-post="/vms/{{ u }}/hw/disk-add" hx-target="#vm-hw" hx-swap="outerHTML" hx-disabled-elt="find button">
         <label>New disk (GiB) <input name="gib" type="number" min="1" value="20" required></label>

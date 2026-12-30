@@ -144,7 +144,7 @@ impl Request {
             Request::Customize { vm, settings, first, .. } => format!("customize the VM {vm}{}: {}", if *first { " (first start)" } else { "" }, settings.label()),
             Request::Compact { vm, disk } => format!("compact {disk} of the VM {vm}"),
             Request::GrowPartition { vm, disk } => format!("grow the last partition on {disk} of the VM {vm}"),
-            Request::SelfGrow { vm, on } => format!("switch growing by cloud-init {} in the VM {vm}", if *on { "on" } else { "off" }),
+            Request::SelfGrow { vm, on } => format!("switch the guest's own growing {} in the VM {vm}", if *on { "on" } else { "off" }),
             Request::Export { vm, disk, into, format } => format!("export {disk} of the VM {vm} as {} into {into}", format.label()),
             Request::Repoint { from, to } => format!("point the disks on {from:?} to its copy {to:?}"),
             Request::Inspect { staged } => format!("look at the image {staged}"),
@@ -510,15 +510,13 @@ impl Service {
         for p in &i.paths {
             c.arg("-a").arg(p);
         }
-        c.args(["-i", "--", "is-dir", "/etc/cloud/cloud.cfg.d", ":", "is-file", cloudinit::NO_GROW_FILE]);
+        c.args(["-i", "--", "is-dir", "/etc/cloud/cloud.cfg.d", ":", "is-file", cloudinit::NO_GROW_FILE, ":", "is-file", cloudinit::NO_REPART_FILE]);
+        c.args([":", "glob-expand", "/etc/repart.d/*.conf", ":", "glob-expand", "/usr/lib/repart.d/*.conf"]);
         let said = work.capture(c)?;
-        let mut said = said.lines().map(|l| l.trim() == "true");
-        let (has, off) = (said.next().unwrap_or(false), said.next().unwrap_or(false));
-        if !has {
-            return Ok("none".into());
-        }
-        if off != on {
-            return Ok(if on { "on" } else { "off" }.into());
+        match growers(&said) {
+            None => return Ok("none".into()),
+            Some((grows, off)) if (on && !off) || (!on && !grows) => return Ok(if on { "on" } else { "off" }.into()),
+            _ => {}
         }
         step("setting up the guest");
         let mut c = work.tool(CUSTOMIZE);
@@ -796,6 +794,20 @@ fn replaced() -> bool {
 pub(crate) fn names(xml: &str, file: &str) -> bool {
     let Ok(d) = roxmltree::Document::parse(xml) else { return true };
     d.descendants().any(|n| n.attribute("file") == Some(file) || n.text().is_some_and(|t| t.trim() == file))
+}
+
+/// What `self_grow` asked of a guest: whether something in it grows its
+/// partitions at the start, and whether VMpire has switched something of
+/// that off. None: neither cloud-init nor systemd-repart does it there.
+fn growers(said: &str) -> Option<(bool, bool)> {
+    let lines: Vec<&str> = said.lines().map(str::trim).collect();
+    let is = |n: usize| lines.get(n) == Some(&"true");
+    let (cloud, cloud_off, repart_off) = (is(0), is(1), is(2));
+    let repart = !repart_off && lines.iter().any(|l| l.ends_with(".conf"));
+    if !cloud && !repart && !repart_off {
+        return None;
+    }
+    Some(((cloud && !cloud_off) || repart, cloud_off || repart_off))
 }
 
 /// A volume that is a qcow2 image without a backing file.
@@ -1164,6 +1176,17 @@ pub fn from_systemd() -> Option<UnixListener> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_grows_a_guest() {
+        assert_eq!(growers("false\nfalse\nfalse\n"), None);
+        assert_eq!(growers("true\nfalse\nfalse\n"), Some((true, false)));
+        assert_eq!(growers("true\ntrue\nfalse\n"), Some((false, true)));
+        assert_eq!(growers("false\nfalse\nfalse\n/etc/repart.d/50-root.conf\n"), Some((true, false)));
+        assert_eq!(growers("false\nfalse\ntrue\n/usr/lib/repart.d/50-root.conf\n"), Some((false, true)));
+        // switched off by a version that knew only cloud-init
+        assert_eq!(growers("true\ntrue\nfalse\n/etc/repart.d/50-root.conf\n"), Some((true, true)));
+    }
 
     #[test]
     fn requests() {
