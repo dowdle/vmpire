@@ -386,6 +386,44 @@ Entanglement's own guide lists everything its server and clients need.
 
 ---
 
+### 3.5 Reaching VMs by name from the host
+
+VMpire shows each VM's address, but the host itself does not know the VMs'
+names. libvirt has a module that teaches them to it, for VMs on libvirt's own
+networks, such as `default`. It is optional, and VMpire does not need it. On
+Fedora and Enterprise Linux 10:
+
+```
+sudo dnf install libvirt-nss
+sudo authselect enable-feature with-libvirt
+```
+
+Then programs on the host find the VMs by name, with nothing to maintain as VMs
+come and go:
+
+```
+getent hosts kvm-101
+ssh root@kvm-101
+```
+
+The name is the host name set in the VM or, failing that, the VM's name.
+`sudo authselect disable-feature with-libvirt` turns it off again.
+
+- **Only this host** learns the names, not other computers.
+- **VMs on a bridge** are not included: their addresses come from your
+  network's DHCP server, so your network's DNS has to know them.
+- **The address must come from libvirt's DHCP server.** The fixed addresses
+  VMpire gives do; one typed in inside the guest does not.
+- **`dig` and `host` do not use it,** because they ask DNS servers directly.
+  Test with `getent`.
+- **If `authselect current` finds no profile,** put `libvirt libvirt_guest`
+  after `files` in the `hosts:` line of `/etc/nsswitch.conf` instead.
+
+Without the module, `sudo virsh net-dhcp-leases default` lists the addresses
+and names. libvirt's own DNS server also knows the VMs that gave it their name,
+as most Linux systems do: `dig +short @192.168.122.1 kvm-101`, with the
+address the host has on that network.
+
 ## 4. Using the web interface
 
 ### 4.1 Logging in
@@ -2622,6 +2660,8 @@ running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
   away and filters were missing.
 - **Release notes** are a page in VMpire. The dashboard shows VMpire's whole
   version, such as `0.8.1-1.fc45`; click it to open them.
+- **In this guide:** how the host can reach VMs by name
+  ([section 3.5](#35-reaching-vms-by-name-from-the-host)).
 
 ### 0.8.0 (December 2026)
 
