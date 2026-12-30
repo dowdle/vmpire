@@ -125,8 +125,8 @@
     {% endif %}
     {% if storages.len() > 1 %}
     <form class="inline" hx-post="/vms/{{ u }}/hw/disk-move" hx-target="#vm-hw" hx-swap="outerHTML" hx-disabled-elt="find button">
-      <label>Move disk <select name="target">{% for k in d.disks %}{% if !k.cdrom %}<option>{{ k.target }}</option>{% endif %}{% endfor %}</select></label>
-      <label>to <select name="storage">{% for l in storages %}<option value="{{ l.0 }}">{{ l.1 }}</option>{% endfor %}</select></label>
+      <label>Move disk <select name="target">{% for k in d.disks %}{% if !k.cdrom %}<option value="{{ k.target }}">{{ k.target }}{% if let Some(p) = self.place(k.target.as_str()) %}, now in {{ p }}{% endif %}</option>{% endif %}{% endfor %}</select></label>
+      <label>to <select name="storage">{% for l in storages %}{% if !self.all_in(l.0.as_str()) %}<option value="{{ l.0 }}">{{ l.1 }}</option>{% endif %}{% endfor %}</select></label>
       <button class="btn" type="submit">Move</button>
     </form>
     {% endif %}

@@ -863,8 +863,13 @@ struct VmsPage {
 }
 
 async fn table(st: &S, user: &User, error: Option<String>) -> VmTable {
-    let hv = st.hv.clone();
-    match blocking(move || hv.list()).await {
+    let st2 = st.clone();
+    let vms = blocking(move || {
+        let vms = st2.hv.list()?;
+        find_distros(&st2, vms.iter().map(|v| v.uuid.as_str()));
+        Ok(vms)
+    });
+    match vms.await {
         Ok(vms) => {
             let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
             let distros = crate::distro::vms(&db).unwrap_or_default();
@@ -1191,6 +1196,8 @@ struct VmHw {
     nets: Vec<(String, String)>,
     cpus: crate::cpu::CpuChoices,
     storages: Vec<(String, String)>,
+    /// Where its disks are: (device, location), of those in one.
+    places: Vec<(String, String)>,
     /// The guest's settings, for who may change them; none for Windows.
     guest: Option<GuestFields>,
     /// Settings are kept, and applied again after a reset.
@@ -1274,11 +1281,16 @@ async fn hw(st: &S, user: &User, role: Role, uuid: String, mut notice: Option<St
         let guest = (role.manages() && !hv.os_kind(&uuid)?.starts_with("windows")).then(|| GuestFields { existing: true, ..GuestFields::new(&kept.clone().unwrap_or_default(), &user) });
         let ask_for = again.filter(|g| g.set_password).map(|g| g.user);
         let guest = (guest, kept.is_some(), ask_for);
-        Ok((guest, hv.details(&uuid)?, hv.isos().unwrap_or_default(), net_choices(&hv), hv.cpu_choices().unwrap_or_default(), storages))
+        let d = hv.details(&uuid)?;
+        let places = {
+            let db = st2.db.lock().unwrap_or_else(|p| p.into_inner());
+            storage::places_of(&storage::list(&db)?, &d)
+        };
+        Ok((guest, (d, places), hv.isos().unwrap_or_default(), net_choices(&hv), hv.cpu_choices().unwrap_or_default(), storages))
     })
     .await;
     match r {
-        Ok(((guest, kept, ask_for), d, isos, nets, cpus, storages)) => Ok(VmHw {
+        Ok(((guest, kept, ask_for), (d, places), isos, nets, cpus, storages)) => Ok(VmHw {
             guest,
             kept,
             ask_for,
@@ -1286,6 +1298,7 @@ async fn hw(st: &S, user: &User, role: Role, uuid: String, mut notice: Option<St
             export: st.exports.get(&d.summary.uuid).filter(|_| role.manages()),
             cpus,
             storages,
+            places,
             manage: role.manages() && job.is_none(),
             admin,
             job,
@@ -1999,10 +2012,34 @@ fn vm_distro(st: &S, d: &crate::hv::VmDetails) -> String {
     // guess anything better replaces)
     let os = d.os.to_ascii_lowercase();
     let guess = if os.starts_with("windows") { "windows" } else if os.starts_with("linux") { "linux" } else { "" };
-    if !guess.is_empty() && kept.as_ref().map(|k| k.0.as_str()) != Some(guess) {
+    if kept.as_ref().map(|k| k.0.as_str()) != Some(guess) {
         let _ = crate::distro::set_vm(&db, uuid, guess, crate::distro::OS_TYPE, crate::db::now());
     }
     guess.to_string()
+}
+
+/// Has the distribution of each of these VMs recorded, for lists of them: a
+/// template that says nothing of its own is what one of its VMs says it is.
+/// (Not while the database is locked.)
+fn find_distros<'a>(st: &S, uuids: impl Iterator<Item = &'a str>) {
+    let known = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::distro::vms(&db).unwrap_or_default()
+    };
+    let new: Vec<_> = uuids.filter(|u| !known.contains_key(&u.to_ascii_lowercase())).filter_map(|u| st.hv.details(u).ok()).collect();
+    let mut from = None;
+    for d in &new {
+        if let Some(t) = &d.template {
+            let from = from.get_or_insert_with(|| st.hv.made_from().unwrap_or_default());
+            let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+            if template_distro(&db, t, None).is_none_or(|k| k == "linux")
+                && let Some(k) = from.iter().filter(|f| f.1 == *t).find_map(|f| crate::distro::said_by(&db, &f.0))
+            {
+                let _ = crate::distro::set_template(&db, t, &k, crate::db::now());
+            }
+        }
+        vm_distro(st, d);
+    }
 }
 
 /// A template's distribution: recorded, or found in its name or what it
@@ -2282,6 +2319,8 @@ async fn vm_guest(State(st): State<S>, Auth(s): Auth, Path(uuid): Path<String>) 
         let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
         if crate::distro::vm_entry(&db, &uuid) != Some((d.to_string(), crate::distro::GUEST.to_string())) {
             let _ = crate::distro::set_vm(&db, &uuid, d, crate::distro::GUEST, crate::db::now());
+            // (others from its template may be known by it now)
+            let _ = crate::distro::forget_guesses(&db);
         }
     }
     render(VmGuest { uuid, g, error })
@@ -2504,6 +2543,16 @@ struct Running {
     can_cancel: bool,
 }
 
+impl VmHw {
+    fn place(&self, target: &str) -> Option<&str> {
+        self.places.iter().find(|p| p.0 == target).map(|p| p.1.as_str())
+    }
+    /// All its disks are there: none can be moved to it.
+    fn all_in(&self, location: &str) -> bool {
+        self.d.disks.iter().filter(|k| !k.cdrom).all(|k| self.place(&k.target) == Some(location))
+    }
+}
+
 impl Running {
     fn new(st: &S, user: &User, key: &str, name: &str, what: String, percent: u64) -> Running {
         let (can_cancel, cancelled) = st.hv.cancellable(key, &user.username, user.is_admin());
@@ -2557,6 +2606,13 @@ struct TemplateList {
     icons: Vec<String>,
     error: Option<String>,
     notice: Option<String>,
+}
+
+impl TemplateList {
+    /// The template with this number is in that location already.
+    fn is_in(&self, at: &usize, location: &str) -> bool {
+        self.places.get(*at).is_some_and(|p| p == location)
+    }
 }
 
 #[derive(Template)]
@@ -3204,6 +3260,7 @@ struct PoolRow {
     vm: Option<VmSummary>,
     /// Whose it is, in a pool whose VMs each belong to one person.
     place: crate::pools::Place,
+    icon: String,
 }
 
 struct PoolSummary {
@@ -3432,10 +3489,10 @@ async fn pool_rows(State(st): State<S>, Auth(s): Auth, Path(name): Path<String>,
         crate::pools::get(&db, &name)
     };
     let Ok(pool) = pool else { return StatusCode::NO_CONTENT.into_response() };
-    let hv = st.hv.clone();
+    let st2 = st.clone();
     let p2 = pool.clone();
     let places = pool_places(&st, &pool);
-    let Ok(rows) = blocking(move || Ok(rows_of(&hv, &p2, &places))).await else { return StatusCode::NO_CONTENT.into_response() };
+    let Ok(rows) = blocking(move || Ok(rows_of(&st2, &p2, &places))).await else { return StatusCode::NO_CONTENT.into_response() };
     let t = PoolRows { p: &pool.name, assigned: pool.assigned, rows: &rows };
     if t.was() == q.was { StatusCode::NO_CONTENT.into_response() } else { render(t) }
 }
@@ -3453,12 +3510,18 @@ fn pool_places(st: &S, p: &crate::pools::Pool) -> Vec<crate::pools::Place> {
     crate::pools::places(&db, p.id).unwrap_or_default()
 }
 
-fn rows_of(hv: &Hypervisor, p: &crate::pools::Pool, places: &[crate::pools::Place]) -> Vec<PoolRow> {
+fn rows_of(st: &S, p: &crate::pools::Pool, places: &[crate::pools::Place]) -> Vec<PoolRow> {
+    find_distros(st, p.vms.iter().map(|v| v.1.as_str()));
+    let distros = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::distro::vms(&db).unwrap_or_default()
+    };
     p.vms
         .iter()
         .map(|(n, u)| {
-            let vm = hv.get(u).ok();
-            PoolRow { number: *n, name: vm.as_ref().map(|v| v.name.clone()).unwrap_or_else(|| p.vm_name(*n)), uuid: u.clone(), vm, place: places.iter().find(|x| x.number == *n).cloned().unwrap_or_else(|| crate::pools::Place { number: *n, uuid: u.clone(), owner: None, used_by: None }) }
+            let vm = st.hv.get(u).ok();
+            let icon = distros.get(&u.to_ascii_lowercase()).map(|d| distro_img(d, "small")).unwrap_or_default();
+            PoolRow { icon, number: *n, name: vm.as_ref().map(|v| v.name.clone()).unwrap_or_else(|| p.vm_name(*n)), uuid: u.clone(), vm, place: places.iter().find(|x| x.number == *n).cloned().unwrap_or_else(|| crate::pools::Place { number: *n, uuid: u.clone(), owner: None, used_by: None }) }
         })
         .collect()
 }
@@ -3487,12 +3550,12 @@ async fn pool_list(st: &S, notice: Option<String>, error: Option<String>) -> Poo
         all
     };
     let storages = storages.iter().map(|l| l.choice()).collect();
-    let hv = st.hv.clone();
+    let st2 = st.clone();
     let pools = blocking(move || {
         Ok(pools
             .into_iter()
             .map(|(p, (assigned, given))| {
-                let rows = rows_of(&hv, &p, &[]);
+                let rows = rows_of(&st2, &p, &[]);
                 PoolSummary {
                     running: rows.iter().filter(|r| r.vm.as_ref().is_some_and(|v| v.state.is_active())).count(),
                     vms: rows.len(),
@@ -3760,10 +3823,10 @@ async fn pool_body(st: &S, user: &User, name: &str, mut notice: Option<String>, 
         Ok(x) => x,
         Err(e) => return Err((StatusCode::NOT_FOUND, format!("{e:#}")).into_response()),
     };
-    let hv = st.hv.clone();
+    let st2 = st.clone();
     let p2 = pool.clone();
     let places = pool_places(st, &pool);
-    let rows = blocking(move || Ok(rows_of(&hv, &p2, &places))).await.unwrap_or_default();
+    let rows = blocking(move || Ok(rows_of(&st2, &p2, &places))).await.unwrap_or_default();
     let others = pool_others(st, &pool, &user.username);
     let key = crate::moves::pool_key(&pool.name);
     match st.hv.job_result(&key) {

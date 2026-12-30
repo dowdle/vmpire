@@ -470,6 +470,12 @@ impl Hypervisor {
     }
 }
 
+/// The locations of a VM's disks, by device; not of those kept elsewhere.
+pub fn places_of(all: &[Location], d: &crate::hv::VmDetails) -> Vec<(String, String)> {
+    let of = |f: &str| all.iter().find(|l| Path::new(f).parent() == Some(l.images_dir().as_path())).map(|l| l.name.clone());
+    d.disks.iter().filter(|k| !k.cdrom).filter_map(|k| Some((k.target.clone(), of(k.source.as_deref()?)?))).collect()
+}
+
 /// The templates with images in a location.
 pub fn templates_in(l: &Location, all: &[crate::templates::Template]) -> Vec<String> {
     if l.id == MAIN {

@@ -123,7 +123,20 @@ fn set(db: &Connection, key: &str, distro: &str, source: &str, now: i64) -> Resu
 }
 
 fn get(db: &Connection, key: &str) -> Option<String> {
-    db.query_row("SELECT distro FROM distros WHERE key = ?1", params![key], |r| r.get(0)).optional().ok().flatten()
+    let k: Option<String> = db.query_row("SELECT distro FROM distros WHERE key = ?1", params![key], |r| r.get(0)).optional().ok().flatten();
+    // (empty: looked for, and not found)
+    k.filter(|k| !k.is_empty())
+}
+
+/// What a VM's own guest said it is, if that is one of those with a name.
+pub fn said_by(db: &Connection, uuid: &str) -> Option<String> {
+    vm_entry(db, uuid).filter(|(k, how)| how == GUEST && k != "linux").map(|e| e.0)
+}
+
+/// Forgets what only the VMs' OS types said, so that it is looked for again.
+pub fn forget_guesses(db: &Connection) -> Result<()> {
+    db.execute("DELETE FROM distros WHERE key LIKE 'vm:%' AND source = ?1", params![OS_TYPE])?;
+    Ok(())
 }
 
 pub fn set_vm(db: &Connection, uuid: &str, distro: &str, source: &str, now: i64) -> Result<()> {
@@ -260,6 +273,11 @@ mod tests {
         template_from_vm(&db, "Lab", "aa", 4).unwrap();
         vm_from_template(&db, "bb", "lab", 5).unwrap();
         assert_eq!(of_vm(&db, "BB").as_deref(), Some("almalinux"));
+        assert_eq!(vms(&db).unwrap().len(), 2);
+        assert_eq!((said_by(&db, "AA").as_deref(), said_by(&db, "bb")), (Some("almalinux"), None));
+        set_vm(&db, "cc", "", OS_TYPE, 6).unwrap();
+        assert!(of_vm(&db, "cc").is_none() && vms(&db).unwrap().contains_key("cc"));
+        forget_guesses(&db).unwrap();
         assert_eq!(vms(&db).unwrap().len(), 2);
         forget_vm(&db, "aa").unwrap();
         forget_template(&db, "lab").unwrap();

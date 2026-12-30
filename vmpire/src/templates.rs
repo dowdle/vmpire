@@ -719,6 +719,14 @@ impl Hypervisor {
         })
     }
 
+    /// The VMs made from templates: (UUID, template).
+    pub fn made_from(&self) -> Result<Vec<(String, String)>> {
+        self.with(|c| {
+            let all = c.list_all_domains(0).map_err(err)?;
+            Ok(all.iter().filter_map(|d| Some((d.uuid_string().ok()?, made_from(&d.xml_desc(sys::VIR_DOMAIN_XML_INACTIVE).ok()?)?))).collect())
+        })
+    }
+
     /// Has the VMs made from a template say its new name. Returns those
     /// that do not.
     pub fn rename_made_from(&self, old: &str, new: &str) -> Result<Vec<String>> {

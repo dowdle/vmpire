@@ -4,7 +4,7 @@
 
 Name:           vmpire
 Version:        0.8.0
-Release:        0.11.test%{?dist}
+Release:        0.12.test%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
 License:        GPL-3.0-or-later AND 0BSD
@@ -152,6 +152,11 @@ fi
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
+* Wed Dec 30 2026 VMpire developers - 0.8.0-0.12.test
+- Moving a template or a disk: the choices leave out where it is now.
+- The lists of VMs show every VM's distribution, not only of those whose page
+  was opened, and a pool's page shows it too.
+
 * Wed Dec 30 2026 VMpire developers - 0.8.0-0.11.test
 - VMs and templates can be renamed. New VMs and templates can take a name
   whose files belong to one that was renamed.

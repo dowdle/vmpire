@@ -6,7 +6,7 @@
       <tr>
         <td class="num muted">{{ r.number }}</td>
         {% if let Some(vm) = r.vm %}
-        <td><a href="/vms/{{ r.uuid }}"><strong>{{ r.name }}</strong></a></td>
+        <td>{{ r.icon|safe }}<a href="/vms/{{ r.uuid }}"><strong>{{ r.name }}</strong></a></td>
         {% if assigned %}<td>{% if let Some(o) = r.place.owner %}{{ o }}{% else if let Some(u) = r.place.used_by %}<span class="muted">nobody; {{ u }} had it, not reset since</span>{% else %}<span class="muted">nobody</span>{% endif %}</td>{% endif %}
         <td><span class="badge {{ vm.state.class() }}">{{ vm.state.label() }}</span></td>
         <td>{{ vm.vcpus }}</td><td>{{ vm.memory() }}</td>

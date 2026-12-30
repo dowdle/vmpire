@@ -226,6 +226,8 @@ const SCHEMA: &[&str] = &[
     // version 21: CPUs and memory of a pool's VMs (NULL: the template's)
     "ALTER TABLE pools ADD COLUMN vcpus INTEGER;
     ALTER TABLE pools ADD COLUMN memory_mib INTEGER;",
+    // version 22: distributions that were only guessed are looked for again
+    "DELETE FROM distros WHERE source = 'type';",
 ];
 
 /// Opens (creating if needed) the database and brings its schema up to date.
