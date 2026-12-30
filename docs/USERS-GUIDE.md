@@ -3275,6 +3275,19 @@ What until now is done by hand on the host with `virt-sysprep`,
       The file is made in the ISO folder and kept for a day.
     - **Later, perhaps:** cancelling an export.
 
+6. **Exporting a template** (planned for after 0.8.0), to have the same one
+    on several hosts, or a copy kept elsewhere. Today that takes a VM made
+    from it, whose disk is then exported.
+    - **Export** on the Templates page makes a file to download, as for a
+      VM's disk, without a VM in between. The template's own disk is only
+      read, so its VMs may run meanwhile. With cloud-init, the copy is clean
+      too: a VM's disk would have its first-start settings in it.
+    - **What the file leaves out:** the settings that importing asks for
+      (operating system, firmware, CPUs, memory, whether it has cloud-init)
+      and the note. To decide: a small file beside the disk that fills in
+      the Import tab, or one file with both.
+    - To decide: templates with several disks. An import takes one.
+
 ### 14.7 Stage 7: assigned VMs and host logins
 
 For hosts where many people each have a VM of their own: staff desktops,
