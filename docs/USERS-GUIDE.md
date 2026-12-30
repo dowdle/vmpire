@@ -2620,7 +2620,8 @@ running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
 - **Fixed:** after an upgrade, browsers could show the new pages with the old
   style and scripts for up to an hour, so that a pool's VMs were not folded
   away and filters were missing.
-- **The dashboard** shows VMpire's whole version, such as `0.8.1-1.fc45`.
+- **Release notes** are a page in VMpire. The dashboard shows VMpire's whole
+  version, such as `0.8.1-1.fc45`; click it to open them.
 
 ### 0.8.0 (December 2026)
 

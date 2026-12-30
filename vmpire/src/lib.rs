@@ -44,6 +44,7 @@ pub mod people;
 pub mod relink;
 pub mod report;
 pub mod pools;
+mod release_notes;
 pub mod reach;
 pub mod storage;
 pub mod storage_setup;

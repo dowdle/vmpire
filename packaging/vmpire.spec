@@ -156,6 +156,7 @@ fi
 %changelog
 * Wed Dec 30 2026 VMpire developers - 0.8.1-0.4.test
 - The dashboard shows VMpire's whole version, with the package's release.
+- The release notes are a page, opened by a click on that version.
 
 * Wed Dec 30 2026 VMpire developers - 0.8.1-0.3.test
 - Browsers fetch the pages' style and scripts anew after an upgrade.

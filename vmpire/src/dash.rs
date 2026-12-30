@@ -18,6 +18,7 @@ use serde::Deserialize;
 pub(crate) fn routes() -> axum::Router<S> {
     axum::Router::new()
         .route("/dashboard", get(page))
+        .route("/release-notes", get(crate::release_notes::page))
         .route("/dashboard/now", get(now_part))
         .route("/dashboard/graphs", get(graphs_part))
         .route("/dashboard/people", get(people_part))

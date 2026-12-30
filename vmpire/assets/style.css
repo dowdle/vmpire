@@ -278,3 +278,6 @@ details.note summary { cursor: pointer; color: var(--muted); }
 details.note form { margin-top: 6px; min-width: 220px; }
 dialog.panel { margin: auto; width: 460px; max-width: calc(100vw - 32px); color: var(--ink); }
 dialog.panel::backdrop { background: rgb(29 34 48 / .45); }
+.release summary { cursor: pointer; }
+.release summary h2 { display: inline; }
+.release li { margin: 6px 0; line-height: 1.5; }

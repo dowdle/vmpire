@@ -1,0 +1,13 @@
+{% extends "page.html" %}
+{% block title %}Release notes · VMpire{% endblock %}
+{% block content %}
+  <p class="crumbs"><a href="/dashboard">Dashboard</a> /</p>
+  <h1>Release notes</h1>
+  <p class="muted">This host runs VMpire {{ crate::VERSION }}. What each version up to it brought, newest first; sections and chapters named here are those of the User's Guide. To look for a newer version, run <code>vmpire-admin update</code> on the host.</p>
+  {% for v in versions %}
+  <details class="panel release"{% if loop.first %} open{% endif %}>
+    <summary><h2>{{ v.title }}</h2>{% if v.installed %} <span class="badge running">installed</span>{% endif %}</summary>
+    {{ v.html|safe }}
+  </details>
+  {% endfor %}
+{% endblock %}

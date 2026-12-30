@@ -1,5 +1,5 @@
 <div id="dash-now" hx-get="/dashboard/now" hx-trigger="every 10s" hx-swap="outerHTML">
-  <p class="muted versions">Up {{ self.uptime() }} · VMpire {{ crate::VERSION }}{% if !h.libvirt.is_empty() %} · libvirt {{ h.libvirt }}{% endif %}{% if !h.qemu.is_empty() %} · QEMU {{ h.qemu }}{% endif %} · kernel {{ h.kernel }}</p>
+  <p class="muted versions">Up {{ self.uptime() }} · <a href="/release-notes" title="Release notes">VMpire {{ crate::VERSION }}</a>{% if !h.libvirt.is_empty() %} · libvirt {{ h.libvirt }}{% endif %}{% if !h.qemu.is_empty() %} · QEMU {{ h.qemu }}{% endif %} · kernel {{ h.kernel }}</p>
   {% if attention.is_empty() %}<div class="notice ok">Nothing needs attention.</div>
   {% else %}{% for a in attention %}<div class="notice error">{{ a }}</div>{% endfor %}{% endif %}
   <nav class="tabs" aria-label="Parts of this page"><a href="#overview">Overview</a><a href="#graphs">Graphs</a><a href="#people">Who is on</a><a href="#activity">Latest activity</a></nav>
