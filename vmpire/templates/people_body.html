@@ -46,6 +46,7 @@
   {% if done.is_none() %}
   <section class="panel">
     <h2>{% if preview.is_some() %}Another file{% else %}The file{% endif %}</h2>
+    <p><strong>One line is one person, and each person gets one VM of the pool.</strong> People who have one already keep it.</p>
     <p>The file is a CSV file, as any spreadsheet saves one. Its first line names the columns, and those decide what people get. There are two kinds of list, and only <code>username</code> is needed in both:</p>
     <div class="cols">
       <div>
@@ -63,7 +64,7 @@ user2,second-password,no</pre>
         <p class="muted">For people who only use the system: programming, databases, desktops. <code>user_password</code> makes a user with their name in their VM. With <code>sudo</code> yes, they can also do what root can; left out, they cannot. Needs a template without cloud-init.</p>
       </div>
     </div>
-    <p class="muted">Both together also work: with <code>password</code> and <code>user_password</code>, each person has root's password and a user. Columns you can add to either: <code>full_name</code> and <code>email</code>, for their profile in VMpire, and <code>vm_number</code>, to choose who gets which VM; without it, people get them in the order of the list. Other columns are left out. The users in a VM last until it is reset.</p>
+    <p class="muted">Both together also work, in one list: with <code>password</code> and <code>user_password</code>, each person has root's password and a user. Neither kind adds a second person to a VM that belongs to someone: make that user inside the VM. Columns you can add to either: <code>full_name</code> and <code>email</code>, for their profile in VMpire, and <code>vm_number</code>, to choose who gets which VM; without it, people get them in the order of the list. Other columns are left out. The users in a VM last until it is reset.</p>
     <form class="form upload" hx-post="/pools/{{ pool|urlencode }}/people" hx-encoding="multipart/form-data" hx-target="#people" hx-swap="outerHTML" hx-disabled-elt="find button">
       <label>CSV file <input type="file" name="file" accept=".csv,.txt,.tsv,text/csv" required></label>
       <label>Starting passwords, inside the VMs <select name="passwords">

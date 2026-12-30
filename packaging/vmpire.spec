@@ -155,6 +155,8 @@ fi
 * Wed Dec 30 2026 VMpire developers - 0.8.0-0.14.test
 - The Users page and a pool's list of VMs can be filtered, by user name, full
   name, group or VM; both lists show people's full names.
+- People from a list: the page says that each line is one person with one VM,
+  and why more VMs are needed.
 
 * Wed Dec 30 2026 VMpire developers - 0.8.0-0.13.test
 - The list of VMs puts the VMs of a pool together in one row that opens and

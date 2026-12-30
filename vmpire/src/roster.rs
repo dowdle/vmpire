@@ -367,7 +367,7 @@ pub fn plan(p: &Pool, list: &List, f: &Facts, passwords: Passwords) -> Plan {
     let there = |x: &&Place| x.owner.is_none() && !f.missing.contains(&x.number) && !taken.contains_key(&x.number);
     let mut fresh = f.places.iter().filter(there).filter(|x| x.is_fresh()).map(|x| x.number);
     let mut used = f.places.iter().filter(there).filter(|x| !x.is_fresh()).map(|x| x.number);
-    let mut short = 0;
+    let mut without = Vec::new();
     for (l, r) in out.lines.iter_mut().zip(&list.rows).filter(|(l, _)| l.number.is_none()) {
         // (a wrong number is an error of its own)
         if !r.number.is_empty() {
@@ -375,12 +375,29 @@ pub fn plan(p: &Pool, list: &List, f: &Facts, passwords: Passwords) -> Plan {
         }
         let reset = r.has_password() && passwords != Passwords::Nobody;
         l.number = fresh.next().or_else(|| if reset { used.next() } else { None });
-        short += usize::from(l.number.is_none());
+        if l.number.is_none() {
+            without.push(l.username.as_str());
+        }
     }
+    let short = without.len();
     if short > 0 {
         let used = used.count();
         let more = if used > 0 { format!(" ({used} that somebody had must be reset first, or be given with a starting password)") } else { String::new() };
-        out.problems.push(format!("{short} more free VMs are needed{more}: add them under Size on the pool's page first"));
+        let owned = f.places.iter().filter(|x| x.owner.is_some()).count();
+        let all = if owned > 0 && owned == f.places.len() { format!("All {owned} VMs of {} belong to someone. ", p.name) } else { String::new() };
+        let who = match without.as_slice() {
+            [a] => format!("{a} has"),
+            [a, b] => format!("{a} and {b} have"),
+            [a, b, c] => format!("{a}, {b} and {c} have"),
+            [a, b, ..] => format!("{a}, {b} and {} others have", short - 2),
+            [] => String::new(),
+        };
+        let needed = if short == 1 { "1 more free VM is needed".to_string() } else { format!("{short} more free VMs are needed") };
+        let mut says = format!("{all}{who} no VM in this pool yet, and each person in a list gets a VM of their own: {needed}{more}. Add VMs under Size on the pool's page first.");
+        if owned > 0 && list.rows.iter().any(|r| r.user_password.is_some()) {
+            says += " A list cannot add a second person to a VM that belongs to someone: log in to that VM and make the user there.";
+        }
+        out.problems.push(says);
     }
     for (l, r) in out.lines.iter_mut().zip(&list.rows) {
         let Some(n) = l.number else { continue };
@@ -707,6 +724,16 @@ mod tests {
         }
         assert!(a.lines[10].errors.is_empty() && a.lines[10].notes[0].contains("removes their files"));
         assert!(a.problems[0].contains("more free VMs"), "{:?}", a.problems);
+        // every VM has its person, and a list of users brings more people
+        let mut all = facts(&db, &p);
+        for x in &mut all.places {
+            x.owner = Some(format!("p{}", x.number));
+        }
+        let n = all.places.len();
+        let a = plan(&p, &parse(b"username,user_password\nnew1,01234567\nnew2,01234567\n").unwrap(), &all, Passwords::New);
+        assert!(a.problems[0].starts_with(&format!("All {n} VMs of kvm belong to someone. new1 and new2 have no VM")) && a.problems[0].contains("second person"), "{:?}", a.problems);
+        let a = plan(&p, &parse(b"username\nnew1\n").unwrap(), &all, Passwords::New);
+        assert!(a.problems[0].contains("new1 has no VM") && a.problems[0].contains("1 more free VM is needed") && !a.problems[0].contains("second person"), "{:?}", a.problems);
         assert!(apply(&db, &p, &a, &HashMap::new(), false).is_err());
         f.guest_user = None;
         assert!(plan(&p, &parse(b"user,password\njan,x\n").unwrap(), &Facts { running: HashSet::new(), ..f }, Passwords::New).problems[0].contains("only in Linux"));

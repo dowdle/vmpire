@@ -2105,8 +2105,9 @@ username,password
 a12b345,01234567
 ```
 
-The first line names the columns, and those decide what people get. There are
-two kinds of list:
+**One line is one person, and each person gets one VM of the pool.** The first
+line names the columns, and those decide what people get. There are two kinds
+of list:
 
 | | People get root | People get a user of their own |
 |---|---|---|
@@ -2170,6 +2171,13 @@ Good to know:
   that, use a list of only those who need it.
 - **A newer list** gives VMs to the new people and leaves the others as they
   are. It shows who has a VM but is not in the list, and removes nobody.
+- **Both kinds on one pool:** put both passwords in one list. A second list
+  with new names is for more people, who need free VMs of their own; it cannot
+  add users to VMs that belong to someone. Make those inside the VM
+  (`useradd` and `passwd`). To give people who have a VM a user as well, list
+  them under the same names with **both** passwords and choose **for everyone
+  in it**: that resets their VMs, and without `password` root has the
+  template's password again.
 - VMpire does not keep the starting passwords. Keep the file somewhere safe,
   or delete it. Numbers such as a student ID are easy to guess: have people
   change the password when they first log in (`passwd`).
