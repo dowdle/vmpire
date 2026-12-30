@@ -223,6 +223,9 @@ const SCHEMA: &[&str] = &[
     // version 20: what to know about a template (NULL: what the list of
     // cloud images says of the image it was made from)
     "ALTER TABLE templates ADD COLUMN note TEXT;",
+    // version 21: CPUs and memory of a pool's VMs (NULL: the template's)
+    "ALTER TABLE pools ADD COLUMN vcpus INTEGER;
+    ALTER TABLE pools ADD COLUMN memory_mib INTEGER;",
 ];
 
 /// Opens (creating if needed) the database and brings its schema up to date.

@@ -89,6 +89,16 @@ fn next_target(doc: &Document, bus: &str) -> Result<String> {
     bail!("no free device names left on the {bus} bus")
 }
 
+pub fn check_cpu_memory(vcpus: u32, memory_mib: u64) -> Result<()> {
+    if !(1..=256).contains(&vcpus) {
+        bail!("CPUs must be between 1 and 256");
+    }
+    if !(128..=4 * 1024 * 1024).contains(&memory_mib) {
+        bail!("memory must be between 128 MiB and 4 TiB");
+    }
+    Ok(())
+}
+
 impl Hypervisor {
     pub fn edit(&self, uuid: &str, edit: Edit) -> Result<String> {
         self.not_busy(uuid)?;
@@ -106,12 +116,7 @@ impl Hypervisor {
             let both = sys::VIR_DOMAIN_DEVICE_MODIFY_CONFIG | if running { sys::VIR_DOMAIN_DEVICE_MODIFY_LIVE } else { 0 };
             match edit {
                 Edit::CpuMemory { vcpus, memory_mib } => {
-                    if !(1..=256).contains(&vcpus) {
-                        bail!("CPUs must be between 1 and 256");
-                    }
-                    if !(128..=4 * 1024 * 1024).contains(&memory_mib) {
-                        bail!("memory must be between 128 MiB and 4 TiB");
-                    }
+                    check_cpu_memory(vcpus, memory_mib)?;
                     let root = doc.root_element();
                     let mut edits = Vec::new();
                     let vcpu = child(root, "vcpu").ok_or_else(|| anyhow!("no vcpu element"))?;

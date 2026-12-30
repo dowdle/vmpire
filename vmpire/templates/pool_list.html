@@ -29,6 +29,10 @@
       <label>Fixed address of the first VM <input name="address" maxlength="15" placeholder="automatic">
         <small>Such as 192.168.122.101; the others follow, by their numbers. Only on libvirt's own networks. Empty: any free addresses.</small></label>
     </div>
+    <div class="row2">
+      <label>CPUs of each VM <input name="vcpus" type="number" min="1" max="256" placeholder="the template's"></label>
+      <label>Memory of each VM (GiB) <input name="memory_gib" type="number" min="0.25" step="0.25" placeholder="the template's"></label>
+    </div>
     {% if storages.len() > 1 %}<label>Keep the VMs' disks in <select name="storage">{% for l in storages %}<option value="{{ l.0 }}">{{ l.1 }}</option>{% endfor %}</select></label>{% endif %}
     {% if let Some(why) = no_helper %}<small class="muted">To set the guests' host names, passwords, SSH keys and more here: {{ why }}.</small>
     {% else %}<fieldset class="guest">
@@ -37,7 +41,7 @@
     <div class="more">{{ guest|safe }}</div>
   </fieldset>
     {% endif %}
-    <label class="check"><input type="checkbox" name="assigned" value="yes"> Each VM belongs to one person, who sees no others (assign them on the pool's page)</label>
+    <label class="check"><input type="checkbox" name="assigned" value="yes"> Each VM belongs to one person, who sees only their own VM in VMpire (assign them on the pool's page)</label>
     <label class="check"><input type="checkbox" name="start" value="yes"> Start them after creating</label>
     <div><button class="btn primary" type="submit">Create pool</button></div>
   </form>{% endif %}

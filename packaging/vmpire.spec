@@ -4,7 +4,7 @@
 
 Name:           vmpire
 Version:        0.8.0
-Release:        1%{?dist}
+Release:        0.9.test%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
 License:        GPL-3.0-or-later AND 0BSD
@@ -150,6 +150,12 @@ fi
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
+* Wed Dec 30 2026 VMpire developers - 0.8.0-0.9.test
+- CPUs and memory can be set for all VMs of a pool at once, and when making it.
+- People from a list: the VM number is optional and no longer in the sample,
+  VMs taken back are given out again, and the passwords are for root unless
+  the pool's guest settings name another user. The button is always shown.
+
 * Wed Dec 30 2026 VMpire developers - 0.8.0-1
 - Pools can give each VM to one person, also from a list (CSV) that makes
   the accounts and puts a starting password into each VM; a sample list is

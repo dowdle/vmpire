@@ -1420,7 +1420,7 @@ click **Create pool**. The Pools page lists the pools:
 
 The pool's page controls all its VMs together. Its tabs are **VMs**,
 **Use**, **People** (one person for each VM, and Access), **Settings**
-(Size, Memory, Fixed addresses and CD drive), **Guest settings** and
+(Size, CPUs and memory, Memory sharing, Fixed addresses and CD drive), **Guest settings** and
 **Delete**:
 
 ![A pool's page, on its VMs tab](images/pool.png)
@@ -1432,7 +1432,13 @@ The pool's page controls all its VMs together. Its tabs are **VMs**,
 - **Size:** growing adds VMs with the lowest free numbers (filling gaps);
   shrinking deletes the highest-numbered ones with their disks (they must
   be shut off).
-- **Memory:** **Give memory they have freed back to the host** and **Never
+- **CPUs and memory:** **Apply to all its VMs** gives every VM of the pool
+  the same number of CPUs and amount of memory, and those added later too.
+  They can be chosen when the pool is made as well; left empty, they are the
+  template's. What was set for a single VM on its own page is replaced.
+  Running VMs take it at their next full start. The message says how much
+  memory they need with all of them running.
+- **Memory sharing:** **Give memory they have freed back to the host** and **Never
   share their memory with other VMs**
   ([section 5.16](#516-sharing-memory-between-vms)) for all its VMs at
   once, and for those added later. Running VMs take it at their next full
@@ -2016,8 +2022,8 @@ password, to start their VM or use its console.
      ([section 10.4](#104-fixed-addresses));
    - **Each VM belongs to one person**
      ([section 10.2](#102-a-pool-with-one-person-for-each-vm));
-   - **Set up the guests**, with the user whose password the list has, and
-     **Ask for this user's password each time**. Leave the VMs shut off.
+   - for `root` logins over SSH, **Set up the guests** with **Allow SSH
+     logins with a password**. Leave the VMs shut off.
 4. Upload the list of students, with a starting password for each VM
    ([section 10.3](#103-people-from-a-list)).
 5. Students log in to the host and from there to their VM
@@ -2048,9 +2054,9 @@ VMs** on the pool.
   inside the VM are separate: without a reset, they still work.
 - **Take back all**, when a class is over, does that for everyone at once.
   To give the VMs to the next class, upload its list
-  ([section 10.3](#103-people-from-a-list)) with a `vm_number` and a
-  password for each person: that resets their VMs, so there is no need to
-  reset them here too. Without a new list, tick **Reset them to the
+  ([section 10.3](#103-people-from-a-list)) with a password for each
+  person: that resets the VMs it gives out, so there is no need to reset
+  them here too. Without a new list, tick **Reset them to the
   template**; that also resets VMs that somebody had earlier.
 - The list shows whose each VM is. When somebody's VM is taken back, or
   their VMpire account removed, without a reset, it says who had it: their
@@ -2070,23 +2076,27 @@ each with a starting password of their own, from a CSV file (any spreadsheet
 saves one):
 
 ```
-username,full_name,email,vm_number,password
-a12b345,Jane Example,jane.example@example.edu,101,01234567
+username,full_name,email,password
+a12b345,Jane Example,jane.example@example.edu,01234567
 ```
 
-Only `username` is needed. Without a `vm_number`, people get the next free
-VMs in the order of the list. Columns with other names are left out.
+Only `username` is needed. People get the pool's free VMs in the order of the
+list: the first person the lowest number, and so on. To choose who gets which,
+add a column `vm_number`, with 101 for `kvm-101`; it can be left empty for
+those who may get any. Columns with other names are left out.
 
 A sample to try, or to start your own from, is
-`/usr/share/doc/vmpire/sample-people.csv`: `user1` to `user20`, for the VMs
-101 to 120, with the passwords `password01` to `password20`. It is for
-testing only, as anyone can guess those. The list has no addresses: make the
-pool with **First number** 101 and a **Fixed address of the first VM** that
-ends in 101, and each VM's address ends in its number.
+`/usr/share/doc/vmpire/sample-people.csv`: `user1` to `user20`, with the passwords `password01` to `password20`. It is for
+testing only, as anyone can guess those. The list has no VM numbers or
+addresses, as the pool has them: with **First number** 101 and a **Fixed
+address of the first VM** that ends in 101, `user1` gets the VM 101 at the
+address that ends in 101.
 
-1. Make the pool with enough VMs, and tick **Set up the guests** with **Ask
-   for this user's password each time**, naming the user in the VMs whose
-   password the list has. Leave the VMs shut off.
+1. Make the pool with enough VMs, and leave them shut off. The passwords in
+   the list are for `root` in each VM. If they are for another user of the
+   template, name that user in the pool's **Guest settings**. (Putting them
+   in turns on **Set up the guests** and **Ask for this user's password each
+   time** there, so a later reset by hand asks for a password.)
 2. Choose the file and click **Show what would be done**. This changes
    nothing. It shows who gets which VM and which accounts are made, and
    points out mistakes, such as a name twice, a VM that is taken, or a
@@ -2548,6 +2558,8 @@ running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
   Active Directory accounts were tried with a Samba domain, but **not yet
   with Microsoft's own**
   ([section 10.5](#105-logging-in-with-the-hosts-password)).
+- **CPUs and memory for a whole pool,** at once
+  ([section 6.5](#65-pools)).
 - **Disks:** growing a shut-off VM's disk can grow its last partition and
   file system too (Linux), and **Compact** gives space the guest has freed
   back to the host. **Export disk** makes a qcow2, VMDK or VHDX file of a

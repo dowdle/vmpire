@@ -19,7 +19,7 @@
     {% for p in plan.problems %}<div class="notice error">{{ p }}</div>{% endfor %}
     {% if plan.errors() > 0 %}<div class="notice error">{{ plan.errors() }} of {{ plan.lines.len() }} lines have errors. Nothing can be done until they are right: change the file and choose it again.</div>{% endif %}
     {% if plan.lost() > 0 %}<div class="notice error">This would reset {{ self.vms(plan.lost()) }} that people have already: everything changed on the template disks is lost.</div>{% endif %}
-    {% if plan.ok() %}<p>People in the list: {{ plan.lines.len() }}. New accounts: {{ plan.accounts() }}. VMs given out: {{ plan.given() }}. VMs reset to the template to put in a starting password: {{ plan.resets() }}.</p>{% endif %}
+    {% if plan.ok() %}<p>People in the list: {{ plan.lines.len() }}. New accounts: {{ plan.accounts() }}. VMs given out: {{ plan.given() }}. VMs reset to the template to put in a starting password: {{ plan.resets() }}.{% if plan.resets() > 0 %}{% if let Some(u) = guest_user %} The passwords are for <strong>{{ u }}</strong> in each VM.{% endif %}{% endif %}</p>{% endif %}
     {% if !v.ignored.is_empty() %}<p class="muted">Columns not used: {{ v.ignored.join(", ") }}.</p>{% endif %}
     <table class="list">
       <thead><tr><th class="num">Line</th><th>User</th><th>VM</th><th>Starting password</th><th></th></tr></thead>
@@ -48,12 +48,12 @@
     <h2>{% if preview.is_some() %}Another file{% else %}The file{% endif %}</h2>
     <form class="form upload" hx-post="/pools/{{ pool|urlencode }}/people" hx-encoding="multipart/form-data" hx-target="#people" hx-swap="outerHTML" hx-disabled-elt="find button">
       <label>CSV file <input type="file" name="file" accept=".csv,.txt,.tsv,text/csv" required>
-        <small>The first line names the columns: <code>username</code>, and if you like <code>full_name</code>, <code>email</code>, <code>vm_number</code> and <code>password</code>. Other columns are left out.</small></label>
+        <small>The first line names the columns: <code>username</code>, and if you like <code>full_name</code>, <code>email</code>, <code>vm_number</code> and <code>password</code>. Without a number, people get the VMs in the order of the list. Other columns are left out.</small></label>
       <label>Starting passwords, inside the VMs <select name="passwords">
         <option value="new"{% if wish.passwords == Passwords::New %} selected{% endif %}>for people who get a VM by this list</option>
         <option value="all"{% if wish.passwords == Passwords::All %} selected{% endif %}>for everyone in it: resets the VMs they have, too</option>
         <option value="nobody"{% if wish.passwords == Passwords::Nobody %} selected{% endif %}>do not put any in</option></select>
-        <small>{% if let Some(u) = guest_user %}For the user <strong>{{ u }}</strong> in each VM.{% else %}The pool's guest settings name no user to give them to.{% endif %} A VM is reset to the template to put one in, and must be shut off. VMpire does not keep them.</small></label>
+        <small>{% if let Some(u) = guest_user %}For the user <strong>{{ u }}</strong> in each VM.{% else %}This works only in Linux VMs.{% endif %} A VM is reset to the template to put one in, and must be shut off. VMpire does not keep them.</small></label>
       <label>To log in to VMpire's web pages, accounts without a password get <select name="web">
         {% if host_on %}<option value="host"{% if wish.web == Web::Host %} selected{% endif %}>the password they have on the host</option>{% endif %}
         <option value="random"{% if wish.web == Web::Random %} selected{% endif %}>a random password, shown to you once</option>

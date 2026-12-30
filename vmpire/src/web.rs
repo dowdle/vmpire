@@ -3151,6 +3151,9 @@ struct PoolBody {
     /// How its VMs use the host's memory, as set or as its first VM has it.
     give_back: bool,
     never_share: bool,
+    /// The same for their CPUs and memory (GiB); empty if not known.
+    vcpus: String,
+    memory_gib: String,
     /// Its VMs have no CD drive, and VMs with one that run.
     no_cd: bool,
     cd_running: Vec<String>,
@@ -3186,6 +3189,29 @@ fn pool_memory(st: &S, pool_id: i64, uuid: &str) -> anyhow::Result<()> {
         st.hv.edit(uuid, Edit::NeverShare(on))?;
     }
     Ok(())
+}
+
+/// Gives a pool VM the pool's CPUs and memory, where it has some.
+fn pool_hardware(st: &S, pool_id: i64, uuid: &str) -> anyhow::Result<()> {
+    let (vcpus, memory) = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::pools::hardware(&db, pool_id)?
+    };
+    if vcpus.is_some() || memory.is_some() {
+        let d = st.hv.details(uuid)?;
+        st.hv.edit(uuid, Edit::CpuMemory { vcpus: vcpus.unwrap_or(d.config_vcpus), memory_mib: memory.unwrap_or(d.config_memory_mib) })?;
+    }
+    Ok(())
+}
+
+/// CPUs and memory from a form; empty: None, the template's.
+fn cpu_memory(vcpus: &str, gib: &str) -> anyhow::Result<(Option<u32>, Option<u64>)> {
+    let some = |v: &str| Some(v.trim().to_string()).filter(|v| !v.is_empty());
+    let vcpus = some(vcpus).map(|v| v.parse::<u32>()).transpose().map_err(|_| anyhow::anyhow!("CPUs must be a whole number"))?;
+    let gib = some(gib).map(|v| v.parse::<f64>()).transpose().map_err(|_| anyhow::anyhow!("memory must be a number of GiB"))?;
+    let mib = gib.map(|g| (g * 1024.0).round() as u64);
+    crate::edit::check_cpu_memory(vcpus.unwrap_or(1), mib.unwrap_or(1024))?;
+    Ok((vcpus, mib))
 }
 
 fn pool_settings(st: &S, p: &crate::pools::Pool) -> Option<Settings> {
@@ -3440,6 +3466,7 @@ fn grow_pool(st: &S, pool: &str, count: u32, start: bool, secret: Option<Secret>
                 let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
                 crate::pools::add_vm(&db, p.id, n, &uuid)?;
             }
+            pool_hardware(st, p.id, &uuid).with_context(|| format!("{name} was made, but its CPUs and memory were not changed"))?;
             pool_memory(st, p.id, &uuid).with_context(|| format!("{name} was made, but its memory settings were not changed"))?;
             pool_cd(st, p.id, &uuid).with_context(|| format!("{name} was made, but its CD drive could not be taken out"))?;
             if let Some(a) = p.address(n)? {
@@ -3471,6 +3498,11 @@ struct PoolNewForm {
     first: String,
     #[serde(default)]
     address: String,
+    /// Empty: the template's.
+    #[serde(default)]
+    vcpus: String,
+    #[serde(default)]
+    memory_gib: String,
     /// Each VM belongs to one person.
     assigned: Option<String>,
     start: Option<String>,
@@ -3498,6 +3530,7 @@ async fn pool_new(State(st): State<S>, Auth(s): Auth, Form(f): Form<PoolNewForm>
             n => n.parse().ok().filter(|n| *n <= crate::pools::MAX_FIRST).ok_or_else(|| anyhow::anyhow!("the first number must be a whole number up to {}", crate::pools::MAX_FIRST))?,
         };
         let address = Some(f.address.trim()).filter(|a| !a.is_empty()).map(crate::addresses::parse).transpose()?;
+        let (vcpus, memory) = cpu_memory(&f.vcpus, &f.memory_gib)?;
         let customize = f.guest.customize.is_some();
         let (g, secret) = if customize { f.guest.settings(&user)? } else { Default::default() };
         {
@@ -3524,6 +3557,7 @@ async fn pool_new(State(st): State<S>, Auth(s): Auth, Form(f): Form<PoolNewForm>
             crate::pools::set_first_address(&db, &name, address)?;
             crate::pools::set_assigned(&db, &name, f.assigned.is_some())?;
             storage::set_of_vm_pool(&db, &name, l.id)?;
+            crate::pools::set_hardware(&db, crate::pools::get(&db, &name)?.id, vcpus, memory)?;
             if customize {
                 let id = crate::pools::get(&db, &name)?.id;
                 crate::customize::keep_for_pool(&db, id, Some(&Settings { hostname: None, ..g }))?;
@@ -3631,10 +3665,14 @@ async fn pool_body(st: &S, user: &User, name: &str, mut notice: Option<String>, 
         let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
         crate::pools::memory(&db, pool.id).unwrap_or_default()
     };
+    let hardware = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::pools::hardware(&db, pool.id).unwrap_or_default()
+    };
     let first = match pool.vms.first() {
         Some((_, u)) => {
             let (hv, u) = (st.hv.clone(), u.clone());
-            blocking(move || hv.details(&u)).await.ok().map(|d| (d.give_back, d.never_share))
+            blocking(move || hv.details(&u)).await.ok().map(|d| (d.give_back, d.never_share, d.config_vcpus, d.config_memory_mib))
         }
         None => None,
     };
@@ -3654,9 +3692,11 @@ async fn pool_body(st: &S, user: &User, name: &str, mut notice: Option<String>, 
     };
     let give_back = set.0.or(first.map(|f| f.0)).unwrap_or(true);
     let never_share = set.1.or(first.map(|f| f.1)).unwrap_or(false);
+    let vcpus = hardware.0.or(first.map(|f| f.2)).map(|n| n.to_string()).unwrap_or_default();
+    let memory_gib = hardware.1.or(first.map(|f| f.3)).map(|m| (m as f64 / 1024.0).to_string()).unwrap_or_default();
     let cloud = crate::templates::get(&st.db.lock().unwrap_or_else(|p| p.into_inner()), &pool.template).ok().map(|t| t.cloud_init());
     let guest = GuestFields { pool: true, ask: true, cloud, ..GuestFields::new(&settings.clone().unwrap_or_default(), user) };
-    Ok(PoolBody { no_cd, cd_running, give_back, never_share, settings, guest, no_helper: st.helper.missing(), job: st.hv.job(&key), others, pool, rows, list, users, groups, people, all_groups, roles: Role::ALL, notice, error })
+    Ok(PoolBody { vcpus, memory_gib, no_cd, cd_running, give_back, never_share, settings, guest, no_helper: st.helper.missing(), job: st.hv.job(&key), others, pool, rows, list, users, groups, people, all_groups, roles: Role::ALL, notice, error })
 }
 
 async fn pool_page(State(st): State<S>, Auth(s): Auth, Path(name): Path<String>) -> Response {
@@ -3731,6 +3771,7 @@ async fn pool_op(
         "size" => "Change pool size",
         "guest" => "Change pool's guest settings",
         "memory" => "Change pool's memory settings",
+        "cpu-mem" => "Change pool's CPUs, memory",
         "cd" => "Change pool's CD drives",
         "addresses" => "Change pool's fixed addresses",
         "one-each" => "Change who a pool is for",
@@ -3804,6 +3845,31 @@ async fn pool_op(
                     let left = if running.is_empty() { String::new() } else { format!(" Running, so not changed: {}. Shut them down and save this again.", running.join(", ")) };
                     format!("Took the CD drive out of {}; VMs added from now on have none.{left}", vms(taken))
                 }
+            }
+            "cpu-mem" => {
+                let (Some(vcpus), Some(mib)) = cpu_memory(&get("vcpus"), &get("memory_gib"))? else { anyhow::bail!("give the number of CPUs and the memory") };
+                {
+                    let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+                    crate::pools::set_hardware(&db, p.id, Some(vcpus), Some(mib))?;
+                }
+                let (mut done, mut running, mut failed) = (0, 0, Vec::new());
+                for (n, u) in &p.vms {
+                    match pool_hardware(&st, p.id, u) {
+                        Ok(()) => {
+                            done += 1;
+                            running += usize::from(st.hv.get(u).is_ok_and(|v| v.state.is_active()));
+                        }
+                        Err(e) => failed.push(format!("{}: {e:#}", p.vm_name(*n))),
+                    }
+                }
+                if !failed.is_empty() {
+                    anyhow::bail!("changed {}; not: {}", vms(done), failed.join("; "));
+                }
+                let size = |mib: u64| crate::hv::size_label(mib * 1024 * 1024);
+                let cpus = if vcpus == 1 { "1 CPU".to_string() } else { format!("{vcpus} CPUs") };
+                let all = if done > 1 { format!(" With all of them running, that is up to {} of memory.", size(mib * done as u64)) } else { String::new() };
+                let later = if running > 0 { format!(" {} that run take it at their next full start (shut down, then start).", vms(running)) } else { String::new() };
+                format!("Set {cpus} and {} of memory for {}, and for VMs added from now on.{all}{later}", size(mib), vms(done))
             }
             "memory" => {
                 let (give_back, never_share) = (get("give_back") == "yes", get("never_share") == "yes");
@@ -3962,7 +4028,7 @@ async fn pool_op(
                     }
                 };
                 if !reset {
-                    format!("{} Their files are still there. A new list that has a vm_number and a password for each person resets those VMs; the others must be reset before someone gets them.", take()?)
+                    format!("{} Their files are still there. A new list with a password for each person resets the VMs it gives out; the others must be reset before someone gets them.", take()?)
                 } else {
                     // (first, so that nobody can start one meanwhile)
                     let (st2, p2) = (st.clone(), crate::pools::Pool { vms: had, ..p.clone() });
@@ -4092,8 +4158,14 @@ fn people_pool(st: &S, name: &str) -> anyhow::Result<crate::pools::Pool> {
     Ok(p)
 }
 
+/// Whom the passwords of a list are for in the VMs: the user of the pool's
+/// guest settings, or root. None: they cannot be set.
 fn pool_guest_user(st: &S, p: &crate::pools::Pool) -> Option<String> {
-    pool_settings(st, p).filter(|g| g.set_password && !g.user.is_empty()).map(|g| g.user)
+    let linux = {
+        let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
+        crate::templates::get(&db, &p.template).is_ok_and(|t| !t.os.starts_with("windows"))
+    };
+    linux.then(|| pool_settings(st, p).map(|g| g.user).filter(|u| !u.is_empty()).unwrap_or_else(|| "root".into()))
 }
 
 /// What a list would do as things are now.
@@ -4268,6 +4340,12 @@ async fn pool_people_apply(State(st): State<S>, Auth(s): Auth, Path(name): Path<
         {
             let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
             roster::apply(&db, &p, &plan, &hashes, wish.web == Web::Host)?;
+            // (the resets below, and later ones, set this user's password)
+            let g = crate::customize::of_pool(&db, p.id)?.unwrap_or_default();
+            if plan.resets() > 0 && !g.set_password {
+                let user = if g.user.is_empty() { "root".into() } else { g.user.clone() };
+                crate::customize::keep_for_pool(&db, p.id, Some(&Settings { set_password: true, user, ..g }))?;
+            }
         }
         let work: Vec<(u32, Option<Secret>)> = plan
             .lines

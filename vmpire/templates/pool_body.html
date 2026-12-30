@@ -12,7 +12,7 @@
   <section class="panel" data-tab="people">
     <h2>One person for each VM</h2>
     <form class="form" hx-post="/pools/{{ p|urlencode }}/one-each" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="find button">
-      <label class="check"><input type="checkbox" name="assigned" value="yes"{% if pool.assigned %} checked{% endif %}> Each VM belongs to one person, who sees no others</label>
+      <label class="check"><input type="checkbox" name="assigned" value="yes"{% if pool.assigned %} checked{% endif %}> Each VM belongs to one person, who sees only their own VM in VMpire</label>
       <div><button class="btn" type="submit">Save</button></div>
     </form>
     {% if pool.assigned %}
@@ -42,9 +42,10 @@
       {% if let Some(u) = self.ask_for() %}<label>{{ u }}'s password after a reset <input name="password" type="password" autocomplete="new-password" maxlength="256"></label>{% endif %}
       <button class="btn danger" type="submit">Take back all</button>
     </form>
-    <p class="muted">No reset is needed if a new list follows that has a VM number and a password for each person: it resets their VMs.</p>{% endif %}
+    <p class="muted">No reset is needed if a new list follows with a password for each person: it resets the VMs it gives out.</p>{% endif %}
     <p class="muted">They can open its console and desktop, and start, stop, reboot and pause it. The next free VM is never one that still has someone's files: reset those first. Nothing is reset or deleted by itself.</p>
-    {% else %}<p class="muted">As it is now, everyone with a role on the pool has that role on all its VMs.</p>{% endif %}
+    {% else %}<p><button class="btn" type="button" disabled>People from a list…</button> <span class="muted">gives VMs to many people at once, from a CSV file. Tick the box above and click Save first.</span></p>
+    <p class="muted">As it is now, everyone with a role on the pool has that role on all its VMs.</p>{% endif %}
   </section>
   {% endif %}
   <section class="panel" id="pool-usage" data-tab="use" hx-get="/pools/{{ p|urlencode }}/usage" hx-trigger="load" hx-swap="outerHTML"><h2>Use</h2><p class="muted">Looking…</p></section>
@@ -61,7 +62,16 @@
     <p class="muted">Growing adds VMs with the lowest free numbers; shrinking deletes the highest-numbered ones, which must be shut off.</p>
   </section>
   <section class="panel">
-    <h2>Memory</h2>
+    <h2>CPUs and memory</h2>
+    <form class="inline" hx-post="/pools/{{ p|urlencode }}/cpu-mem" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="find button"{% if !rows.is_empty() %} hx-confirm="Give every VM in {{ p }} these CPUs and this memory? What was set for single VMs is replaced."{% endif %}>
+      <label>CPUs <input name="vcpus" type="number" min="1" max="256" value="{{ vcpus }}" required></label>
+      <label>Memory (GiB) <input name="memory_gib" type="number" min="0.25" step="0.25" value="{{ memory_gib }}" required></label>
+      <button class="btn" type="submit">Apply to all its VMs</button>
+    </form>
+    <p class="muted">For every VM of the pool, and those added later. Running VMs take it at their next full start: shut down, then start.</p>
+  </section>
+  <section class="panel">
+    <h2>Memory sharing</h2>
     <form class="form" hx-post="/pools/{{ p|urlencode }}/memory" hx-target="#pool" hx-swap="outerHTML" hx-disabled-elt="find button">
       <label class="check"><input type="checkbox" name="give_back" value="yes"{% if give_back %} checked{% endif %}> Give memory they have freed back to the host</label>
       <label class="check"><input type="checkbox" name="never_share" value="yes"{% if never_share %} checked{% endif %}> Never share their memory with other VMs (for sensitive data)</label>

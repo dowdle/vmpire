@@ -322,21 +322,24 @@ pub fn plan(p: &Pool, list: &List, f: &Facts, passwords: Passwords) -> Plan {
         }
         out.lines.push(l);
     }
-    // the next free ones, for the others
-    let free: Vec<u32> = f.places.iter().filter(|x| x.is_fresh() && !f.missing.contains(&x.number) && !taken.contains_key(&x.number)).map(|x| x.number).collect();
-    let mut next = free.iter().copied();
+    // the next free ones, for the others; when none is left, those that
+    // somebody had, for people whose password resets the VM
+    let there = |x: &&Place| x.owner.is_none() && !f.missing.contains(&x.number) && !taken.contains_key(&x.number);
+    let mut fresh = f.places.iter().filter(there).filter(|x| x.is_fresh()).map(|x| x.number);
+    let mut used = f.places.iter().filter(there).filter(|x| !x.is_fresh()).map(|x| x.number);
     let mut short = 0;
     for (l, r) in out.lines.iter_mut().zip(&list.rows).filter(|(l, _)| l.number.is_none()) {
         // (a wrong number is an error of its own)
         if !r.number.is_empty() {
             continue;
         }
-        l.number = next.next();
+        let reset = r.password.is_some() && passwords != Passwords::Nobody;
+        l.number = fresh.next().or_else(|| if reset { used.next() } else { None });
         short += usize::from(l.number.is_none());
     }
     if short > 0 {
-        let used = f.places.iter().filter(|x| x.owner.is_none() && x.used_by.is_some()).count();
-        let more = if used > 0 { format!(" ({used} that somebody had must be reset first)") } else { String::new() };
+        let used = used.count();
+        let more = if used > 0 { format!(" ({used} that somebody had must be reset first, or be given with a starting password)") } else { String::new() };
         out.problems.push(format!("{short} more free VMs are needed{more}: add them under Size on the pool's page first"));
     }
     for (l, r) in out.lines.iter_mut().zip(&list.rows) {
@@ -369,7 +372,7 @@ pub fn plan(p: &Pool, list: &List, f: &Facts, passwords: Passwords) -> Plan {
         }
     }
     if out.resets() > 0 && f.guest_user.is_none() {
-        out.problems.push("the pool's guest settings have no user to give the passwords to: on the pool's page, tick \"Set up the guests\" and \"Ask for this user's password each time\" and name the user".into());
+        out.problems.push("the starting passwords cannot be put in: that works only in Linux VMs. Choose \"do not put any in\"".into());
     }
     out.others = f.places.iter().filter_map(|x| x.owner.clone().map(|o| (o, x.number))).filter(|(o, _)| !names.contains_key(&o.to_lowercase())).collect();
     out
@@ -518,6 +521,7 @@ mod tests {
         let plan = plan(&p, &l, &f, Passwords::New);
         assert!(plan.ok() && plan.lines.iter().all(|l| l.notes.is_empty()));
         assert_eq!((plan.accounts(), plan.given(), plan.resets()), (20, 20, 20));
+        assert!(plan.lines.iter().enumerate().all(|(i, l)| l.number == Some(101 + i as u32) && l.username == format!("user{}", i + 1)));
     }
 
     fn place(number: u32, owner: Option<&str>, used_by: Option<&str>) -> Place {
@@ -598,6 +602,18 @@ mod tests {
         let c = plan(&p, &l, &f, Passwords::All);
         assert_eq!((c.resets(), c.lost()), (2, 1));
         assert_eq!(plan(&p, &l, &f, Passwords::Nobody).resets(), 0);
+        // the next class: VMs taken back are given out again, as their reset
+        // is part of it; without a password they are not
+        db.execute_batch("SAVEPOINT s").unwrap();
+        crate::pools::take_back_all(&db, &p).unwrap();
+        let f2 = facts(&db, &p);
+        let next = plan(&p, &parse(b"username,password\nn1,01234567\nn2,01234567\nn3,01234567\n").unwrap(), &f2, Passwords::New);
+        assert!(next.ok(), "{next:?}");
+        assert_eq!(next.lines.iter().map(|l| l.number.unwrap()).collect::<Vec<_>>(), [104, 105, 101], "those with nobody's files first");
+        assert!(next.lines[2].notes[0].contains("removes their files"));
+        let next = plan(&p, &parse(b"username\nn1\nn2\nn3\n").unwrap(), &f2, Passwords::New);
+        assert!(next.problems[0].contains("3 that somebody had"), "{:?}", next.problems);
+        db.execute_batch("ROLLBACK TO s; RELEASE s").unwrap();
         // a plan that no longer fits changes nothing
         crate::pools::assign(&db, &p, crate::access::Kind::User, "bob", None, &[]).unwrap_err();
         db.execute("UPDATE pool_vms SET owner = 1 WHERE number = 104", []).unwrap();
@@ -622,7 +638,7 @@ mod tests {
         assert!(a.problems[0].contains("more free VMs"), "{:?}", a.problems);
         assert!(apply(&db, &p, &a, &HashMap::new(), false).is_err());
         f.guest_user = None;
-        assert!(plan(&p, &parse(b"user,password\njan,x\n").unwrap(), &Facts { running: HashSet::new(), ..f }, Passwords::New).problems[0].contains("guest settings"));
+        assert!(plan(&p, &parse(b"user,password\njan,x\n").unwrap(), &Facts { running: HashSet::new(), ..f }, Passwords::New).problems[0].contains("only in Linux"));
     }
 
     #[test]

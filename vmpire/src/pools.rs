@@ -266,6 +266,17 @@ pub fn set_memory(db: &Connection, pool_id: i64, give_back: bool, never_share: b
     Ok(())
 }
 
+/// CPUs and memory (MiB) for the pool's VMs, None where they are as the
+/// template has them.
+pub fn hardware(db: &Connection, pool_id: i64) -> Result<(Option<u32>, Option<u64>)> {
+    Ok(db.query_row("SELECT vcpus, memory_mib FROM pools WHERE id = ?1", params![pool_id], |r| Ok((r.get(0)?, r.get::<_, Option<i64>>(1)?.map(|m| m as u64))))?)
+}
+
+pub fn set_hardware(db: &Connection, pool_id: i64, vcpus: Option<u32>, memory_mib: Option<u64>) -> Result<()> {
+    db.execute("UPDATE pools SET vcpus = ?2, memory_mib = ?3 WHERE id = ?1", params![pool_id, vcpus, memory_mib.map(|m| m as i64)])?;
+    Ok(())
+}
+
 /// Whether the pool's VMs have their CD drives taken out.
 pub fn no_cd(db: &Connection, pool_id: i64) -> Result<bool> {
     Ok(db.query_row("SELECT no_cd FROM pools WHERE id = ?1", params![pool_id], |r| r.get(0))?)
@@ -450,6 +461,9 @@ mod tests {
         assert!(places(&db, id).unwrap().iter().all(|x| x.owner.is_none()) && role("bob", "b").is_none());
         assert_eq!(places(&db, id).unwrap()[1].used_by.as_deref(), Some("bob"));
         db.execute_batch("ROLLBACK TO s; RELEASE s").unwrap();
+        assert_eq!(hardware(&db, id).unwrap(), (None, None));
+        set_hardware(&db, id, Some(4), Some(6144)).unwrap();
+        assert_eq!(hardware(&db, id).unwrap(), (Some(4), Some(6144)));
         // nor is the VM of a removed account
         crate::accounts::remove_user(&db, "bob").unwrap();
         assert_eq!(places(&db, id).unwrap()[1], Place { number: 2, uuid: "b".into(), owner: None, used_by: Some("bob".into()) });
