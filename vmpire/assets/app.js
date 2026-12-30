@@ -150,3 +150,60 @@ document.addEventListener('htmx:afterSwap', (e) => {
   document.addEventListener('htmx:afterSwap', () => all(false));
   all(false);
 })();
+
+// The VM list: a pool's VMs are shown when it is opened, which this browser
+// remembers, as the list is drawn again every few seconds. The filter shows
+// only VMs with its text in their names, with their pools open.
+(() => {
+  const box = document.getElementById('vm-filter'), list = document.getElementById('vm-table');
+  if (!box || !list) return;
+  const KEY = 'vmpire-open-pools';
+  let open = new Set();
+  try { open = new Set(JSON.parse(localStorage.getItem(KEY)) || []); } catch { /* nothing kept */ }
+  const keep = () => { try { localStorage.setItem(KEY, JSON.stringify([...open])); } catch { /* only for now */ } };
+  const tools = box.closest('.vm-tools'), none = document.getElementById('vm-none');
+  const show = () => {
+    const text = box.value.trim().toLowerCase();
+    const vms = list.querySelectorAll('tr.vm'), pools = list.querySelectorAll('tbody[data-pool]');
+    let found = 0;
+    vms.forEach((r) => {
+      const other = !r.dataset.name.toLowerCase().includes(text);
+      r.classList.toggle('other', other);
+      if (!other) found += 1;
+    });
+    pools.forEach((p) => {
+      const opened = text ? true : open.has(p.dataset.pool);
+      p.hidden = !p.querySelector('tr.vm:not(.other)');
+      p.classList.toggle('open', opened);
+      const arrow = p.querySelector('.arrow');
+      arrow.setAttribute('aria-expanded', String(opened));
+      arrow.disabled = !!text;
+    });
+    tools.hidden = vms.length < 2 && !text;
+    tools.querySelectorAll('[data-pools]').forEach((b) => { b.hidden = !pools.length; b.disabled = !!text; });
+    none.hidden = !(text && vms.length && !found);
+    const table = list.querySelector('table');
+    if (table) table.hidden = !none.hidden;
+  };
+  box.addEventListener('input', show);
+  tools.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-pools]');
+    if (!b) return;
+    list.querySelectorAll('tbody[data-pool]').forEach((p) => {
+      if (b.dataset.pools === 'open') open.add(p.dataset.pool); else open.delete(p.dataset.pool);
+    });
+    keep();
+    show();
+  });
+  list.addEventListener('click', (e) => {
+    const row = e.target.closest('tr.pool');
+    if (!row || e.target.closest('a') || box.value.trim()) return;
+    const name = row.parentElement.dataset.pool;
+    if (!open.delete(name)) open.add(name);
+    keep();
+    show();
+  });
+  document.addEventListener('htmx:afterSwap', show);
+  window.addEventListener('pageshow', show); // (Back brings the filter's text back)
+  show();
+})();

@@ -4,7 +4,7 @@
 
 Name:           vmpire
 Version:        0.8.0
-Release:        0.12.test%{?dist}
+Release:        0.13.test%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
 License:        GPL-3.0-or-later AND 0BSD
@@ -152,6 +152,10 @@ fi
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
+* Wed Dec 30 2026 VMpire developers - 0.8.0-0.13.test
+- The list of VMs puts the VMs of a pool together in one row that opens and
+  closes, with how many are in which state, and can be filtered by name.
+
 * Wed Dec 30 2026 VMpire developers - 0.8.0-0.12.test
 - Moving a template or a disk: the choices leave out where it is now.
 - The lists of VMs show every VM's distribution, not only of those whose page

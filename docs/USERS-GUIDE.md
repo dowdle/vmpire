@@ -435,6 +435,15 @@ VMpire go back to the page you started with.
 The VM list updates itself every few seconds: a VM that someone else
 starts turns green without reloading.
 
+The VMs of a pool share one row, which says how many there are and how many
+are running, shut off, paused or crashed. Click the row to see them, and
+again to close it; **Open all** and **Close all** do it for every pool. Your
+browser remembers which pools are open. Who may see only one VM of a pool
+has it in the list like any other VM.
+
+**Filter by name** shows only the VMs whose names contain what you type, and
+opens their pools meanwhile. Empty it to see all of them again.
+
 ### 4.3 Your account
 
 **My account** (click your name) shows your level and whether you can
@@ -2598,6 +2607,8 @@ running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
 - **VMs and templates can be renamed** ([section 5.3](#53-a-vms-page),
   [section 6.2](#62-making-a-template)), and the Templates page says why a
   template cannot be deleted yet.
+- **The VM list puts the VMs of a pool in one row** that opens and closes,
+  and has a filter for names ([section 4.2](#42-around-the-pages)).
 - **CPUs and memory for a whole pool,** at once
   ([section 6.5](#65-pools)).
 - **Disks:** growing a shut-off VM's disk can grow its last partition and

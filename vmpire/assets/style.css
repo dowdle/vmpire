@@ -45,6 +45,19 @@ table.vms .name { font-weight: 600; }
 table.vms .actions, table.list .actions { text-align: right; white-space: nowrap; }
 table.vms .actions .btn { margin-left: 4px; }
 
+table.vms th { border-bottom: 0; }
+table.vms td { border-bottom: 0; border-top: 1px solid var(--line); }
+table.vms tr.pool { cursor: pointer; }
+table.vms tr.pool .muted { font-weight: 400; }
+table.vms tbody[data-pool]:not(.open) tr.vm, table.vms tr.vm.other { display: none; }
+table.vms tbody[data-pool] tr.vm .name { padding-left: 38px; }
+table.vms .arrow { width: 24px; margin-left: -6px; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+table.vms .arrow::before { content: "\25B8"; }
+table.vms tbody.open .arrow::before { content: "\25BE"; }
+.vm-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
+.vm-tools[hidden] { display: none; }
+.vm-tools input { font: inherit; color: var(--ink); width: 240px; max-width: 100%; padding: 5px 9px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.vm-tools + #vm-table table.vms { margin-top: 10px; }
 .badge { display: inline-block; padding: 1px 9px; border-radius: 10px; font-size: 12px; font-weight: 600; color: #fff; background: var(--off); }
 .badge.running { background: var(--ok); }
 .badge.paused, .badge.busy { background: var(--warn); }

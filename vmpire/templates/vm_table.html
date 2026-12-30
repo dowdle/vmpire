@@ -1,12 +1,19 @@
 {% if let Some(e) = error %}<div class="notice error">{{ e }}</div>{% endif %}
-{% if rows.is_empty() %}
+{% if parts.is_empty() %}
 <p class="empty">{% if admin %}No virtual machines on this host yet.{% else %}No virtual machines are assigned to you yet.{% endif %}</p>
 {% else %}
 <table class="vms">
   <thead><tr><th>Name</th><th>State</th><th class="num">CPUs</th><th class="num">Memory</th><th>Autostart</th>{% if !admin %}<th>You</th>{% endif %}<th></th></tr></thead>
-  <tbody>
-  {% for r in rows %}
-    <tr>
+  {% for p in parts %}
+  <tbody{% if let Some(n) = p.pool %} data-pool="{{ n }}"{% endif %}>
+  {% if let Some(n) = p.pool %}
+    <tr class="pool">
+      <td class="name"><button type="button" class="arrow" id="open-pool-{{ n }}" aria-expanded="false" aria-label="The VMs of the pool {{ n }}"></button>{% if admin %}<a href="/pools/{{ n|urlencode }}">{{ n }}</a>{% else %}{{ n }}{% endif %} <span class="muted">pool, {{ p.rows.len() }} VMs</span></td>
+      <td colspan="{% if admin %}5{% else %}6{% endif %}">{% for s in p.states() %}<span class="badge {{ s.0.class() }}">{{ s.1 }} {{ s.0.label() }}</span> {% endfor %}</td>
+    </tr>
+  {% endif %}
+  {% for r in p.rows %}
+    <tr class="vm" data-name="{{ r.vm.name }}">
       <td class="name">{{ r.icon|safe }}<a href="/vms/{{ r.vm.uuid }}">{{ r.vm.name }}</a></td>
       <td><span class="badge {{ r.vm.state.class() }}">{{ r.vm.state.label() }}</span></td>
       <td class="num">{{ r.vm.vcpus }}</td>
@@ -20,5 +27,6 @@
     </tr>
   {% endfor %}
   </tbody>
+  {% endfor %}
 </table>
 {% endif %}

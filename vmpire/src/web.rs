@@ -5,7 +5,7 @@ use crate::helper::Secret;
 use crate::access::{self, Role};
 use crate::accounts::{self, Level, Session, User};
 use crate::edit::Edit;
-use crate::hv::{Action, Hypervisor, IsoFile, VmDetails, VmSummary};
+use crate::hv::{Action, Hypervisor, IsoFile, VmDetails, VmState, VmSummary};
 use crate::log;
 use crate::spec::{Firmware, Net, OsKind, VmSpec};
 use crate::storage;
@@ -20,7 +20,7 @@ use axum::{Router, middleware};
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
 use rusqlite::Connection;
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -843,10 +843,49 @@ struct Row {
     role: Option<Role>,
 }
 
+/// A part of the VM list: one VM, or those of a pool, which can be closed.
+struct Part {
+    pool: Option<String>,
+    rows: Vec<Row>,
+}
+
+impl Part {
+    fn name(&self) -> String {
+        self.pool.as_deref().or(self.rows.first().map(|r| r.vm.name.as_str())).unwrap_or_default().to_lowercase()
+    }
+    /// How many of its VMs are in each state, for those that are in any.
+    fn states(&self) -> Vec<(VmState, usize)> {
+        use VmState::*;
+        let n = |s| self.rows.iter().filter(|r| r.vm.state == s).count();
+        [Crashed, Other, Paused, Suspended, Running, ShuttingDown, ShutOff].into_iter().map(|s| (s, n(s))).filter(|s| s.1 > 0).collect()
+    }
+}
+
+/// Puts the VMs of each pool together, by their numbers, and all in the order
+/// of their names. Who sees only one VM of a pool has it as any other VM.
+fn parts(rows: Vec<Row>, pools: &[crate::pools::Pool]) -> Vec<Part> {
+    let places: HashMap<&str, (usize, u32)> = pools.iter().enumerate().flat_map(|(i, p)| p.vms.iter().map(move |v| (v.1.as_str(), (i, v.0)))).collect();
+    let mut of: BTreeMap<usize, Vec<(u32, Row)>> = BTreeMap::new();
+    let mut out = Vec::new();
+    for r in rows {
+        match places.get(r.vm.uuid.to_ascii_lowercase().as_str()) {
+            Some((i, n)) => of.entry(*i).or_default().push((*n, r)),
+            None => out.push(Part { pool: None, rows: vec![r] }),
+        }
+    }
+    for (i, mut rows) in of {
+        rows.sort_by_key(|r| r.0);
+        let pool = (rows.len() > 1).then(|| pools[i].name.clone());
+        out.push(Part { pool, rows: rows.into_iter().map(|r| r.1).collect() });
+    }
+    out.sort_by_key(|p| p.name());
+    out
+}
+
 #[derive(Template)]
 #[template(path = "vm_table.html")]
 struct VmTable {
-    rows: Vec<Row>,
+    parts: Vec<Part>,
     error: Option<String>,
     admin: bool,
 }
@@ -881,9 +920,10 @@ async fn table(st: &S, user: &User, error: Option<String>) -> VmTable {
                     Some(Row { icon, buttons: buttons(st, user, role, &vm), vm, role: Some(role) })
                 })
                 .collect();
-            VmTable { rows, error, admin: user.is_admin() }
+            let parts = parts(rows, &crate::pools::list(&db).unwrap_or_default());
+            VmTable { parts, error, admin: user.is_admin() }
         }
-        Err(e) => VmTable { rows: vec![], error: Some(format!("{e:#}")), admin: user.is_admin() },
+        Err(e) => VmTable { parts: vec![], error: Some(format!("{e:#}")), admin: user.is_admin() },
     }
 }
 
@@ -5585,6 +5625,33 @@ async fn novnc_file(State(st): State<S>, _a: Auth, Path(path): Path<String>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vm_list_by_pool() {
+        let row = |name: &str, uuid: &str, state| Row {
+            icon: String::new(),
+            vm: VmSummary { name: name.into(), uuid: uuid.into(), state, vcpus: 1, memory_mib: 512, autostart: false },
+            buttons: vec![],
+            role: None,
+        };
+        let db = crate::db::open_memory().unwrap();
+        db.pragma_update(None, "foreign_keys", false).unwrap(); // (nobody made these)
+        db.execute_batch(
+            "INSERT INTO templates (id, name, os, disks, domain_xml, source_vm, created_by, created_at) VALUES (1, 't', 'linux', '', '', 'x', 1, 1);
+             INSERT INTO pools (id, name, template_id, created_by, created_at) VALUES (1, 'Lab', 1, 1, 1), (2, 'web', 1, 1, 1);
+             INSERT INTO pool_vms (pool_id, number, vm_uuid) VALUES (1, 100, 'a100'), (1, 99, 'a99'), (2, 1, 'b1'), (2, 2, 'b2');",
+        )
+        .unwrap();
+        let pools = crate::pools::list(&db).unwrap();
+        // (of the pool web only one VM is seen)
+        let rows = vec![row("alone", "c1", VmState::Running), row("Lab-100", "A100", VmState::Crashed), row("Lab-99", "a99", VmState::Running), row("web-02", "b2", VmState::ShutOff), row("mail", "c2", VmState::Running)];
+        let p = parts(rows, &pools);
+        let seen: Vec<_> = p.iter().map(|p| (p.pool.as_deref(), p.rows.iter().map(|r| r.vm.name.as_str()).collect::<Vec<_>>())).collect();
+        assert_eq!(seen, [(None, vec!["alone"]), (Some("Lab"), vec!["Lab-99", "Lab-100"]), (None, vec!["mail"]), (None, vec!["web-02"])]);
+        assert_eq!(p[1].states(), [(VmState::Crashed, 1), (VmState::Running, 1)]);
+        let html = VmTable { parts: p, error: None, admin: false }.render().unwrap();
+        assert!(html.contains("pool, 2 VMs") && html.contains("1 crashed") && !html.contains("/pools/"));
+    }
 
     #[test]
     fn novnc_paths() {
