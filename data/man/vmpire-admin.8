@@ -2,7 +2,7 @@
 .nr HY 0
 .nh
 .SH NAME
-vmpire-admin \- manage VMpire's accounts, groups and storage locations
+vmpire-admin \- manage VMpire's accounts, groups and storage locations, and look for updates
 .SH SYNOPSIS
 .B vmpire-admin
 .RB [ \-\-config
@@ -15,12 +15,15 @@ vmpire-admin \- manage VMpire's accounts, groups and storage locations
 .SH DESCRIPTION
 .B vmpire-admin
 changes VMpire's accounts and groups, and adds storage locations, from the
-host's command line. Everything else is done in the web interface
+host's command line. It also tells whether a newer VMpire is out.
+Everything else is done in the web interface
 .RB ( vmpired (8)).
 It is the way to make the first administrator after installing VMpire.
 .PP
 Run it as root, with
-.BR sudo .
+.B sudo
+.RB ( update
+needs no root).
 It then works as the
 .B vmpire
 user, the one the web service runs as, so that VMpire's database keeps its
@@ -122,6 +125,21 @@ and
 and folders whose parent folders other users cannot enter. Needs root. The
 new location is for administrators only until it is opened to users on the
 Storage page.
+.TP
+.B update
+Tell which version of VMpire is installed, and whether a newer package for
+this host is on GitHub. Works for any user, and changes nothing. VMpire
+never looks by itself.
+.TP
+\fBupdate \-\-download\fR [\fIFOLDER\fR]
+If there is a newer one, download it into
+.I FOLDER
+(the current one if none is given), compare its SHA\-256 checksum with the
+release's, and show the
+.BR dnf (8)
+command that installs it. A download whose checksum is wrong is deleted.
+Nothing is installed. A package that is there already is checked, not
+downloaded again. The packages are not signed.
 .SH OPTIONS
 .TP
 .BI \-\-config " FILE"
@@ -154,6 +172,8 @@ only show something are not logged.
 .SH EXIT STATUS
 0 when it worked, 1 when it did not (the reason is on standard error), 2
 for a command it does not know.
+.B update
+ends with 0 whether there is a newer version or not.
 .SH FILES
 .TP
 .I /etc/vmpire/vmpire.conf
@@ -188,6 +208,14 @@ VM disks on a second disk, mounted on
 .RS
 .EX
 sudo vmpire-admin storage add big /srv/vms
+.EE
+.RE
+.PP
+A newer version, if there is one:
+.PP
+.RS
+.EX
+vmpire\-admin update \-\-download
 .EE
 .RE
 .SH SEE ALSO

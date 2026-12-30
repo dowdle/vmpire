@@ -63,7 +63,7 @@ _vmpire_admin()
     local me=${words[0]} n=${#args[@]}
 
     if ((n == 0)); then
-        local commands="add passwd host-login test-login level can-create remove list groups group storage"
+        local commands="add passwd host-login test-login level can-create remove list groups group storage update"
         ((${#conf[@]})) || commands+=" --config --help --version"
         COMPREPLY=($(compgen -W "$commands" -- "$cur"))
         return
@@ -105,6 +105,13 @@ _vmpire_admin()
             case $n in
                 1) COMPREPLY=($(compgen -W "add" -- "$cur")) ;;
                 3) _filedir -d ;;
+            esac
+            ;;
+        update)
+            # update --download FOLDER
+            case $n in
+                1) COMPREPLY=($(compgen -W "--download" -- "$cur")) ;;
+                2) _filedir -d ;;
             esac
             ;;
         group)

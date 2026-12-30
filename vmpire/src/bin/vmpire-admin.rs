@@ -2,7 +2,7 @@
 
 use anyhow::{Result, bail};
 use std::io::{BufRead, IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use vmpire::accounts::{self, Level};
 use rusqlite::Connection;
 use vmpire::groups;
@@ -38,6 +38,10 @@ commands:
   storage add NAME FOLDER
                        keep VM disks in FOLDER too (empty or new, on a disk
                        that is mounted already); needs root
+  update               tell whether a newer package of VMpire is on GitHub
+  update --download [FOLDER]
+                       download it into FOLDER (here if none is given), and
+                       show how to install it; installs nothing
   --help, --version    show this, or the version
 The password is read from the terminal, or from standard input if it is not one.
 The last administrator with a VMpire password cannot be removed or made a user.";
@@ -71,7 +75,10 @@ fn run() -> Result<()> {
             println!("vmpire-admin {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
-        [] => {
+        ["update"] => return vmpire::update::run(None),
+        ["update", "--download"] => return vmpire::update::run(Some(Path::new("."))),
+        ["update", "--download", folder] if !folder.starts_with('-') => return vmpire::update::run(Some(Path::new(folder))),
+        [] | ["update", ..] => {
             eprintln!("{USAGE}");
             std::process::exit(2);
         }

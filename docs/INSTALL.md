@@ -247,6 +247,11 @@ with its disks.
 
 ## Upgrading and removing
 
+`vmpire-admin update` tells whether a newer package is on GitHub;
+`vmpire-admin update --download` downloads the one for this host into the
+current folder, checks its SHA-256 checksum, and shows the `dnf` command to
+install it with. It installs nothing itself.
+
 Upgrading the package restarts vmpired if it runs. Removing it stops the
 service; VMs, their disks and the storage pools stay (they belong to
 libvirt). VMpire's

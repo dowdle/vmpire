@@ -79,7 +79,7 @@ distribution:
 | **vmpired** | VMpire's service, written in Rust. It serves the web interface over HTTPS, checks who may do what, and talks to libvirt. |
 | **SQLite** | VMpire's own small database, inside vmpired: accounts, groups, roles, templates and pools. |
 | **noVNC** | Shows a VM's screen in the browser (the console). |
-| **vmpire-admin** | Manages accounts and groups from a shell. |
+| **vmpire-admin** | Manages accounts and groups from a shell, and looks for newer versions of VMpire. |
 | **QEMU guest agent** | Runs inside a VM and tells VMpire about the guest. Optional. |
 | **Entanglement** | A remote desktop for Linux, installed inside desktop VMs. Optional; a separate project. |
 
@@ -251,6 +251,27 @@ the address it listens on.
 
 Upgrading the package restarts vmpired if it runs; VMs keep running. Its
 database is upgraded on the first start.
+
+To see whether a newer package is on the project's releases page, and to
+download it into the current folder:
+
+```
+vmpire-admin update
+vmpire-admin update --download
+```
+
+The first only looks. The second picks the package for this host (Fedora or
+Enterprise Linux), compares its SHA-256 checksum with the release's, and
+shows the `dnf` command that installs it. It installs nothing itself:
+upgrade when it suits you, or put the package in your own repository. To
+download into another folder, name it after `--download`. Neither needs
+root, and VMpire never looks for new versions by itself. The packages are
+not signed: the checksum tells that the download is what GitHub has, not who
+made it.
+
+A host that gets VMpire from a repository of yours can go on doing so; the
+command then tells whether that repository is behind. It says so too when
+the installed version is newer than the published one, such as a test build.
 
 Removing the package stops the service. VMs, their disks and the storage
 pools stay: they belong to libvirt. VMpire's accounts and certificate
@@ -757,6 +778,8 @@ user, while the service runs.
 | `vmpire-admin group leave GROUP USER` | takes a user out of a group |
 | `vmpire-admin storage` | lists the storage locations ([section 5.12](#512-storage-locations)) |
 | `vmpire-admin storage add NAME FOLDER` | adds one |
+| `vmpire-admin update` | tells whether a newer package of VMpire is out ([section 2.5](#25-upgrading-and-removing)); needs no root |
+| `vmpire-admin update --download [FOLDER]` | downloads it, and shows how to install it |
 
 The password is read from the terminal, or from standard input when that
 is not a terminal, which allows scripts:
@@ -785,7 +808,8 @@ It completes:
 - `--user`, `--can-create` and `--host` after `add NAME`, each once;
 - group names after `group remove`, `join` and `leave`; after
   `group join GROUP` the accounts not in that group, and after
-  `group leave GROUP` its members.
+  `group leave GROUP` its members;
+- `--download` after `update`, and then folders.
 
 Account and group names come from VMpire's database, which only root can
 read, so they are completed in a root shell (`sudo -i`). With `sudo
@@ -2414,6 +2438,9 @@ and only while someone looks at the dashboard or a pool.
   must be plain file and folder names before they become part of an
   address, and nothing from them is downloaded until an administrator
   imports it.
+- `vmpire-admin update` asks GitHub for VMpire's releases, over HTTPS, only
+  when it is run. It downloads packages from the project's own releases
+  only, and deletes one whose checksum is not the release's.
 
 ---
 
@@ -2438,6 +2465,9 @@ running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
   disk to download ([section 5.3](#53-a-vms-page)).
 - **Templates that VMs use can be moved** to another storage location, while
   those VMs are shut off.
+- **`vmpire-admin update`** tells whether a newer package of VMpire is on
+  GitHub, and with `--download` fetches the one for the host and checks it.
+  Installing it is left to you ([section 2.5](#25-upgrading-and-removing)).
 - **VMs with a saved state** (from `virsh managedsave`): **Guest settings**
   now refuses to change their disks, which would damage the guest's file
   systems when it resumes.

@@ -41,6 +41,7 @@ pub mod reach;
 pub mod storage;
 pub mod storage_setup;
 pub mod templates;
+pub mod update;
 pub mod web;
 
 /// Default location of the configuration file.
