@@ -1,5 +1,12 @@
 //! VMpire: web-based management of KVM virtual machines through libvirt.
 
+/// The version with the package's release, such as 0.8.1-1.fc45, which the
+/// package's build sets; without one, only the version.
+pub const VERSION: &str = match option_env!("VMPIRE_RELEASE") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 pub mod access;
 pub mod accounts;
 pub mod config;

@@ -4,7 +4,7 @@
 
 Name:           vmpire
 Version:        0.8.1
-Release:        0.3.test%{?dist}
+Release:        0.4.test%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
 License:        GPL-3.0-or-later AND 0BSD
@@ -73,6 +73,7 @@ CFG
 
 %build
 export RUSTFLAGS="%{build_rustflags}"
+export VMPIRE_RELEASE="%{version}-%{release}"
 cargo build --release --frozen --offline
 
 %install
@@ -83,6 +84,7 @@ install -D -m 644 docs/sample-people-users.csv %{buildroot}%{_docdir}/%{name}/sa
 
 %check
 export RUSTFLAGS="%{build_rustflags}"
+export VMPIRE_RELEASE="%{version}-%{release}"
 cargo test --release --frozen --offline
 
 %post
@@ -152,6 +154,9 @@ fi
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
+* Wed Dec 30 2026 VMpire developers - 0.8.1-0.4.test
+- The dashboard shows VMpire's whole version, with the package's release.
+
 * Wed Dec 30 2026 VMpire developers - 0.8.1-0.3.test
 - Browsers fetch the pages' style and scripts anew after an upgrade.
 
