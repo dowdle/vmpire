@@ -149,6 +149,8 @@ fi
 
 %changelog
 * Wed Dec 30 2026 VMpire developers - 0.8.0-0.7.test
+- The list of cloud images says which have cloud-init, and has two that do
+  not: Debian's nocloud image and Fedora Server's.
 - vmpire-admin update tells whether a newer package is on GitHub, and with
   --download fetches the one for the host and checks it.
 

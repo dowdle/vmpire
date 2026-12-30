@@ -15,7 +15,8 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-/// One distribution's newest cloud image.
+/// A distribution's newest cloud image, or its newest ready-made image
+/// without cloud-init, where it has one.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Image {
     /// Its key in the list, such as "debian".
@@ -33,9 +34,34 @@ pub struct Image {
     pub page: String,
     /// A name for a template made from it.
     pub template: String,
+    /// It has cloud-init. (Lists kept by 0.8.0-0.7.test or before have only
+    /// such images, and do not say.)
+    #[serde(default = "yes")]
+    pub cloud_init: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Image {
+    /// Which of the list it is: a distribution may have one of each kind.
+    pub fn id(&self) -> String {
+        if self.cloud_init { self.key.clone() } else { format!("{}-plain", self.key) }
+    }
+    /// Such as "Debian 13 without cloud-init".
+    pub fn label(&self) -> String {
+        if self.cloud_init { self.release.clone() } else { format!("{} without cloud-init", self.release) }
+    }
+    /// What to know about an image without cloud-init.
+    pub fn note(&self) -> &'static str {
+        match self.key.as_str() {
+            _ if self.cloud_init => "",
+            "debian" => "Has only root, and no SSH server. Set a password for root when making a VM from it; without one, it asks at its first start, on its console.",
+            "fedora" => "Fedora Server. Asks for a user and password at its first start, on its console.",
+            _ => "",
+        }
+    }
     /// The image's file name.
     pub fn file(&self) -> &str {
         self.url.rsplit('/').next().unwrap_or(&self.url)
@@ -80,6 +106,8 @@ const DISTROS: [(&str, &str, &str); 6] = [
     ("centos", "CentOS Stream", "https://www.centos.org/download/"),
 ];
 
+const FEDORA_SERVER_PAGE: &str = "https://docs.fedoraproject.org/en-US/fedora-server/virtualization/vm-install-diskimg-fedoraserver/";
+
 fn page(key: &str) -> String {
     DISTROS.iter().find(|d| d.0 == key).map(|d| d.2).unwrap_or_default().to_string()
 }
@@ -94,7 +122,9 @@ pub fn built_in() -> Catalog {
         sums: sums.into(),
         page: page(key),
         template: template.into(),
+        cloud_init: true,
     };
+    let plain = |i: Image, page: &str| Image { cloud_init: false, page: page.into(), ..i };
     Catalog {
         checked: None,
         problems: vec![],
@@ -107,6 +137,17 @@ pub fn built_in() -> Catalog {
                 "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/Fedora-Cloud-45-1.4-x86_64-CHECKSUM",
                 "fedora-45-cloud",
             ),
+            plain(
+                i(
+                    "fedora",
+                    "Fedora 45",
+                    "1.4",
+                    "https://download.fedoraproject.org/pub/fedora/linux/releases/45/Server/x86_64/images/Fedora-Server-Guest-Generic-45-1.4.x86_64.qcow2",
+                    "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Server/x86_64/images/Fedora-Server-45-1.4-x86_64-CHECKSUM",
+                    "fedora-45-server",
+                ),
+                FEDORA_SERVER_PAGE,
+            ),
             i(
                 "debian",
                 "Debian 13",
@@ -114,6 +155,17 @@ pub fn built_in() -> Catalog {
                 "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2",
                 "https://cloud.debian.org/images/cloud/trixie/latest/SHA512SUMS",
                 "debian-13-cloud",
+            ),
+            plain(
+                i(
+                    "debian",
+                    "Debian 13",
+                    "",
+                    "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-nocloud-amd64.qcow2",
+                    "https://cloud.debian.org/images/cloud/trixie/latest/SHA512SUMS",
+                    "debian-13-plain",
+                ),
+                &page("debian"),
             ),
             i(
                 "ubuntu",
@@ -219,6 +271,13 @@ pub fn load(state_dir: &Path) -> Catalog {
     for i in c.images.iter_mut().filter(|i| i.key == "debian") {
         i.url = i.url.replace("-genericcloud-", "-generic-");
     }
+    // A list kept by 0.8.0-0.7.test or before has none without cloud-init.
+    for b in built_in().images.into_iter().filter(|b| !b.cloud_init) {
+        if !c.images.iter().any(|i| i.id() == b.id()) {
+            let at = c.images.iter().rposition(|i| i.key == b.key).map_or(c.images.len(), |n| n + 1);
+            c.images.insert(at, b);
+        }
+    }
     c
 }
 
@@ -226,17 +285,17 @@ pub fn load(state_dir: &Path) -> Catalog {
 /// keeps what it found. Ones that cannot be read keep what was known.
 pub fn refresh(state_dir: &Path, now: i64) -> Result<Catalog> {
     let distros: Vec<(&str, &str)> = DISTROS.iter().map(|d| (d.0, d.1)).collect();
-    refresh_list(&path(state_dir), built_in(), &distros, |k| find(k).map(|i| vec![i]), now)
+    refresh_list(&path(state_dir), built_in(), &distros, find, now)
 }
 
-fn find(key: &str) -> Result<Image> {
+fn find(key: &str) -> Result<Vec<Image>> {
     match key {
-        "fedora" => fedora(),
+        "fedora" => Ok(vec![fedora()?, fedora_server()?]),
         "debian" => debian(),
-        "ubuntu" => ubuntu(),
-        "almalinux" => almalinux(),
-        "rocky" => rocky(),
-        "centos" => centos(),
+        "ubuntu" => Ok(vec![ubuntu()?]),
+        "almalinux" => Ok(vec![almalinux()?]),
+        "rocky" => Ok(vec![rocky()?]),
+        "centos" => Ok(vec![centos()?]),
         _ => bail!("unknown"),
     }
 }
@@ -320,38 +379,45 @@ pub fn checksum_for(sums: &str, file: &str) -> Result<crate::images::Checksum> {
 }
 
 fn image(key: &str, release: String, build: String, url: String, sums: String, template: String) -> Image {
-    Image { key: key.into(), release, build, url, sums, page: page(key), template }
+    Image { key: key.into(), release, build, url, sums, page: page(key), template, cloud_init: true }
 }
 
 /// Fedora: the highest release with Cloud Base Generic images.
 fn fedora() -> Result<Image> {
+    let (n, build, url, sums) = fedora_image("Cloud", "Fedora-Cloud-Base-Generic", "Fedora-Cloud")?;
+    Ok(image("fedora", format!("Fedora {n}"), build, url, sums, format!("fedora-{n}-cloud")))
+}
+
+/// Fedora Server's image for VMs, which has no cloud-init.
+fn fedora_server() -> Result<Image> {
+    let (n, build, url, sums) = fedora_image("Server", "Fedora-Server-Guest-Generic", "Fedora-Server")?;
+    let i = image("fedora", format!("Fedora {n}"), build, url, sums, format!("fedora-{n}-server"));
+    Ok(Image { cloud_init: false, page: FEDORA_SERVER_PAGE.into(), ..i })
+}
+
+/// The release, build, address and checksum file of an edition's image.
+fn fedora_image(edition: &str, name: &str, sums_name: &str) -> Result<(u32, String, String, String)> {
     let base = "https://dl.fedoraproject.org/pub/fedora/linux/releases/";
     for n in numbered(&fetch(base)?, "").into_iter().take(3) {
-        let dir = format!("{base}{n}/Cloud/x86_64/images/");
+        let dir = format!("{base}{n}/{edition}/x86_64/images/");
         let Ok(list) = fetch(&dir) else { continue };
         let files = listing(&list);
-        let prefix = format!("Fedora-Cloud-Base-Generic-{n}-");
+        let prefix = format!("{name}-{n}-");
         let Some(file) = files.iter().filter(|f| f.starts_with(&prefix) && f.ends_with(".x86_64.qcow2")).max() else { continue };
         let build = file[prefix.len()..].trim_end_matches(".x86_64.qcow2").to_string();
-        let Some(sums) = files.iter().find(|f| f.starts_with(&format!("Fedora-Cloud-{n}-")) && f.ends_with("-x86_64-CHECKSUM")) else {
+        let Some(sums) = files.iter().find(|f| f.starts_with(&format!("{sums_name}-{n}-")) && f.ends_with("-x86_64-CHECKSUM")) else {
             continue;
         };
-        return Ok(image(
-            "fedora",
-            format!("Fedora {n}"),
-            build,
-            format!("https://download.fedoraproject.org/pub/fedora/linux/releases/{n}/Cloud/x86_64/images/{file}"),
-            format!("{dir}{sums}"),
-            format!("fedora-{n}-cloud"),
-        ));
+        return Ok((n, build, format!("https://download.fedoraproject.org/pub/fedora/linux/releases/{n}/{edition}/x86_64/images/{file}"), format!("{dir}{sums}")));
     }
-    bail!("found no Cloud Base Generic image")
+    bail!("found no {name} image")
 }
 
 /// Debian: of the releases' `latest` folders, the one with the highest
 /// number in its generic image's name. (Not genericcloud: its kernel has no
-/// graphics, USB or mouse drivers, which a desktop needs.)
-fn debian() -> Result<Image> {
+/// graphics, USB or mouse drivers, which a desktop needs.) And beside it the
+/// nocloud image, which is the one without cloud-init.
+fn debian() -> Result<Vec<Image>> {
     let base = "https://cloud.debian.org/images/cloud/";
     let mut best: Option<(u32, String)> = None;
     for dir in listing(&fetch(base)?) {
@@ -371,14 +437,15 @@ fn debian() -> Result<Image> {
     }
     let (n, name) = best.ok_or_else(|| anyhow!("found no generic image"))?;
     let dir = format!("{base}{name}/latest/");
-    Ok(image(
-        "debian",
-        format!("Debian {n}"),
-        String::new(),
-        format!("{dir}debian-{n}-generic-amd64.qcow2"),
-        format!("{dir}SHA512SUMS"),
-        format!("debian-{n}-cloud"),
-    ))
+    let plain = format!("debian-{n}-nocloud-amd64.qcow2");
+    if !names(&fetch(&format!("{dir}SHA512SUMS"))?, &plain) {
+        bail!("found no nocloud image");
+    }
+    let one = |file: String, template: String| image("debian", format!("Debian {n}"), String::new(), format!("{dir}{file}"), format!("{dir}SHA512SUMS"), template);
+    Ok(vec![
+        one(format!("debian-{n}-generic-amd64.qcow2"), format!("debian-{n}-cloud")),
+        Image { cloud_init: false, ..one(plain, format!("debian-{n}-plain")) },
+    ])
 }
 
 /// Ubuntu: the newest LTS release that is still supported, as the main
@@ -536,7 +603,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let c = refresh(&dir, 0).unwrap();
         for i in &c.images {
-            println!("{:18} {:18} {}\n{:38}{}", i.release, i.build, i.url, "", i.sums);
+            println!("{:32} {:18} {}\n{:52}{}", i.label(), i.build, i.url, "", i.sums);
             let sums = fetch(&i.sums).unwrap();
             checksum_for(&sums, i.file()).unwrap();
         }
@@ -549,16 +616,24 @@ mod tests {
     fn kept_and_completed() {
         let dir = std::env::temp_dir().join(format!("vmpire-catalog-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(load(&dir).images.len(), DISTROS.len());
+        let ids = |c: &Catalog| c.images.iter().map(Image::id).collect::<Vec<_>>();
+        let all = ["fedora", "fedora-plain", "debian", "debian-plain", "ubuntu", "almalinux", "rocky", "centos"];
+        assert_eq!(ids(&load(&dir)), all);
+        assert!(load(&dir).images.iter().all(|i| i.cloud_init == i.note().is_empty()));
         let mut c = built_in();
-        c.images.retain(|i| i.key == "debian");
+        c.images.retain(|i| i.id() == "debian");
         c.images[0].release = "Debian 14".into();
         c.images[0].url = c.images[0].url.replace("-generic-", "-genericcloud-");
-        std::fs::write(path(&dir), serde_json::to_vec(&c).unwrap()).unwrap();
+        // (as an earlier version kept it: without saying cloud_init)
+        let old = serde_json::to_string(&c).unwrap().replace(",\"cloud_init\":true", "");
+        assert!(!old.contains("cloud_init"));
+        std::fs::write(path(&dir), old).unwrap();
         let l = load(&dir);
-        assert_eq!(l.images.len(), DISTROS.len());
-        assert_eq!(l.images[1].release, "Debian 14");
-        assert_eq!(l.images[1].file(), "debian-13-generic-amd64.qcow2");
+        assert_eq!(ids(&l), all);
+        assert_eq!((l.images[2].release.as_str(), l.images[2].cloud_init), ("Debian 14", true));
+        assert_eq!(l.images[2].file(), "debian-13-generic-amd64.qcow2");
+        assert_eq!(l.images[3].file(), "debian-13-nocloud-amd64.qcow2");
+        assert_eq!(l.images[3].label(), "Debian 13 without cloud-init");
         assert_eq!(l.images[0].key, "fedora");
         std::fs::remove_dir_all(&dir).unwrap();
     }

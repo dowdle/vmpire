@@ -2632,13 +2632,15 @@ async fn cloud_images_check(State(st): State<S>, Auth(s): Auth) -> Response {
                 .images
                 .iter()
                 .filter(|i| !before.images.iter().any(|b| b.url == i.url && b.build == i.build))
-                .map(|i| if i.build.is_empty() { i.release.clone() } else { format!("{} (build {})", i.release, i.build) })
+                .map(|i| if i.build.is_empty() { i.label() } else { format!("{} (build {})", i.label(), i.build) })
                 .collect();
-            let n = c.images.len() - c.problems.len().min(c.images.len());
+            // (one line each for the distributions that could not be read)
+            let all = c.images.iter().filter(|i| i.cloud_init).count();
+            let n = all - c.problems.len().min(all);
             let msg = if changed.is_empty() {
-                format!("Checked {n} of {}: no newer images.", c.images.len())
+                format!("Checked {n} of {all} distributions: no newer images.")
             } else {
-                format!("Checked {n} of {}. Newer: {}.", c.images.len(), changed.join(", "))
+                format!("Checked {n} of {all} distributions. Newer: {}.", changed.join(", "))
             };
             act.end(&Ok::<_, String>(msg.clone()));
             (Some(msg), None)
@@ -2730,7 +2732,7 @@ async fn import_parts(st: &S, user: &User, image: Option<String>) -> (ImportForm
     let images = cloud_images(st, user, None, None);
     if let Some(key) = image
         && form.may_download
-        && let Some(i) = images.c.images.iter().find(|i| i.key == key)
+        && let Some(i) = images.c.images.iter().find(|i| i.id() == key)
     {
         let taken = {
             let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
@@ -2739,7 +2741,7 @@ async fn import_parts(st: &S, user: &User, image: Option<String>) -> (ImportForm
         form.i.name = if taken { String::new() } else { i.template.clone() };
         form.i.url = i.url.clone();
         form.i.checksum = i.sums.clone();
-        form.i.cloud_init = true;
+        form.i.cloud_init = i.cloud_init;
         form.i.os = "linux".into();
         if taken {
             form.error = Some(format!("There is already a template named {}: give this one another name.", i.template));

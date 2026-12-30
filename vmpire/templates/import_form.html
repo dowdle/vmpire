@@ -17,13 +17,13 @@
     <label>CPUs <input name="vcpus" type="number" min="1" max="256" value="{{ i.vcpus }}" required></label>
     <label>Memory (GiB) <input name="memory_gib" type="number" min="0.25" step="0.25" value="{{ i.memory_gib }}" required></label>
     <label>Disk (GiB) <input name="disk_gib" type="number" min="1" max="65536" value="{{ i.disk_gib }}" required>
-      <small>At least this large (or the image's size, if larger). Cloud images have small disks; their VMs grow the file system to fill this.</small></label>
+      <small>At least this large (or the image's size, if larger). Cloud images have small disks; with cloud-init, their VMs grow the file system to fill this.</small></label>
   </div>
   <label>Network
     <select name="net">{% for n in nets %}<option value="{{ n.0 }}"{% if n.0 == i.net %} selected{% endif %}>{{ n.1 }}</option>{% endfor %}</select></label>
   {% if storages.len() > 1 %}<label>Keep it in <select name="storage">{% for l in storages %}<option value="{{ l.0 }}"{% if l.0 == i.storage %} selected{% endif %}>{{ l.1 }}</option>{% endfor %}</select></label>{% endif %}
-  <label class="check"><input type="checkbox" name="cloud_init" value="yes"{% if i.cloud_init %} checked{% endif %}> It is a cloud image: its VMs are set up by cloud-init (Linux)</label>
-  <small class="muted">Each VM made from it then needs a user to log in as, with a password or an SSH key, which cloud-init creates at the first start; it also grows the disk's file system and installs packages. Untick it for an image without cloud-init, such as a VM's disk from another host: it is then used as it is.</small>
+  <label class="check"><input type="checkbox" name="cloud_init" value="yes"{% if i.cloud_init %} checked{% endif %}> It has cloud-init, which sets up its VMs (most Linux cloud images)</label>
+  <small class="muted">Each VM made from it then needs a user to log in as, with a password or an SSH key, which cloud-init creates at the first start; it also grows the disk's file system and installs packages. Untick it for an image without cloud-init, such as Debian's "nocloud" image, Fedora Server's, or a VM's disk from another host: it is then used as it is.</small>
   <fieldset>
     <legend>The image</legend>
     {% if may_download %}<label>Download it from <input name="url" type="url" value="{{ i.url }}" placeholder="https://…/Fedora-Cloud-Base-Generic-45-1.1.x86_64.qcow2">

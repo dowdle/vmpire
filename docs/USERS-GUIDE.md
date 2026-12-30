@@ -1478,7 +1478,8 @@ first start.
 its images and a file of checksums. The image to take is the one for
 **x86_64** (also called amd64) in **qcow2** format (Ubuntu's `.img` files
 are qcow2 too). The **Cloud images** tab of VMpire's **Templates** page lists the newest of
-each:
+each, and says of each whether it has cloud-init
+([images without it](#images-without-cloud-init)):
 
 ![Where to get cloud images, on the Templates page](images/cloud-images.png)
 
@@ -1486,7 +1487,7 @@ each:
   image's and the checksum file's names link to the files themselves.
 - **Use this image** (administrators) opens the **Import** tab with the
   image's address, its checksum file's address and a template name, such
-  as `rocky-10-cloud`, filled in, and ticks **It is a cloud image**. Check the rest and click
+  as `rocky-10-cloud`, filled in, and ticks **It has cloud-init** if the image does. Check the rest and click
   **Import**: VMpire reads the checksum file, downloads the image on the
   host and compares the two.
 - **Check for newer images** (administrators) asks each distribution's
@@ -1533,7 +1534,7 @@ can have VMpire download an image):
 | Disk | The size of the template's disk, at least the image's own. Cloud images have small disks (Fedora's and Debian's are 3 to 5 GiB): give the size VMs should have, such as 20 GiB. It costs no space: a disk takes only what is written to it. |
 | Network | What VMs made from it are connected to. It must hand out addresses by DHCP, as libvirt's `default` network does. |
 | Keep it in | The storage location, if there are several ([section 5.12](#512-storage-locations)). |
-| It is a cloud image | Tick it for cloud images: their VMs are set up by cloud-init. Untick it for anything else. |
+| It has cloud-init | Tick it for images with cloud-init, as most Linux cloud images are: it then sets up their VMs. Untick it for anything else. |
 | Download it from | *Administrators:* the image's address. VMpire downloads it on the host itself, which is usually much faster than through your browser. |
 | Checksum | Optional, and recommended with a download: the image's SHA-256 or SHA-512 checksum from the same page. You can paste the whole line from the `SHA256SUMS`, `SHA512SUMS` or `CHECKSUM` file, or give the checksum file's address (`https://…`), as **Use this image** does: VMpire then reads it and takes the line for the image's file name. A download that does not match it is refused. |
 | Upload it | Or choose the image file on your computer. |
@@ -1596,9 +1597,48 @@ from a VM. Mind that:
   prepared with sysprep;
 - **Set up the guest** works as for other templates: the user must
   already exist in the image;
-- a cloud image imported *without* cloud-init cannot be logged in to and
+- an image that has cloud-init, imported with the box unticked, cannot be logged in to and
   often has no network: its cloud-init finds no settings and turns itself
-  off. Always tick **It is a cloud image** for cloud images.
+  off. Always tick **It has cloud-init** for those.
+
+#### Images without cloud-init
+
+cloud-init does a good deal by itself, such as growing the file system
+whenever the disk is larger. If you would rather have a system that stays
+as you set it up, two distributions make an image without it, and the
+**Cloud images** tab lists them with **No** under *cloud-init*:
+
+| Image | What it is like |
+|---|---|
+| [Debian 13](https://cloud.debian.org/images/cloud/) `debian-13-nocloud-amd64.qcow2` | A small Debian with only `root`, and no SSH server or guest agent. Debian says of it that it "does not run cloud-init". It gets its network by DHCP. The partition and file system stay as they are when the disk is larger. |
+| [Fedora 45 Server](https://docs.fedoraproject.org/en-US/fedora-server/virtualization/vm-install-diskimg-fedoraserver/) `Fedora-Server-Guest-Generic-45-1.4.x86_64.qcow2` | Fedora Server as its installer would make it, with the SSH server, Cockpit and the guest agent, on LVM. At the first start it asks on the console for a user and password. The last **partition** grows at every start to fill the disk, by `systemd-repart`, but the logical volume and file system do not. |
+
+The other distributions in the list make none that we know of (December
+2026): the cloud images of Ubuntu (the minimal ones too), Rocky Linux and
+CentOS Stream have cloud-init, as AlmaLinux's GenericCloud does. AlmaLinux's
+OpenNebula image has OpenNebula's `one-context` instead, which does the same
+kind of work. For these, install one VM from an ISO image
+([section 5.2](#52-creating-a-vm)) and make a template from it
+([section 6.2](#62-making-a-template)): it has no cloud-init either.
+
+**Using one.** Import it, and make a VM from the template. Then:
+
+- **Debian:** tick **Set up the guest**, and give `root` a new password. For
+  SSH, add `openssh-server` under **Packages to install**, and an SSH key
+  for `root`: Debian's SSH server refuses root's password. Without a
+  password for `root`, Debian asks its setup questions on the console at the
+  first start.
+- **Fedora Server:** start it, open the console, and answer the questions
+  (choose the time zone, create a user, then `c` to continue). The
+  questions come in every VM made from this template, also with **Set up the
+  guest**; the host name given there stays, but the time zone becomes the
+  one chosen in the questions (New York, if left alone).
+
+To have copies that ask nothing, set one VM up as you like it, with your
+user and software, and **turn it into a template**, generalized
+([section 6.2](#62-making-a-template)). VMs from that one start ready to
+use, with a new machine ID and SSH host keys, and **Set up the guest**
+can give each its host name and password.
 
 ### 6.7 cloud-init, explained
 
@@ -2236,7 +2276,7 @@ Active Directory) in the template.
 - **Importing a disk image fails:** the Templates page says why. Unpack
   compressed files first, and convert images made of several files into
   one ([section 6.6](#66-templates-from-disk-images)). "There is no
-  cloud-init in this image": untick **It is a cloud image**. A download
+  cloud-init in this image": untick **It has cloud-init**. A download
   that fails says what the server answered; the address must be the
   image itself, not its download page.
 - **Check for newer images could not check a distribution:** the host
@@ -2465,6 +2505,9 @@ running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
   disk to download ([section 5.3](#53-a-vms-page)).
 - **Templates that VMs use can be moved** to another storage location, while
   those VMs are shut off.
+- **Images without cloud-init:** the list of cloud images says which have
+  cloud-init, and offers Debian's and Fedora Server's, which do not
+  ([section 6.6](#images-without-cloud-init)).
 - **`vmpire-admin update`** tells whether a newer package of VMpire is on
   GitHub, and with `--download` fetches the one for the host and checks it.
   Installing it is left to you ([section 2.5](#25-upgrading-and-removing)).
@@ -2541,7 +2584,7 @@ running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
   no extra drivers.
 
 **Good to know:** the packages now require `qemu-img` and `curl`. A cloud
-image must be imported with **It is a cloud image** ticked: without
+image must be imported with **It has cloud-init** ticked: without
 cloud-init, most have no network and no way to log in. VMs made from a
 cloud template need a user other than root, with a password or an SSH key.
 
