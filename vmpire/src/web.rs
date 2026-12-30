@@ -3301,6 +3301,15 @@ struct PoolRow {
     /// Whose it is, in a pool whose VMs each belong to one person.
     place: crate::pools::Place,
     icon: String,
+    /// The full name of whose it is, if they have given one.
+    full_name: String,
+}
+
+impl PoolRow {
+    /// What the list's filter looks in.
+    fn find(&self) -> String {
+        [&self.name, self.place.owner.as_ref().unwrap_or(&String::new()), &self.full_name, self.place.used_by.as_ref().unwrap_or(&String::new())].map(String::as_str).join("\n")
+    }
 }
 
 struct PoolSummary {
@@ -3515,7 +3524,7 @@ impl PoolRows<'_> {
     }
     /// What it shows now; it is drawn again when this changes.
     fn was(&self) -> String {
-        let all: String = self.rows.iter().map(|r| format!("{} {} {} {:?} {:?}\n", r.uuid, r.name, r.vm.as_ref().map_or("", |v| v.state.slug()), r.place.owner, r.place.used_by)).collect();
+        let all: String = self.rows.iter().map(|r| format!("{} {} {} {} {:?} {:?}\n", r.full_name, r.uuid, r.name, r.vm.as_ref().map_or("", |v| v.state.slug()), r.place.owner, r.place.used_by)).collect();
         format!("{:x}", all.bytes().fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b))))
     }
 }
@@ -3552,16 +3561,18 @@ fn pool_places(st: &S, p: &crate::pools::Pool) -> Vec<crate::pools::Place> {
 
 fn rows_of(st: &S, p: &crate::pools::Pool, places: &[crate::pools::Place]) -> Vec<PoolRow> {
     find_distros(st, p.vms.iter().map(|v| v.1.as_str()));
-    let distros = {
+    let (distros, names) = {
         let db = st.db.lock().unwrap_or_else(|p| p.into_inner());
-        crate::distro::vms(&db).unwrap_or_default()
+        (crate::distro::vms(&db).unwrap_or_default(), crate::profiles::full_names(&db).unwrap_or_default())
     };
     p.vms
         .iter()
         .map(|(n, u)| {
             let vm = st.hv.get(u).ok();
             let icon = distros.get(&u.to_ascii_lowercase()).map(|d| distro_img(d, "small")).unwrap_or_default();
-            PoolRow { icon, number: *n, name: vm.as_ref().map(|v| v.name.clone()).unwrap_or_else(|| p.vm_name(*n)), uuid: u.clone(), vm, place: places.iter().find(|x| x.number == *n).cloned().unwrap_or_else(|| crate::pools::Place { number: *n, uuid: u.clone(), owner: None, used_by: None }) }
+            let place = places.iter().find(|x| x.number == *n).cloned().unwrap_or_else(|| crate::pools::Place { number: *n, uuid: u.clone(), owner: None, used_by: None });
+            let full_name = place.owner.as_ref().and_then(|o| names.get(o)).cloned().unwrap_or_default();
+            PoolRow { icon, full_name, number: *n, name: vm.as_ref().map(|v| v.name.clone()).unwrap_or_else(|| p.vm_name(*n)), uuid: u.clone(), vm, place }
         })
         .collect()
 }
@@ -4922,6 +4933,8 @@ struct UserList {
     /// (user id, group names)
     groups: Vec<(i64, Vec<String>)>,
     users: Vec<User>,
+    /// Full names by user name, for those with one.
+    names: HashMap<String, String>,
     me_id: i64,
     levels: [Level; 2],
     /// When each user's picture was set, for those with one.
@@ -4950,6 +4963,16 @@ impl UserList {
     fn groups_of(&self, id: &i64) -> Vec<String> {
         self.groups.iter().find(|g| g.0 == *id).map(|g| g.1.clone()).unwrap_or_default()
     }
+    fn full_name(&self, username: &str) -> &str {
+        self.names.get(username).map_or("", String::as_str)
+    }
+    /// What the list's filter looks in.
+    fn find(&self, u: &User) -> String {
+        let mut all = vec![u.username.clone(), self.full_name(&u.username).into()];
+        all.extend(self.groups_of(&u.id));
+        all.extend(self.vms_of(&u.id).into_iter().map(|v| v.1));
+        all.join("\n")
+    }
     /// A user's VMs: (UUID, name, manages), by name.
     fn vms_of(&self, id: &i64) -> Vec<(String, String, bool)> {
         self.vms.iter().filter(|v| v.0 == *id).map(|v| (v.1.clone(), v.2.clone(), v.3)).collect()
@@ -4977,7 +5000,8 @@ async fn user_list(st: &S, me_id: i64, notice: Option<String>, error: Option<Str
     let groups = users.iter().map(|u| (u.id, crate::groups::of_user(&db, u).unwrap_or_default())).collect();
     let pictures = crate::profiles::pictures(&db).unwrap_or_default();
     let without = accounts::without_password(&db).unwrap_or_default();
-    UserList { host_on: st.host.on, without, vms, groups, users, me_id, levels: Level::ALL, pictures, error, notice }
+    let names = crate::profiles::full_names(&db).unwrap_or_default();
+    UserList { names, host_on: st.host.on, without, vms, groups, users, me_id, levels: Level::ALL, pictures, error, notice }
 }
 
 async fn users_page(State(st): State<S>, Auth(s): Auth) -> Response {

@@ -6,6 +6,7 @@
   <p class="muted">Made from the template <strong>{{ pool.template }}</strong> on {{ pool.created() }}.</p>
   <nav class="tabs" aria-label="Parts of this page"><a href="#vms">VMs</a><a href="#use">Use</a><a href="#people">People</a><a href="#settings">Settings</a><a href="#guest-settings">Guest settings</a><a href="#delete">Delete</a></nav>
   <div data-tab="vms">{% if job.is_none() %}{{ self.bulk()|safe }}{% endif %}
+  <div class="vm-tools"{% if rows.len() < 2 %} hidden{% endif %}><input id="pool-vms-filter" type="search" data-filter="#pool-vms" placeholder="Filter by VM or person" aria-label="Show only VMs with this in their name or their user's" maxlength="60" spellcheck="false"> <span class="muted" data-note="The buttons above still act on every VM of the pool." role="status"></span></div>
   {{ self.list_rows()|safe }}</div>
   {% if job.is_some() %}<section class="panel" data-tab="settings guest-settings delete"><p class="muted">The pool is busy; this can be changed when it is done.</p></section>{% endif %}
   {% if job.is_none() %}

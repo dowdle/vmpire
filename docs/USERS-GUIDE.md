@@ -740,6 +740,8 @@ new ones:
 
 - **Add a user:** a user name, a password, the **level** (Administrator
   or User) and, for users, **Can create VMs**.
+- **Filter by name, group or VM,** above the list, shows only the users who
+  have what you type in their user name, full name, groups or VMs.
 - Change a user's level, whether they can create VMs, or set a new
   password (**Set**) in their row. A new password ends that user's
   sessions.
@@ -1484,6 +1486,9 @@ The pool's page controls all its VMs together. Its tabs are **VMs**,
   assigned on their own pages.
 - **Delete pool** deletes the pool with all its VMs and their disks (all
   shut off).
+- **Filter by VM or person,** above the VMs, finds a VM by its name, or by the
+  user name or full name of the person it belongs to. The buttons for the
+  whole pool, such as **Reset all to template**, still act on every VM.
 
 Setting up guests takes some seconds for each VM. The page shows how far it
 is; you can leave it meanwhile.
@@ -2608,7 +2613,8 @@ running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
   [section 6.2](#62-making-a-template)), and the Templates page says why a
   template cannot be deleted yet.
 - **The VM list puts the VMs of a pool in one row** that opens and closes,
-  and has a filter for names ([section 4.2](#42-around-the-pages)).
+  and has a filter for names ([section 4.2](#42-around-the-pages)). The Users
+  page and a pool's page have a filter too.
 - **CPUs and memory for a whole pool,** at once
   ([section 6.5](#65-pools)).
 - **Disks:** growing a shut-off VM's disk can grow its last partition and

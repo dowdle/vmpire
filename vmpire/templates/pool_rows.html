@@ -3,11 +3,11 @@
   <table class="list">
     <thead><tr><th class="num">No.</th><th>VM</th>{% if assigned %}<th>Belongs to</th>{% endif %}<th>State</th><th>CPUs</th><th>Memory</th><th></th></tr></thead>
     <tbody>{% for r in rows %}
-      <tr>
+      <tr data-find="{{ r.find() }}">
         <td class="num muted">{{ r.number }}</td>
         {% if let Some(vm) = r.vm %}
         <td>{{ r.icon|safe }}<a href="/vms/{{ r.uuid }}"><strong>{{ r.name }}</strong></a></td>
-        {% if assigned %}<td>{% if let Some(o) = r.place.owner %}{{ o }}{% else if let Some(u) = r.place.used_by %}<span class="muted">nobody; {{ u }} had it, not reset since</span>{% else %}<span class="muted">nobody</span>{% endif %}</td>{% endif %}
+        {% if assigned %}<td>{% if let Some(o) = r.place.owner %}{{ o }}{% if !r.full_name.is_empty() %} <span class="muted">{{ r.full_name }}</span>{% endif %}{% else if let Some(u) = r.place.used_by %}<span class="muted">nobody; {{ u }} had it, not reset since</span>{% else %}<span class="muted">nobody</span>{% endif %}</td>{% endif %}
         <td><span class="badge {{ vm.state.class() }}">{{ vm.state.label() }}</span></td>
         <td>{{ vm.vcpus }}</td><td>{{ vm.memory() }}</td>
         <td class="actions">{% if vm.state.is_active() %}<a class="btn small" href="/vms/{{ r.uuid }}/console" target="_blank" rel="noopener">Console</a>{% endif %}</td>

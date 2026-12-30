@@ -207,3 +207,36 @@ document.addEventListener('htmx:afterSwap', (e) => {
   window.addEventListener('pageshow', show); // (Back brings the filter's text back)
   show();
 })();
+
+// Filters of other lists: <input data-filter="#list"> shows only the rows
+// whose data-find has its text. The list, and the box itself, can be drawn
+// again meanwhile: the text stays.
+(() => {
+  const texts = {};
+  const show = (box) => {
+    const rows = document.querySelectorAll(box.dataset.filter + ' tr[data-find]');
+    const text = box.value.trim().toLowerCase();
+    let found = 0;
+    rows.forEach((r) => {
+      const other = !r.dataset.find.toLowerCase().includes(text);
+      r.classList.toggle('other', other);
+      if (!other) found += 1;
+    });
+    const tools = box.closest('.vm-tools'), note = tools.querySelector('[data-note]');
+    tools.hidden = rows.length < 2 && !text;
+    const says = text ? `Showing ${found} of ${rows.length}. ${note.dataset.note}` : '';
+    if (note.textContent !== says) note.textContent = says;
+  };
+  const all = () => document.querySelectorAll('input[data-filter]').forEach((box) => {
+    if (box.id in texts && box.value !== texts[box.id]) box.value = texts[box.id];
+    show(box);
+  });
+  document.addEventListener('input', (e) => {
+    if (!e.target.matches || !e.target.matches('input[data-filter]')) return;
+    texts[e.target.id] = e.target.value;
+    show(e.target);
+  });
+  document.addEventListener('htmx:afterSwap', all);
+  window.addEventListener('pageshow', all);
+  all();
+})();

@@ -15,5 +15,6 @@
     {% if host_on %}<label class="check"><input type="checkbox" name="host" value="yes"> <span>Logs in with the host's password: leave the password empty, and give the name as <code>whoami</code> shows it on the host</span></label>{% endif %}
     <div><button class="btn primary" type="submit">Add user</button></div>
   </form>
+  <div class="vm-tools" hidden><input id="user-list-filter" type="search" data-filter="#user-list" placeholder="Filter by name, group or VM" aria-label="Show only users with this in their name, groups or VMs" maxlength="60" spellcheck="false"> <span class="muted" data-note="" role="status"></span></div>
   <div id="user-list">{{ list|safe }}</div>
 {% endblock %}

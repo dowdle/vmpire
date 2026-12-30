@@ -158,6 +158,13 @@ pub fn pictures(db: &Connection) -> Result<std::collections::HashMap<i64, i64>> 
     Ok(r)
 }
 
+/// The full names of the users who have one, by user name.
+pub fn full_names(db: &Connection) -> Result<std::collections::HashMap<String, String>> {
+    let mut q = db.prepare("SELECT u.username, p.full_name FROM profiles p JOIN users u ON u.id = p.user_id WHERE p.full_name <> ''")?;
+    let r = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+    Ok(r)
+}
+
 /// Saving notes over a version that is no longer the newest.
 #[derive(Debug)]
 pub struct Changed(pub Notes);

@@ -49,7 +49,7 @@ table.vms th { border-bottom: 0; }
 table.vms td { border-bottom: 0; border-top: 1px solid var(--line); }
 table.vms tr.pool { cursor: pointer; }
 table.vms tr.pool .muted { font-weight: 400; }
-table.vms tbody[data-pool]:not(.open) tr.vm, table.vms tr.vm.other { display: none; }
+table.vms tbody[data-pool]:not(.open) tr.vm, table.vms tr.vm.other, table.list tr.other { display: none; }
 table.vms tbody[data-pool] tr.vm .name { padding-left: 38px; }
 table.vms .arrow { width: 24px; margin-left: -6px; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
 table.vms .arrow::before { content: "\25B8"; }
