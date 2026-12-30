@@ -2606,6 +2606,13 @@ https://github.com/dowdle/vmpire/releases, with SHA-256 checksums in
 `SHA256SUMS`; they are not signed. Upgrading restarts VMpire, but VMs keep
 running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
 
+### 0.8.1
+
+- **Fixed:** moving the disk of a shut-off VM made from a template to another
+  storage location turned it into a full copy, which took more space and could
+  no longer be reset to its template. A VM whose disk was moved that way with
+  an earlier version stays a full copy.
+
 ### 0.8.0 (December 2026)
 
 - **A VM for each person,** for classes and labs: pools whose VMs each belong

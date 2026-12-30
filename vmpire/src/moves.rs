@@ -19,7 +19,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use virt::connect::Connect;
 use virt::domain::Domain;
+use virt::storage_pool::StoragePool;
 use virt::storage_vol::StorageVol;
+use virt::stream::Stream;
 use virt::sys;
 
 /// How far a job is.
@@ -217,11 +219,12 @@ fn run(hv: &Hypervisor, p: &Plan) -> Result<String> {
     let src = c.lookup_storage_vol_by_path(&p.from).map_err(err)?;
     let pool = Hypervisor::pool(&c, &p.pool)?;
     let new = if p.running {
-        StorageVol::create_xml(&pool, &p.volume_xml(), 0)
+        StorageVol::create_xml(&pool, &p.volume_xml(), 0).map_err(err)
+    } else if let Some((base, _)) = &p.backing {
+        copy_overlay(&c, &d, &pool, &src, &p.file, base)
     } else {
-        StorageVol::create_xml_from(&pool, &p.volume_xml(), &src, 0)
+        StorageVol::create_xml_from(&pool, &p.volume_xml(), &src, 0).map_err(err)
     }
-    .map_err(err)
     .context("cannot copy the disk")?;
     let path = new.path().map_err(err)?;
     let switched = if p.running { run_live(hv, p, &d, &path) } else { switch_definition(&c, &d, &p.target, &p.from, &path) };
@@ -241,6 +244,85 @@ fn run(hv: &Hypervisor, p: &Plan) -> Result<String> {
         Ok(()) => Ok(done),
         Err(e) => Ok(format!("{done} The old file, {}, could not be deleted: {}.", p.from, e.message())),
     }
+}
+
+/// Copies an image that is based on another, such as a template's, byte by
+/// byte, so that the copy is based on it too: libvirt's own copies hold all of
+/// what is in both. On failure there is no copy.
+fn copy_overlay(c: &Connect, d: &Domain, pool: &StoragePool, src: &StorageVol, file: &str, base: &str) -> Result<StorageVol> {
+    // (raw, so that libvirt writes nothing of its own into it)
+    let xml = format!("<volume><name>{}</name><capacity>0</capacity><allocation>0</allocation><target><format type='raw'/></target></volume>", esc(file));
+    let changed = || Ok::<_, anyhow::Error>(changed_at(&src.xml_desc(0).map_err(err)?));
+    let before = changed()?;
+    let new = StorageVol::create_xml(pool, &xml, 0).map_err(err)?;
+    let r = (|| {
+        copy_bytes(c, src, &new)?;
+        // (nothing keeps others, such as virsh, from starting it meanwhile)
+        if d.is_active().map_err(err)? || changed()? != before {
+            bail!("the VM was started, or its disk changed, during the copy; the disk stays where it was");
+        }
+        settled(|| pool.refresh(0).map_err(err))?;
+        let v = pool.lookup_storage_vol_by_name(file).map_err(err)?;
+        if crate::templates::backing_path(&v.xml_desc(0).map_err(err)?).as_deref() != Some(base) {
+            bail!("the copy is not based on {base}");
+        }
+        Ok(v)
+    })();
+    if r.is_err() {
+        let _ = settled(|| new.delete(0).map_err(err));
+    }
+    r
+}
+
+/// When an image was last written to, from libvirt's description of it.
+fn changed_at(volume_xml: &str) -> Option<String> {
+    let doc = Document::parse(volume_xml).ok()?;
+    doc.descendants().find(|n| n.has_tag_name("mtime"))?.text().map(String::from)
+}
+
+fn copy_bytes(c: &Connect, src: &StorageVol, new: &StorageVol) -> Result<()> {
+    let (from, to) = (Stream::new(c, 0).map_err(err)?, Stream::new(c, 0).map_err(err)?);
+    src.download(&from, 0, 0, 0).map_err(err)?;
+    if let Err(e) = new.upload(&to, 0, 0, 0) {
+        let _ = from.abort();
+        return Err(err(e));
+    }
+    let mut buf = vec![0; 256 * 1024];
+    let r = (|| {
+        loop {
+            let n = from.recv(&mut buf).map_err(err)? as usize;
+            if n == 0 {
+                return Ok(());
+            }
+            let mut sent = 0;
+            while sent < n {
+                match to.send(&buf[sent..n]).map_err(err)? {
+                    0 => bail!("libvirt takes no more of the copy"),
+                    m => sent += m as usize,
+                }
+            }
+        }
+    })();
+    if r.is_err() {
+        let _ = (from.abort(), to.abort());
+        return r;
+    }
+    // (only this says whether all of it was written)
+    let read = from.finish().map_err(err);
+    to.finish().map_err(err)?;
+    read
+}
+
+/// libvirt looks at a storage pool by itself after a copy, and refuses other
+/// work on it for that moment.
+fn settled<T>(f: impl Fn() -> Result<T>) -> Result<T> {
+    for _ in 0..20 {
+        if let Ok(x) = f() {
+            return Ok(x);
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    f()
 }
 
 fn switch_definition(c: &Connect, d: &Domain, target: &str, from: &str, path: &str) -> Result<()> {
@@ -671,6 +753,8 @@ mod tests {
 
     #[test]
     fn definitions() {
+        let v = "<volume><target><path>/a</path><timestamps><atime>1.5</atime><mtime>2.25</mtime></timestamps></target></volume>";
+        assert_eq!(changed_at(v).as_deref(), Some("2.25"));
         let x = "<domain><devices><disk type='file' device='disk'><driver name='qemu' type='raw' discard='unmap'/>\
                  <source file='/a/x.img'/><backingStore/><target dev='vda' bus='virtio'/><boot order='1'/></disk></devices></domain>";
         let n = with_image(x, "vda", "/b/x&y.qcow2").unwrap();

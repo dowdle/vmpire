@@ -3,8 +3,8 @@
 # packaging/build-rpm.sh makes both and runs rpmbuild.
 
 Name:           vmpire
-Version:        0.8.0
-Release:        1%{?dist}
+Version:        0.8.1
+Release:        0.1.test%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
 License:        GPL-3.0-or-later AND 0BSD
@@ -152,6 +152,11 @@ fi
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
+* Wed Dec 30 2026 VMpire developers - 0.8.1-0.1.test
+- Moving the disk of a shut-off VM that was made from a template no longer
+  makes it a full copy: it still takes little space, and the VM can still be
+  reset to its template.
+
 * Wed Dec 30 2026 VMpire developers - 0.8.0-1
 - Pools can give each VM to one person, also from a list (CSV) that makes
   the accounts and puts starting passwords into the VMs: for root, for a user
