@@ -2953,7 +2953,8 @@ work goes on.
 The order of the work. VMs come first; containers and clustering wait until
 the VM side is reasonably complete.
 
-**Now and next:** My VMs, on the host (stage 7 part 4), then snapshots and backups (stage 8).
+**Now and next:** a page for each template (stage 6 part 7), first after
+0.8.1; then My VMs, on the host (stage 7 part 4), then snapshots and backups (stage 8).
 
 ### 14.1 Stage 1: single-host VM management
 
@@ -3334,7 +3335,7 @@ What until now is done by hand on the host with `virt-sysprep`,
 6. **Exporting a template** (planned for after 0.8.0), to have the same one
     on several hosts, or a copy kept elsewhere. Today that takes a VM made
     from it, whose disk is then exported.
-    - **Export** on the Templates page makes a file to download, as for a
+    - **Export** on the template's page (part 7) makes a file to download, as for a
       VM's disk, without a VM in between. The template's own disk is only
       read, so its VMs may run meanwhile. With cloud-init, the copy is clean
       too: a VM's disk would have its first-start settings in it.
@@ -3343,6 +3344,20 @@ What until now is done by hand on the host with `virt-sysprep`,
       and the note. To decide: a small file beside the disk that fills in
       the Import tab, or one file with both.
     - To decide: templates with several disks. An import takes one.
+7. **A page for each template** (planned, the first thing after 0.8.1). The
+    list of templates holds everything about each, which does not scale: a
+    note makes a tall, narrow row, names wrap, and a pool's VMs are all named
+    in one cell.
+    - **The list** has a short row for each template: its name, which does
+      not wrap and leads to its page, operating system, size, how many VMs
+      use it, and New VM. The start of its note is on one line below. It has
+      a filter like the VM list's.
+    - **The page** is like a VM's: New VM, Rename and Delete at the top (with
+      the reason when it cannot be deleted), and tabs for an overview, the
+      notes at full width, the VMs that use it by pool, and where it is
+      stored, with Move. Export (part 6) goes there too.
+    - The lists of pools and storage locations are checked for the same
+      problem.
 
 ### 14.7 Stage 7: assigned VMs and host logins
 
