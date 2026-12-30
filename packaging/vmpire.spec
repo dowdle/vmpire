@@ -4,7 +4,7 @@
 
 Name:           vmpire
 Version:        0.8.0
-Release:        0.8.test%{?dist}
+Release:        1%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
 License:        GPL-3.0-or-later AND 0BSD
@@ -150,55 +150,30 @@ fi
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
-* Wed Dec 30 2026 VMpire developers - 0.8.0-0.8.test
-- Setting a guest's host name also adds it to its /etc/hosts, unless the guest
-  has nss-myhostname to look itself up with.
-- Take back all: ends whose the VMs of a pool are, for everyone at once.
-- A sample list of 20 people for a pool: sample-people.csv, with the docs.
-
-* Wed Dec 30 2026 VMpire developers - 0.8.0-0.7.test
-- The list of cloud images says which have cloud-init, and has two that do
-  not: Debian's nocloud image and Fedora Server's.
-- Templates and cloud images have notes on what to know about them, and a
-  page explains cloud-init. Forms fit the template that is chosen.
-- Growing only a disk also keeps systemd-repart from growing the partition.
-- vmpire-admin update tells whether a newer package is on GitHub, and with
-  --download fetches the one for the host and checks it.
-
-* Tue Dec 29 2026 VMpire developers - 0.8.0-0.6.test
-- Growing a shut-off VM's disk without its partition also keeps cloud-init
-  in the guest from growing the file system at the next start.
-
-* Sat Dec 26 2026 VMpire developers - 0.8.0-0.5.test
-- Templates can be moved to another storage location while VMs are linked to
-  them, if those are shut off.
-
-* Sat Dec 26 2026 VMpire developers - 0.8.0-0.4.test
-- Disks of shut-off VMs can be compacted, and exported as qcow2, VMDK or
-  VHDX to download.
-- Growing a disk can grow a Linux guest's last partition and its file
-  system too.
-- Guest settings are not written to VMs with a saved state.
-
-* Tue Dec 22 2026 VMpire developers - 0.8.0-0.3.test
-- The list of cloud images has Debian's generic image instead of
-  genericcloud, whose kernel lacks what desktops need (from 0.7.2).
-
-* Tue Dec 22 2026 VMpire developers - 0.8.0-0.2.test
-- The long pages are split into tabs.
-- The Templates page has the cloud images and the import form as tabs.
-- Downloads of ISO images and imports of templates can be cancelled.
-
-* Fri Dec 18 2026 VMpire developers - 0.8.0-0.1.test
+* Wed Dec 30 2026 VMpire developers - 0.8.0-1
 - Pools can give each VM to one person, also from a list (CSV) that makes
-  the accounts and puts a starting password into each VM.
+  the accounts and puts a starting password into each VM; a sample list is
+  with the docs. Take back all ends it for everyone at once.
 - VMs and pools can have fixed addresses on libvirt's own networks.
 - Accounts can log in with the password they have on the host, such as
   Active Directory's (host_logins in vmpire.conf; off by default).
-
-* Fri Dec 18 2026 VMpire developers - 0.7.2-0.1.test
-- The list of cloud images has Debian's generic image instead of
-  genericcloud, whose kernel lacks what desktops need.
+- The long pages are split into tabs.
+- Disks of shut-off VMs can be compacted, and exported as qcow2, VMDK or
+  VHDX to download. Growing a disk can grow a Linux guest's last partition
+  and its file system too, or keep the guest from growing them by itself.
+- Templates can be moved to another storage location while VMs are linked to
+  them, if those are shut off.
+- The list of cloud images says which have cloud-init, and has two that do
+  not: Debian's nocloud image and Fedora Server's. It has Debian's generic
+  image instead of genericcloud, whose kernel lacks what desktops need.
+- Templates and cloud images have notes on what to know about them, and a
+  page explains cloud-init. Forms fit the template that is chosen.
+- Setting a guest's host name also adds it to its /etc/hosts, unless the guest
+  has nss-myhostname to look itself up with.
+- Guest settings are not written to VMs with a saved state.
+- Downloads of ISO images and imports of templates can be cancelled.
+- vmpire-admin update tells whether a newer package is on GitHub, and with
+  --download fetches the one for the host and checks it.
 
 * Fri Dec 18 2026 VMpire developers - 0.7.1-1
 - Guest settings can allow SSH logins with a password, which most cloud

@@ -150,8 +150,8 @@ remote desktops they use Entanglement's web page or its client (see
 
 | System | Package | Tested |
 |---|---|---|
-| **Fedora** | `vmpire-0.7.1-1.fc45.x86_64.rpm` | Fedora 45 |
-| **Enterprise Linux 10** (RHEL 10, AlmaLinux 10, Rocky Linux 10) | `vmpire-0.7.1-1.el10.x86_64.rpm` | AlmaLinux 10.3 |
+| **Fedora** | `vmpire-0.8.0-1.fc45.x86_64.rpm` | Fedora 45 |
+| **Enterprise Linux 10** (RHEL 10, AlmaLinux 10, Rocky Linux 10) | `vmpire-0.8.0-1.el10.x86_64.rpm` | AlmaLinux 10.3 |
 
 Enterprise Linux 10 needs **EPEL** for noVNC. Enterprise Linux 9,
 Debian and Ubuntu are not supported as hosts (0.3.0 was the last release
@@ -171,14 +171,14 @@ host, with `sudo`.
 **Fedora:**
 
 ```
-sudo dnf install ./vmpire-0.7.1-1.fc45.x86_64.rpm
+sudo dnf install ./vmpire-0.8.0-1.fc45.x86_64.rpm
 ```
 
 **Enterprise Linux 10** (turn on EPEL first, for noVNC):
 
 ```
 sudo dnf install epel-release
-sudo dnf install ./vmpire-0.7.1-1.el10.x86_64.rpm
+sudo dnf install ./vmpire-0.8.0-1.el10.x86_64.rpm
 ```
 
 The package manager installs libvirt, QEMU, OVMF, swtpm and noVNC with
@@ -2158,6 +2158,10 @@ itself, whatever they come from: Active Directory or FreeIPA (a host joined
 with `realm join`), LDAP, or the host's own users. VMpire asks the host's
 login system (PAM), as SSH does. It never keeps these passwords.
 
+**Not yet tested with Microsoft's Active Directory.** It was tried with a
+Samba Active Directory domain and with the host's own users. If your domain
+is Microsoft's, test it as below before you rely on it.
+
 **Turn it on** in `/etc/vmpire/vmpire.conf`, then
 `sudo systemctl restart vmpired`:
 
@@ -2533,13 +2537,17 @@ https://github.com/dowdle/vmpire/releases, with SHA-256 checksums in
 `SHA256SUMS`; they are not signed. Upgrading restarts VMpire, but VMs keep
 running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
 
-### 0.8.0 (in test)
+### 0.8.0 (December 2026)
 
 - **A VM for each person,** for classes and labs: pools whose VMs each belong
-  to one person, people and starting passwords from a list, fixed addresses,
+  to one person, people and starting passwords from a list (a sample is
+  installed), **Take back all** for when a class is over, fixed addresses,
   and logging in to VMpire with the host's password, such as Active
   Directory's. All of it is optional, and has a chapter of its own
-  ([chapter 10](#10-a-vm-for-each-person-classes-and-labs)).
+  ([chapter 10](#10-a-vm-for-each-person-classes-and-labs)). Logins with
+  Active Directory accounts were tried with a Samba domain, but **not yet
+  with Microsoft's own**
+  ([section 10.5](#105-logging-in-with-the-hosts-password)).
 - **Disks:** growing a shut-off VM's disk can grow its last partition and
   file system too (Linux), and **Compact** gives space the guest has freed
   back to the host. **Export disk** makes a qcow2, VMDK or VHDX file of a
