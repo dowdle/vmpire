@@ -19,6 +19,6 @@
 <main class="page">
 {% block content %}{% endblock %}
 </main>
-<script src="/assets/app.js"></script>
+<script src="/assets/app.js?v={{ crate::web::assets_version() }}"></script>
 </body>
 {% endblock %}

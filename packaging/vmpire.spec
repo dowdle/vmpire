@@ -4,7 +4,7 @@
 
 Name:           vmpire
 Version:        0.8.1
-Release:        0.2.test%{?dist}
+Release:        0.3.test%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
 License:        GPL-3.0-or-later AND 0BSD
@@ -152,6 +152,9 @@ fi
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
+* Wed Dec 30 2026 VMpire developers - 0.8.1-0.3.test
+- Browsers fetch the pages' style and scripts anew after an upgrade.
+
 * Wed Dec 30 2026 VMpire developers - 0.8.1-0.2.test
 - A new pool can take over the fixed addresses of VMs deleted shortly before
   it, also when VMpire was restarted in between.

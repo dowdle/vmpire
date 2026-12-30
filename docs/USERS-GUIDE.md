@@ -2617,6 +2617,9 @@ running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
   upgrade.
 - **Rename** is a button beside **Start** on a VM's page. It is always there for
   those who manage the VM, and says why it cannot be used.
+- **Fixed:** after an upgrade, browsers could show the new pages with the old
+  style and scripts for up to an hour, so that a pool's VMs were not folded
+  away and filters were missing.
 
 ### 0.8.0 (December 2026)
 

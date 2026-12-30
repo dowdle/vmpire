@@ -154,6 +154,18 @@ async fn home(Auth(s): Auth) -> Redirect {
     Redirect::to(if s.user.is_admin() { "/dashboard" } else { "/vms" })
 }
 
+/// Differs whenever the pages' style or scripts do. It is in their addresses,
+/// so that after an upgrade browsers do not use the ones they have kept.
+pub(crate) fn assets_version() -> &'static str {
+    static V: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        let all = [include_str!("../assets/style.css"), include_str!("../assets/app.js"), include_str!("../assets/console.js"), include_str!("../assets/htmx.min.js")];
+        // (FNV-1a)
+        let h = all.iter().flat_map(|a| a.bytes()).fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+        format!("{h:016x}")
+    });
+    &V
+}
+
 async fn asset(kind: &'static str, body: impl IntoResponse) -> Response {
     ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "max-age=3600")], body).into_response()
 }

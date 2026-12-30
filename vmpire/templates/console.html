@@ -13,6 +13,6 @@
   <button class="btn small" id="fullscreen">Full screen</button>
 </header>
 <div id="screen" data-uuid="{{ vm.uuid }}"></div>
-<script type="module" src="/assets/console.js"></script>
+<script type="module" src="/assets/console.js?v={{ crate::web::assets_version() }}"></script>
 </body>
 {% endblock %}

@@ -7,8 +7,8 @@
 <title>{% block title %}VMpire{% endblock %}</title>
 <link rel="icon" href="/favicon.ico" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/assets/touch-icon.png">
-<link rel="stylesheet" href="/assets/style.css">
-<script src="/assets/htmx.min.js"></script>
+<link rel="stylesheet" href="/assets/style.css?v={{ crate::web::assets_version() }}">
+<script src="/assets/htmx.min.js?v={{ crate::web::assets_version() }}"></script>
 </head>
 {% block body %}{% endblock %}
 </html>
