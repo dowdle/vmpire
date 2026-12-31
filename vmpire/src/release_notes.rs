@@ -7,6 +7,18 @@ use axum::response::Response;
 
 const GUIDE: &str = include_str!("../../docs/USERS-GUIDE.md");
 
+/// What to try in a test version.
+const TESTING: &str = include_str!("../../docs/TESTING.md");
+
+/// One part of what to test.
+struct Part {
+    title: String,
+    /// What to know first (HTML).
+    intro: String,
+    /// What to try (HTML), and whether it has passed already.
+    steps: Vec<(String, bool)>,
+}
+
 struct Version {
     /// Such as "0.8.0 (December 2026)".
     title: String,
@@ -19,6 +31,8 @@ struct Version {
 struct Page {
     c: Chrome,
     versions: Vec<Version>,
+    /// For test versions only.
+    testing: Vec<Part>,
 }
 
 /// For administrators, like the dashboard with its link to it.
@@ -26,7 +40,34 @@ pub(crate) async fn page(State(st): State<S>, Auth(s): Auth) -> Response {
     if !s.user.is_admin() {
         return denied();
     }
-    render(Page { c: chrome(&st, s, "dashboard").await, versions: versions(GUIDE, env!("CARGO_PKG_VERSION")) })
+    let testing = if is_test(crate::VERSION) { parts(TESTING) } else { vec![] };
+    render(Page { testing, c: chrome(&st, s, "dashboard").await, versions: versions(GUIDE, env!("CARGO_PKG_VERSION")) })
+}
+
+/// Such as 0.8.1-0.6.test.fc45.
+fn is_test(version: &str) -> bool {
+    version.split('.').any(|p| p == "test")
+}
+
+/// The parts of TESTING.md: a heading, a paragraph if there is one, and
+/// steps of one line each.
+fn parts(text: &str) -> Vec<Part> {
+    let mut all: Vec<Part> = vec![];
+    for l in text.lines() {
+        if let Some(t) = l.strip_prefix("## ") {
+            all.push(Part { title: t.into(), intro: String::new(), steps: vec![] });
+            continue;
+        }
+        let Some(p) = all.last_mut() else { continue };
+        if let Some(t) = l.strip_prefix("- [ ] ") {
+            p.steps.push((inline(t), false));
+        } else if let Some(t) = l.strip_prefix("- [x] ") {
+            p.steps.push((inline(t), true));
+        } else if !l.is_empty() {
+            p.intro += &inline(l);
+        }
+    }
+    all
 }
 
 /// The versions in the guide's chapter, newest first.
@@ -154,6 +195,19 @@ mod tests {
             blocks(&t),
             "<p>Intro &lt;b&gt; of two lines.</p>\n<ul><li><strong>One:</strong> <code>a*b</code> and more (section 2).<ul><li>inner text</li></ul>\n</li>\n<li>Two <em>it</em></li></ul>\n<p>After.</p>\n"
         );
+    }
+
+    /// The list is for this version, and shown for tests of it only.
+    #[test]
+    fn what_to_test() {
+        assert!(is_test("0.8.1-0.6.test.fc45") && !is_test("0.8.1-1.fc45") && !is_test("0.8.1"));
+        assert_eq!(TESTING.lines().next().unwrap(), concat!("# What to test in VMpire ", env!("CARGO_PKG_VERSION")));
+        for p in parts(TESTING) {
+            assert!(!p.steps.is_empty(), "{}", p.title);
+            for t in p.steps.iter().map(|s| &s.0).chain([&p.intro]) {
+                assert!(!t.contains("**") && !t.contains('`') && !t.contains("[ ]"), "{t}");
+            }
+        }
     }
 
     /// The guide has notes for this version, and nothing is left as it was written.

@@ -4,7 +4,7 @@
 
 Name:           vmpire
 Version:        0.8.1
-Release:        0.6.test%{?dist}
+Release:        0.7.test%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
 License:        GPL-3.0-or-later AND 0BSD
@@ -157,6 +157,9 @@ fi
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
+* Wed Dec 30 2026 VMpire developers - 0.8.1-0.7.test
+- In test versions, the Release notes page lists what to test.
+
 * Wed Dec 30 2026 VMpire developers - 0.8.1-0.6.test
 - my-vms: people logged in to the host list their own VMs, with the ssh
   command for each (my_vms, my_vms_text and my_vms_user in vmpire.conf).

@@ -2755,7 +2755,8 @@ running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
   style and scripts for up to an hour, so that a pool's VMs were not folded
   away and filters were missing.
 - **Release notes** are a page in VMpire. The dashboard shows VMpire's whole
-  version, such as `0.8.1-1.fc45`; click it to open them.
+  version, such as `0.8.1-1.fc45`; click it to open them. In a test version,
+  that page also lists what to test, to be ticked off.
 - **In this guide:** how the host can reach VMs by name
   ([section 3.5](#35-reaching-vms-by-name-from-the-host)), and what
   becomes of an address typed in inside a VM when a template is made of it

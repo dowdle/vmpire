@@ -4,6 +4,17 @@
   <p class="crumbs"><a href="/dashboard">Dashboard</a> /</p>
   <h1>Release notes</h1>
   <p class="muted">This host runs VMpire {{ crate::VERSION }}. What each version up to it brought, newest first; sections and chapters named here are those of the User's Guide. To look for a newer version, run <code>vmpire-admin update</code> on the host.</p>
+  {% if !testing.is_empty() %}
+  <section class="panel release" id="testing" data-ticks="{{ crate::VERSION.split('-').next().unwrap_or_default() }}">
+    <h2>What to test in this version</h2>
+    <p>This is a test version. Tick what works: the ticks stay in this browser, for this host, also after an upgrade to the next test version. <span class="muted" id="ticks-left"></span></p>
+    {% for p in testing %}
+    <h3>{{ p.title }}</h3>
+    {% if !p.intro.is_empty() %}<p class="muted">{{ p.intro|safe }}</p>{% endif %}
+    <ul class="ticks">{% for s in p.steps %}<li><label><input type="checkbox"{% if s.1 %} checked disabled{% endif %}> <span>{{ s.0|safe }}</span></label></li>{% endfor %}</ul>
+    {% endfor %}
+  </section>
+  {% endif %}
   {% for v in versions %}
   <details class="panel release"{% if loop.first %} open{% endif %}>
     <summary><h2>{{ v.title }}</h2>{% if v.installed %} <span class="badge running">installed</span>{% endif %}</summary>

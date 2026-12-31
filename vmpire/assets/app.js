@@ -288,3 +288,29 @@ document.addEventListener('htmx:afterSwap', (e) => {
   document.addEventListener('visibilitychange', refresh);
   window.addEventListener('pageshow', (e) => { if (e.persisted) { last = 0; refresh(); } });
 })();
+
+// What to test in a test version (Release notes): the ticks are kept in the
+// browser, by the version and each step's own words.
+(() => {
+  const list = document.querySelector('[data-ticks]');
+  if (!list) return;
+  const boxes = [...list.querySelectorAll('input[type=checkbox]')];
+  const words = (b) => b.nextElementSibling.textContent.trim();
+  let kept = {};
+  try { kept = JSON.parse(localStorage.getItem('ticks')) || {}; } catch { /* none, or not allowed */ }
+  // (those of earlier versions go)
+  const done = new Set(kept.version === list.dataset.ticks ? kept.done : []);
+  const count = () => {
+    const left = boxes.filter((b) => !b.checked).length;
+    document.getElementById('ticks-left').textContent = left ? `${left} left.` : 'All done.';
+  };
+  boxes.forEach((b) => {
+    if (!b.disabled) b.checked = done.has(words(b));
+    b.addEventListener('change', () => {
+      done[b.checked ? 'add' : 'delete'](words(b));
+      try { localStorage.setItem('ticks', JSON.stringify({ version: list.dataset.ticks, done: [...done] })); } catch { /* not kept */ }
+      count();
+    });
+  });
+  count();
+})();

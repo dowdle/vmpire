@@ -283,3 +283,7 @@ dialog.panel::backdrop { background: rgb(29 34 48 / .45); }
 .release summary { cursor: pointer; }
 .release summary h2 { display: inline; }
 .release li { margin: 6px 0; line-height: 1.5; }
+.release .ticks { list-style: none; padding: 0; }
+.release .ticks label { display: flex; gap: 10px; align-items: baseline; }
+.release .ticks input { flex: none; }
+.release .ticks input:checked + span { color: var(--muted); }
