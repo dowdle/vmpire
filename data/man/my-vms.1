@@ -1,0 +1,51 @@
+.TH MY-VMS 1 2026-12 "VMpire 0.8.1" "User Commands"
+.nr HY 0
+.nh
+.SH NAME
+my-vms \- lists your virtual machines on this host, and how to connect to them
+.SH SYNOPSIS
+.B my-vms
+.RB [ \-\-login ]
+.RB [ \-\-user
+.IR NAME ]
+.SH DESCRIPTION
+.B my-vms
+lists the virtual machines that VMpire has given to you, with the state and
+address of each, and the
+.BR ssh (1)
+command to connect with. Run it on the host the VMs are on. It shows no
+passwords, and changes nothing.
+.PP
+It needs a VMpire account that is set to log in with your password on this
+host. Administrators of VMpire see only VMs that were given to them, or to a
+group they are in.
+.PP
+Where the host knows the VMs by name, the command has the name; otherwise it
+has the address. A VM that has just started may have no address yet.
+.SH OPTIONS
+.TP
+.B \-\-login
+For login scripts: print nothing if you have no VMs, or if VMpire does not
+answer.
+.TP
+.BI \-\-user " NAME"
+Show what this user of the host would see. Only root may ask.
+.TP
+.BR \-\-help ", " \-\-version
+Show a short help, or the version.
+.SH EXIT STATUS
+0 if the list could be shown, 1 if not, 2 for a wrong option. With
+.B \-\-login
+it is 0 also if the list could not be shown.
+.SH FILES
+.TP
+.I /run/vmpire/my-vms.sock
+Where it asks
+.BR vmpired (8),
+which knows from the system who is asking.
+.SH SEE ALSO
+.BR ssh (1),
+.BR vmpire.conf (5),
+.BR vmpire-admin (8)
+.PP
+The VMpire User's Guide, at https://github.com/dowdle/vmpire

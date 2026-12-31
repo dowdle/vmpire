@@ -43,6 +43,14 @@ pub struct Config {
     pub host_logins: Option<String>,
     /// Where vmpire-login listens.
     pub login_socket: PathBuf,
+    /// Whether people logged in to the host can list their VMs (my-vms).
+    pub my_vms: bool,
+    /// Where my-vms asks.
+    pub my_vms_socket: PathBuf,
+    /// A line my-vms shows after the list.
+    pub my_vms_text: Option<String>,
+    /// Whom its ssh commands log in as; None: as in the VM's guest settings.
+    pub my_vms_user: Option<crate::myvms::LoginAs>,
     /// A certificate and key to use instead of the self-signed one (PEM).
     pub certificate: Option<PathBuf>,
     pub key: Option<PathBuf>,
@@ -68,6 +76,10 @@ impl Default for Config {
             helper_socket: crate::helper::SOCKET.into(),
             host_logins: None,
             login_socket: crate::host::SOCKET.into(),
+            my_vms: true,
+            my_vms_socket: crate::myvms::SOCKET.into(),
+            my_vms_text: None,
+            my_vms_user: None,
             certificate: None,
             key: None,
         }
@@ -154,6 +166,19 @@ impl Config {
                         _ => bail!("line {}: host_logins is yes, no, or the name of a PAM service such as sshd", n + 1),
                     }
                 }
+                "my_vms" => {
+                    c.my_vms = match v {
+                        "yes" => true,
+                        "no" => false,
+                        _ => bail!("line {}: my_vms is yes or no", n + 1),
+                    }
+                }
+                "my_vms_socket" => c.my_vms_socket = v.into(),
+                "my_vms_text" => c.my_vms_text = Some(v.to_string()).filter(|v| !v.is_empty()),
+                "my_vms_user" => {
+                    let u = crate::myvms::LoginAs::parse(v);
+                    c.my_vms_user = Some(u.with_context(|| format!("line {}: my_vms_user is a user's name in the VMs, such as root, or own", n + 1))?)
+                }
                 "certificate" => c.certificate = Some(v.into()),
                 "key" => c.key = Some(v.into()),
                 _ => bail!("line {}: unknown setting {k}", n + 1),
@@ -210,6 +235,12 @@ mod tests {
         assert_eq!(Config::parse("host_logins = yes").unwrap().host_logins.as_deref(), Some("vmpire"));
         assert_eq!(Config::parse("host_logins = sshd").unwrap().host_logins.as_deref(), Some("sshd"));
         assert!(Config::parse("host_logins = ../x").is_err());
+        assert!(c.my_vms && c.my_vms_text.is_none() && c.my_vms_user.is_none());
+        let m = Config::parse("my_vms = no\nmy_vms_text = Help: x = y\nmy_vms_user = root").unwrap();
+        assert!(!m.my_vms && m.my_vms_text.as_deref() == Some("Help: x = y"));
+        assert_eq!(m.my_vms_user, Some(crate::myvms::LoginAs::User("root".into())));
+        assert_eq!(Config::parse("my_vms_user = own").unwrap().my_vms_user, Some(crate::myvms::LoginAs::Own));
+        assert!(Config::parse("my_vms_user = -x").is_err() && Config::parse("my_vms = 1").is_err());
         assert!(Config::parse("certificate = /a").is_err());
         assert_eq!(c.desktop_ports, Some(9500..=9599));
         assert_eq!(Config::parse("desktop_ports = 9700 - 9710").unwrap().desktop_ports, Some(9700..=9710));

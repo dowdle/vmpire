@@ -153,6 +153,32 @@ or see
 .BR vmpire-login (8).
 The default is
 .BR no .
+.SH PEOPLE'S VMS, ON THE HOST
+.TP
+.B my_vms
+.B yes
+(the default) lets people who are logged in to this host list their own VMs
+with
+.BR my-vms (1);
+.B no
+does not.
+.TP
+.B my_vms_user
+Whom the
+.BR ssh (1)
+commands it shows log in as: a user in the VMs, such as
+.BR root ,
+or
+.B own
+for the person's own name, without a directory's domain. Unless set, it is
+the user in the VM's guest settings, if there is one.
+.TP
+.B my_vms_text
+A line of your own that it shows below the list.
+.TP
+.B my_vms_socket
+Where it asks:
+.IR /run/vmpire/my-vms.sock .
 .SH THE ACTIVITY LOG AND MONTHLY REPORTS
 .TP
 .B log_days

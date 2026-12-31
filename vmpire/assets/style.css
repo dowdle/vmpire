@@ -26,7 +26,8 @@ h1 { margin: 8px 0 2px; font-size: 24px; }
 
 .btn { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 6px; padding: 7px 14px; cursor: pointer; }
 .btn:hover { border-color: var(--accent); }
-.btn:disabled { opacity: .5; cursor: progress; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.btn.htmx-request:disabled, .htmx-request .btn:disabled { cursor: progress; }
 .btn.small { padding: 3px 10px; font-size: 13px; }
 #cloud-images .btn, #iso-images .btn { white-space: nowrap; }
 .btn.primary { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); }
@@ -44,6 +45,7 @@ table.vms .num, table.list .num { text-align: right; }
 table.vms .name { font-weight: 600; }
 table.vms .actions, table.list .actions { text-align: right; white-space: nowrap; }
 table.vms .actions .btn { margin-left: 4px; }
+table.list .actions .why { display: block; max-width: 18em; margin: 4px 0 4px auto; white-space: normal; }
 
 table.vms th { border-bottom: 0; }
 table.vms td { border-bottom: 0; border-top: 1px solid var(--line); }

@@ -44,7 +44,7 @@ pub struct Person {
     pub sudo: bool,
 }
 
-fn valid_user(u: &str) -> bool {
+pub(crate) fn valid_user(u: &str) -> bool {
     u.len() <= 32 && u.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && u.chars().all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c))
 }
 

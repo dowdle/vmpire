@@ -22,6 +22,11 @@ name = "vmpire-login"
 path = "src/bin/vmpire-login.rs"
 test = false
 
+[[bin]]
+name = "my-vms"
+path = "src/bin/my-vms.rs"
+test = false
+
 [dependencies]
 anyhow = "1"
 argon2 = "0.5"

@@ -123,6 +123,18 @@ pub fn uid(name: &str) -> Option<u32> {
     }
 }
 
+/// The name of the host's user with that number.
+pub fn name(uid: u32) -> Option<String> {
+    let mut buf = vec![0 as std::ffi::c_char; 64 * 1024];
+    // SAFETY: as in uid(); the name is in buf, and copied before that goes.
+    unsafe {
+        let mut pw: libc::passwd = std::mem::zeroed();
+        let mut found = std::ptr::null_mut();
+        let r = libc::getpwuid_r(uid, &mut pw, buf.as_mut_ptr(), buf.len(), &mut found);
+        (r == 0 && !found.is_null() && !pw.pw_name.is_null()).then(|| std::ffi::CStr::from_ptr(pw.pw_name).to_string_lossy().into_owned())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,6 +153,7 @@ mod tests {
             assert!(check_service(s).is_err(), "{s}");
         }
         assert_eq!((uid("root"), uid("no such user here")), (Some(0), None));
+        assert_eq!((name(0).as_deref(), name(u32::MAX - 7)), (Some("root"), None));
         let off = HostLogins { on: false, socket: "/nonexistent".into() };
         assert!(matches!(off.ask("a", "b", "c"), Answer::Failed(_)));
         assert!(matches!(HostLogins { on: true, ..off }.ask("a", "b", "c"), Answer::Failed(_)));

@@ -4,7 +4,7 @@ The order of the work. VMs come first; containers and clustering wait until
 the VM side is reasonably complete.
 
 **Now and next:** a page for each template (stage 6 part 7), first after
-0.8.1; then My VMs, on the host (stage 7 part 4), then snapshots and backups (stage 8).
+0.8.1; then snapshots and backups (stage 8).
 
 ## Stage 1: single-host VM management
 
@@ -467,18 +467,19 @@ those who do not use it; pools shared by a group stay as they are.
    - They do not open VMpire's own pages. New accounts have no password
      for those, or a random one that is shown once.
 
-4. **My VMs, on the host.** For hosts where people log in with SSH and go
+4. **My VMs, on the host** (done, 0.8.1). For hosts where people log in with SSH and go
    on to their VM from there:
-   - **A command** for anyone logged in to the host, which lists their
+   - **A command,** `my-vms`, for anyone logged in to the host, which lists their
      own VMs with state and address and the `ssh` command for each, and
      a line of text the administrator can set. It asks vmpired, which
      knows from the system who is asking; it can be run at login. It
      shows no passwords.
-   - **VM names** that work on the host, such as `ssh root@kvm-101`.
+   - **VM names** that work on the host, such as `ssh root@kvm-101`, through
+     libvirt's module for it (`libvirt-nss`), which the guide explains.
    - The guide explains reaching a VM through the host in one step
      (`ssh -J`).
-   - This needs a VMpire account to name the host account it belongs to,
-     which part 5 uses too.
+   - It is for VMpire accounts that log in with the host's password (part 5),
+     as only those are sure to belong to a user of the host.
 
 5. **Host logins** (done). People log in to VMpire with the account they have on
    the host, whatever it comes from: Active Directory or FreeIPA (through

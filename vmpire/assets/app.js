@@ -260,3 +260,31 @@ document.addEventListener('htmx:afterSwap', (e) => {
     if (d) d.close();
   });
 })();
+
+// A list with data-fresh="address" is fetched again when someone comes back
+// to the page: what it says may have changed on another one meanwhile. Not
+// while a form in it is open, chosen from or being sent.
+(() => {
+  let last = Date.now();
+  const refresh = () => {
+    if (document.hidden || Date.now() - last < 1000) return;
+    last = Date.now();
+    document.querySelectorAll('[data-fresh]').forEach(async (el) => {
+      const busy = () => el.querySelector('details[open], .htmx-request') || el.querySelector('input:focus, textarea:focus, select:focus')
+        || [...el.querySelectorAll('select')].some((s) => s.selectedIndex > 0);
+      if (busy()) return;
+      const r = await fetch(el.dataset.fresh, { headers: { 'HX-Request': 'true' } }).catch(() => null);
+      if (!r || !r.ok || r.redirected || busy()) return;
+      const text = await r.text();
+      if (busy()) return;
+      // (what was said last stays, unless there is something new)
+      const said = [...el.querySelectorAll(':scope > .notice')];
+      el.innerHTML = text;
+      if (!el.querySelector(':scope > .notice')) el.prepend(...said);
+      htmx.process(el);
+    });
+  };
+  window.addEventListener('focus', refresh);
+  document.addEventListener('visibilitychange', refresh);
+  window.addEventListener('pageshow', (e) => { if (e.persisted) { last = 0; refresh(); } });
+})();

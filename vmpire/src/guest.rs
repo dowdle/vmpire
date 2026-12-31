@@ -157,21 +157,7 @@ impl Hypervisor {
             let running = crate::hv::summary(&d)?.state == crate::hv::VmState::Running;
             let xml = d.xml_desc(sys::VIR_DOMAIN_XML_INACTIVE).unwrap_or_default();
             let windows = xml.contains(">windows") && xml.contains("vmpire:os");
-            // the host bridge of each card, by MAC address, from the live
-            // definition (virtual networks and bridges; not user-mode)
             let live = d.xml_desc(0).unwrap_or_default();
-            let bridges: Vec<(String, String)> = roxmltree::Document::parse(&live)
-                .map(|doc| {
-                    doc.descendants()
-                        .filter(|n| n.has_tag_name("interface") && matches!(n.attribute("type"), Some("network") | Some("bridge")))
-                        .filter_map(|n| {
-                            let mac = n.children().find(|c| c.has_tag_name("mac"))?.attribute("address")?.to_ascii_lowercase();
-                            let br = n.children().find(|c| c.has_tag_name("source"))?.attribute("bridge")?.to_string();
-                            Some((mac, br))
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
             let user_net = xml.contains("<interface type='user'") || xml.contains("<interface type=\"user\"");
             let other_net = roxmltree::Document::parse(&xml)
                 .map(|doc| doc.descendants().any(|n| n.has_tag_name("interface") && n.attribute("type") != Some("user")))
@@ -203,38 +189,79 @@ impl Hypervisor {
                     d.interface_addresses(sys::VIR_DOMAIN_INTERFACE_ADDRESSES_SRC_LEASE, 0).unwrap_or_default()
                 }
             };
-            info.interfaces = nics
-                .into_iter()
-                .filter(|n| n.name != "lo" && !n.name.to_ascii_lowercase().contains("loopback"))
-                .map(|n| GuestNic {
-                    name: n.name,
-                    mac: n.hwaddr.unwrap_or_default(),
-                    addrs: n.addrs.into_iter().filter(|a| useful(&a.addr)).map(|a| format!("{}/{}", a.addr, a.prefix)).collect(),
-                })
-                .filter(|n| !n.addrs.is_empty() || !info.from_leases)
-                .collect();
-            // Only addresses on the subnet the host has on that card's bridge:
-            // the guest reports its addresses itself, and must not make
-            // VMpire look at other machines.
-            let host = host_addrs();
-            let mut reachable: Vec<std::net::IpAddr> = info
-                .interfaces
-                .iter()
-                .filter_map(|n| bridges.iter().find(|b| b.0 == n.mac.to_ascii_lowercase()).map(|b| (n, &b.1)))
-                .flat_map(|(n, br)| {
-                    let nets: Vec<_> = host.iter().filter(|h| &h.0 == br).map(|h| (h.1, h.2)).collect();
-                    n.addrs
-                        .iter()
-                        .filter_map(|a| a.split('/').next()?.parse().ok())
-                        .filter(move |a| nets.iter().any(|(net, len)| a != net && same_subnet(*a, *net, *len)))
-                        .collect::<Vec<_>>()
-                })
-                .collect();
-            reachable.sort_by_key(|a: &std::net::IpAddr| a.is_ipv6());
-            reachable.dedup();
-            reachable.truncate(6);
+            info.interfaces = guest_nics(nics, info.from_leases);
+            let reachable = reachable(&live, &info.interfaces);
             info.reachable = reachable;
             Ok(info)
+        })
+    }
+}
+
+/// Its network cards and their addresses, as VMpire shows them.
+fn guest_nics(nics: Vec<virt::domain::Interface>, from_leases: bool) -> Vec<GuestNic> {
+    nics.into_iter()
+        .filter(|n| n.name != "lo" && !n.name.to_ascii_lowercase().contains("loopback"))
+        .map(|n| GuestNic {
+            name: n.name,
+            mac: n.hwaddr.unwrap_or_default(),
+            addrs: n.addrs.into_iter().filter(|a| useful(&a.addr)).map(|a| format!("{}/{}", a.addr, a.prefix)).collect(),
+        })
+        .filter(|n| !n.addrs.is_empty() || !from_leases)
+        .collect()
+}
+
+/// The addresses the host might reach the guest at, IPv4 first. Only those
+/// on the subnet the host has on that card's bridge: the guest reports its
+/// addresses itself, and must not make VMpire look at other machines.
+/// `live` is the running VM's definition.
+fn reachable(live: &str, interfaces: &[GuestNic]) -> Vec<std::net::IpAddr> {
+    // the host bridge of each card, by MAC address (virtual networks and
+    // bridges; not user-mode)
+    let bridges: Vec<(String, String)> = roxmltree::Document::parse(live)
+        .map(|doc| {
+            doc.descendants()
+                .filter(|n| n.has_tag_name("interface") && matches!(n.attribute("type"), Some("network") | Some("bridge")))
+                .filter_map(|n| {
+                    let mac = n.children().find(|c| c.has_tag_name("mac"))?.attribute("address")?.to_ascii_lowercase();
+                    let br = n.children().find(|c| c.has_tag_name("source"))?.attribute("bridge")?.to_string();
+                    Some((mac, br))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let host = host_addrs();
+    let mut reachable: Vec<std::net::IpAddr> = interfaces
+        .iter()
+        .filter_map(|n| bridges.iter().find(|b| b.0 == n.mac.to_ascii_lowercase()).map(|b| (n, &b.1)))
+        .flat_map(|(n, br)| {
+            let nets: Vec<_> = host.iter().filter(|h| &h.0 == br).map(|h| (h.1, h.2)).collect();
+            n.addrs
+                .iter()
+                .filter_map(|a| a.split('/').next()?.parse().ok())
+                .filter(move |a| nets.iter().any(|(net, len)| a != net && same_subnet(*a, *net, *len)))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    reachable.sort_by_key(|a: &std::net::IpAddr| a.is_ipv6());
+    reachable.dedup();
+    reachable.truncate(6);
+    reachable
+}
+
+impl Hypervisor {
+    /// The address the host reaches a running VM at: from libvirt's DHCP
+    /// server, which answers at once, or else, if it may be asked, from the
+    /// guest agent, which can take seconds.
+    pub fn address(&self, uuid: &str, ask_agent: bool) -> Result<Option<std::net::IpAddr>> {
+        self.with(|c| {
+            let d = c.lookup_domain_by_uuid_string(uuid).map_err(|_| anyhow!("no such VM"))?;
+            let live = d.xml_desc(0).map_err(err)?;
+            let from = |source| {
+                let nics = d.interface_addresses(source, 0).unwrap_or_default();
+                reachable(&live, &guest_nics(nics, true)).first().copied()
+            };
+            let a = from(sys::VIR_DOMAIN_INTERFACE_ADDRESSES_SRC_LEASE);
+            Ok(a.or_else(|| ask_agent.then(|| from(sys::VIR_DOMAIN_INTERFACE_ADDRESSES_SRC_AGENT)).flatten()))
         })
     }
 }

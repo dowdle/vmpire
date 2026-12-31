@@ -40,6 +40,7 @@ pub mod mail;
 pub mod memory;
 pub mod metrics;
 pub mod moves;
+pub mod myvms;
 pub mod people;
 pub mod relink;
 pub mod report;

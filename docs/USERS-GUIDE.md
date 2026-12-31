@@ -895,6 +895,8 @@ changing it, `sudo systemctl restart vmpired`.
   ([section 5.12](#512-storage-locations)).
 - **Logins with the host's passwords:** `host_logins` (off;
   [section 10.5](#105-logging-in-with-the-hosts-password)).
+- **People's VMs, on the host:** `my_vms`, `my_vms_user` and `my_vms_text`
+  ([section 10.6](#106-my-vms-on-the-host)).
 - **The activity log:** `log_days`, the days it keeps (default 90).
 - **libvirt:** `libvirt_uri` (default `qemu:///system`).
 
@@ -1395,7 +1397,7 @@ variables and TPM are kept. That is handy for classrooms, tests and
 demonstrations.
 
 A template cannot be deleted while VMs or a pool use it: the button is
-greyed out then, and **Used by** says what to delete first.
+greyed out then, and the text below it says what to delete first.
 
 **Rename**, under a template's name, gives it another one (for those who may
 delete it). VMs and pools made from it go on as before, also running ones,
@@ -2098,9 +2100,9 @@ password, to start their VM or use its console.
      logins with a password**. Leave the VMs shut off.
 4. Upload the list of students, with a starting password for each VM
    ([section 10.3](#103-people-from-a-list)).
-5. Students log in to the host and from there to their VM
-   (`ssh root@192.168.122.101`, or the user you chose), and change the
-   starting password.
+5. Students log in to the host, where `my-vms` shows them the command for
+   their VM ([section 10.6](#106-my-vms-on-the-host)), such as
+   `ssh root@192.168.122.101`. In the VM they change the starting password.
 6. A student's VM is broken: an administrator resets it, or the student
    repairs it on its console. Students cannot reset it themselves.
 7. After the course, click **Take back all** and upload the next list, or
@@ -2356,7 +2358,66 @@ answers only yes or no and why, and ends. It answers only VMpire, and only
 while `host_logins` is on. What it refuses is in the journal:
 `journalctl -t vmpire-login`.
 
-### 10.6 Simpler: one pool that a class shares
+### 10.6 My VMs, on the host
+
+People who log in to the host itself, such as with SSH, list their own VMs
+there with `my-vms`:
+
+```
+$ my-vms
+VM       STATE     ADDRESS          CONNECT WITH
+kvm-101  running   192.168.122.101  ssh root@192.168.122.101
+
+Problems? Write to helpdesk@example.org
+```
+
+- **Who can use it:** anyone with a VMpire account that logs in with the
+  host's password ([section 10.5](#105-logging-in-with-the-hosts-password)).
+  Each person sees only the VMs given to them or to their groups. Accounts
+  with a VMpire password are left out, as someone else on the host could have
+  the same name.
+- **It shows no passwords** and cannot start or stop VMs. For a VM that is
+  shut off, people use VMpire's pages.
+- **To see what someone else would see,** as root: `my-vms --user NAME`.
+
+**Settings** in `/etc/vmpire/vmpire.conf`, followed by
+`sudo systemctl restart vmpired`:
+
+```
+my_vms_user = root
+my_vms_text = Problems? Write to helpdesk@example.org
+```
+
+`my_vms_user` is whom the commands log in as: a user in the VMs such as `root`,
+or `own` for the person's own name, if your list made users in the VMs. Without
+it, the user in the VM's or pool's guest settings is shown, if there is one.
+`my_vms = no` turns the command off.
+
+**At each login.** To show the list to people when they log in with SSH, make
+the file `/etc/profile.d/my-vms.sh` with this line. People who have no VMs see
+nothing:
+
+```
+[ -n "$SSH_CONNECTION" ] && [ -t 1 ] && my-vms --login
+```
+
+**Names instead of addresses.** Once the host knows the VMs' names
+([section 3.5](#35-reaching-vms-by-name-from-the-host)), the commands use them:
+`ssh root@kvm-101`.
+
+**In one step from their own computer,** people can go through the host with
+SSH's `-J`, without logging in there first. The name or address is the one that
+works on the host:
+
+```
+ssh -J a12b345@vmhost.example.org root@192.168.122.101
+```
+
+A directory's name with its domain works there too, such as
+`-J a12b345@student.example.org@vmhost.example.org`: SSH takes what follows the
+last `@` as the host.
+
+### 10.7 Simpler: one pool that a class shares
 
 When it does not matter who uses which VM, none of the above is needed:
 
@@ -2631,6 +2692,10 @@ and only while someone looks at the dashboard or a pool.
   VMs comes from the `libvirt` group: treat the VMpire administrator
   accounts as having full control of the host's VMs.
 - VMpire does not run commands inside running guests.
+- `my-vms` asks vmpired on a socket that everyone on the host may use. vmpired
+  learns from the kernel who is asking, and answers only about the VMpire
+  account that belongs to that user of the host. It takes no other requests
+  there, and only a few at a time.
 - Work on the disks of shut-off VMs is done by a service of its own,
   `vmpire-helper`, which starts when it is needed. It takes only a short
   list of requests from vmpired, on images it looks up itself, never a path
@@ -2666,6 +2731,12 @@ running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
 
 ### 0.8.1
 
+- **My VMs, on the host:** people who log in to the host, such as with SSH, run
+  `my-vms` to list their own VMs with the `ssh` command for each. It can also
+  be shown at every login ([section 10.6](#106-my-vms-on-the-host)).
+- **The Templates page** brings its list up to date when you come back to it.
+  The reason a template cannot be deleted is beside its **Delete** button,
+  and greyed-out buttons no longer look busy.
 - **Fixed:** moving the disk of a shut-off VM made from a template to another
   storage location turned it into a full copy, which took more space and could
   no longer be reset to its template. A VM whose disk was moved that way with
@@ -3021,7 +3092,7 @@ The order of the work. VMs come first; containers and clustering wait until
 the VM side is reasonably complete.
 
 **Now and next:** a page for each template (stage 6 part 7), first after
-0.8.1; then My VMs, on the host (stage 7 part 4), then snapshots and backups (stage 8).
+0.8.1; then snapshots and backups (stage 8).
 
 ### 14.1 Stage 1: single-host VM management
 
@@ -3484,18 +3555,19 @@ those who do not use it; pools shared by a group stay as they are.
     - They do not open VMpire's own pages. New accounts have no password
       for those, or a random one that is shown once.
 
-4. **My VMs, on the host.** For hosts where people log in with SSH and go
+4. **My VMs, on the host** (done, 0.8.1). For hosts where people log in with SSH and go
     on to their VM from there:
-    - **A command** for anyone logged in to the host, which lists their
+    - **A command,** `my-vms`, for anyone logged in to the host, which lists their
       own VMs with state and address and the `ssh` command for each, and
       a line of text the administrator can set. It asks vmpired, which
       knows from the system who is asking; it can be run at login. It
       shows no passwords.
-    - **VM names** that work on the host, such as `ssh root@kvm-101`.
+    - **VM names** that work on the host, such as `ssh root@kvm-101`, through
+      libvirt's module for it (`libvirt-nss`), which the guide explains.
     - The guide explains reaching a VM through the host in one step
       (`ssh -J`).
-    - This needs a VMpire account to name the host account it belongs to,
-      which part 5 uses too.
+    - It is for VMpire accounts that log in with the host's password (part 5),
+      as only those are sure to belong to a user of the host.
 
 5. **Host logins** (done). People log in to VMpire with the account they have on
     the host, whatever it comes from: Active Directory or FreeIPA (through

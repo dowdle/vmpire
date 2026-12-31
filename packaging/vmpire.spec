@@ -4,7 +4,7 @@
 
 Name:           vmpire
 Version:        0.8.1
-Release:        0.5.test%{?dist}
+Release:        0.6.test%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
 License:        GPL-3.0-or-later AND 0BSD
@@ -128,8 +128,11 @@ fi
 %{_bindir}/vmpired
 %{_bindir}/vmpire-admin
 %{_bindir}/vmpire-simulate-use
+%{_bindir}/my-vms
 %{_datadir}/bash-completion/completions/vmpire-admin
 %{_datadir}/bash-completion/completions/vmpire-simulate-use
+%{_datadir}/bash-completion/completions/my-vms
+%{_mandir}/man1/my-vms.1*
 %{_mandir}/man5/vmpire.conf.5*
 %{_mandir}/man8/vmpire-admin.8*
 %{_mandir}/man8/vmpire-helper.8*
@@ -154,6 +157,12 @@ fi
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
+* Wed Dec 30 2026 VMpire developers - 0.8.1-0.6.test
+- my-vms: people logged in to the host list their own VMs, with the ssh
+  command for each (my_vms, my_vms_text and my_vms_user in vmpire.conf).
+- The Templates page is up to date when one comes back to it, and says
+  beside Delete why a template cannot be deleted.
+
 * Wed Dec 30 2026 VMpire developers - 0.8.1-0.5.test
 - Generalizing a template leaves a connection that uses DHCP: with
   NetworkManager-config-server, its VMs had no network.

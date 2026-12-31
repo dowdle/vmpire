@@ -1,0 +1,15 @@
+# Bash completion for my-vms (installed as
+# /usr/share/bash-completion/completions/my-vms).
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+_my_vms()
+{
+    local cur prev words cword
+    _init_completion || return
+    if [[ $prev == --user ]]; then
+        COMPREPLY=($(compgen -u -- "$cur"))
+    else
+        COMPREPLY=($(compgen -W "--login --user --help --version" -- "$cur"))
+    fi
+} &&
+    complete -F _my_vms my-vms

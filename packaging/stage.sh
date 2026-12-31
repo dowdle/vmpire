@@ -12,6 +12,7 @@ T=${TARGET_DIR:-target/release}
 
 install -D -m 755 "$T/vmpired" "$D/usr/bin/vmpired"
 install -D -m 755 "$T/vmpire-admin" "$D/usr/bin/vmpire-admin"
+install -D -m 755 "$T/my-vms" "$D/usr/bin/my-vms"
 install -D -m 755 contrib/simulate-use "$D/usr/bin/vmpire-simulate-use"
 install -D -m 755 "$T/vmpire-helper" "$D/usr/libexec/vmpire-helper"
 install -D -m 755 "$T/vmpire-login" "$D/usr/libexec/vmpire-login"
@@ -28,6 +29,7 @@ install -D -m 644 data/vmpire-desktops.firewalld.xml "$D/usr/lib/firewalld/servi
 install -D -m 644 data/vmpire.conf "$D/etc/vmpire/vmpire.conf"
 install -D -m 644 data/vmpire-admin.bash-completion "$D/usr/share/bash-completion/completions/vmpire-admin"
 install -D -m 644 data/vmpire-simulate-use.bash-completion "$D/usr/share/bash-completion/completions/vmpire-simulate-use"
-for m in data/man/*.[58]; do
+install -D -m 644 data/my-vms.bash-completion "$D/usr/share/bash-completion/completions/my-vms"
+for m in data/man/*.[158]; do
     install -D -m 644 "$m" "$D/usr/share/man/man${m##*.}/$(basename "$m")"
 done

@@ -4,7 +4,7 @@
   <h1>Templates</h1>
   <p class="muted">A template is what new VMs and pools are made from: they share its disks and keep only their own changes.</p>
   {% if import.is_some() %}<nav class="tabs" aria-label="Parts of this page"><a href="#templates">Templates</a><a href="#images">Cloud images</a><a href="#import-image">Import</a></nav>{% endif %}
-  <div id="template-list" data-tab="templates">{{ list|safe }}</div>
+  <div id="template-list" data-tab="templates" data-fresh="/templates/list">{{ list|safe }}</div>
   {% if let Some(i) = import %}{{ i.1|safe }}
   {{ i.0|safe }}{% endif %}
 {% endblock %}

@@ -92,6 +92,12 @@ fn run() -> Result<()> {
             h.graceful_shutdown(Some(std::time::Duration::from_secs(5)));
         });
         vmpire::desktop::start(&state).await;
+        if config.my_vms {
+            let desk = vmpire::myvms::Desk { db: state.db.clone(), hv: state.hv.clone(), text: config.my_vms_text.clone(), login_as: config.my_vms_user.clone() };
+            if let Err(e) = desk.listen(&config.my_vms_socket) {
+                eprintln!("vmpired: warning: my-vms: {e:#}");
+            }
+        }
         // locations whose disk was mounted late, or again: their pools start
         let st = state.clone();
         std::thread::spawn(move || {
