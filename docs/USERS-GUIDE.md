@@ -1319,17 +1319,11 @@ tick them under **Keep**:
 **If an IP address was typed in inside the VM,** leave **Generalize** ticked
 and **network connections** unticked. Otherwise every copy has that same
 address: the copies get in each other's way, and never ask for the fixed
-addresses VMpire has for them ([section 10.4](#104-fixed-addresses)). Without
-stored connections, NetworkManager asks for an address by DHCP. The exception
-is a guest with the package `NetworkManager-config-server`
-(`rpm -q NetworkManager-config-server`), which then has no network at all. In
-such a guest, set the connection to DHCP before making the template, and do
-tick **network connections**. `nmcli connection show` lists the names; here it
-is `enp1s0`:
-
-```
-sudo nmcli connection modify "enp1s0" ipv4.method auto ipv4.gateway "" ipv4.addresses "" ipv4.dns ""
-```
+addresses VMpire has for them ([section 10.4](#104-fixed-addresses)). In the
+place of the connections it removes, VMpire puts a plain one, *DHCP (VMpire)*,
+with which each copy asks for its address by DHCP. If a removed connection had
+IPv6 turned off, it is off in this one too. It is used only for network cards
+that have no other connection.
 
 It is done to the template's copy of the disks, in a few seconds; a VM you
 keep stays as it was. It needs the package `guestfs-tools` on the host,
@@ -2485,6 +2479,12 @@ Active Directory) in the template.
   template probably has an address typed in inside it. `ip -4 addr` in one of
   the VMs shows it. Make the template again without it
   ([section 6.2](#62-making-a-template)), and the VMs from the new one.
+- **VMs from a template have no network, and `nmcli device` says
+  "disconnected":** the template was generalized by VMpire 0.8.0 or earlier,
+  and has the package `NetworkManager-config-server`, as many Enterprise
+  Linux servers do. Make the template again with a newer version. In a VM
+  that is to stay, `sudo nmcli device connect enp1s0` (with its card's name)
+  helps.
 - **Who did that?** See the Log page ([section 5.13](#513-the-activity-log)).
 - **Logs:** `journalctl -u vmpired`, and libvirt's own logs in
   `/var/log/libvirt/qemu/` for a VM that will not start.
@@ -2673,6 +2673,11 @@ running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
 - **Fixed:** a new pool could not take over the fixed addresses of VMs deleted
   within the last hour if VMpire had been restarted since, such as by an
   upgrade.
+- **Fixed:** VMs from a generalized template could be without any network, and
+  so without their fixed addresses, if the template had the package
+  `NetworkManager-config-server`, as many Enterprise Linux servers do.
+  Generalizing now leaves a connection that uses DHCP. Templates made before
+  have to be made again.
 - **Rename** is a button beside **Start** on a VM's page. It is always there for
   those who manage the VM, and says why it cannot be used.
 - **Fixed:** after an upgrade, browsers could show the new pages with the old
@@ -2681,8 +2686,8 @@ running. How to install or upgrade is in [chapter 2](#2-installing-vmpire).
 - **Release notes** are a page in VMpire. The dashboard shows VMpire's whole
   version, such as `0.8.1-1.fc45`; click it to open them.
 - **In this guide:** how the host can reach VMs by name
-  ([section 3.5](#35-reaching-vms-by-name-from-the-host)), and what to do
-  about an address typed in inside a VM before making a template of it
+  ([section 3.5](#35-reaching-vms-by-name-from-the-host)), and what
+  becomes of an address typed in inside a VM when a template is made of it
   ([section 6.2](#62-making-a-template)).
 
 ### 0.8.0 (December 2026)

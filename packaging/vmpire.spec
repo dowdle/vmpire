@@ -4,7 +4,7 @@
 
 Name:           vmpire
 Version:        0.8.1
-Release:        0.4.test%{?dist}
+Release:        0.5.test%{?dist}
 Summary:        Web-based manager for KVM virtual machines
 # VMpire is GPL-3.0-or-later; the htmx it serves is 0BSD.
 License:        GPL-3.0-or-later AND 0BSD
@@ -154,6 +154,11 @@ fi
 %config(noreplace) %{_sysconfdir}/vmpire/vmpire.conf
 
 %changelog
+* Wed Dec 30 2026 VMpire developers - 0.8.1-0.5.test
+- Generalizing a template leaves a connection that uses DHCP: with
+  NetworkManager-config-server, its VMs had no network.
+- Guide: reaching VMs by name from the host; templates and typed-in addresses.
+
 * Wed Dec 30 2026 VMpire developers - 0.8.1-0.4.test
 - The dashboard shows VMpire's whole version, with the package's release.
 - The release notes are a page, opened by a click on that version.

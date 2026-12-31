@@ -364,6 +364,9 @@ impl Service {
         c.args(["--run-command", NEW_SSH_KEYS]);
         // (VMs made from it may get larger disks, to be filled)
         c.arg("--run").arg(work.file("grow-again", cloudinit::GROW_AGAIN)?);
+        if !keep.contains(&Keep::Network) {
+            c.arg("--run").arg(work.file("dhcp", DHCP)?);
+        }
         work.run(c, step)?;
         step("clearing its identity");
         let mut c = work.tool(SYSPREP);
@@ -851,6 +854,41 @@ ConditionPathExistsGlob=!/etc/ssh/ssh_host_*_key\\n\\n[Service]\\nType=oneshot\\
 mkdir -p /etc/systemd/system/multi-user.target.wants && \
 ln -sf ../vmpire-ssh-host-keys.service /etc/systemd/system/multi-user.target.wants/vmpire-ssh-host-keys.service; fi; true";
 
+/// Run in a template that loses its stored connections (Keep::Network): a
+/// plain one, or the cards of guests with NetworkManager-config-server, such
+/// as servers, stay without any. IPv6 stays off if it was. The name has no
+/// `.nmconnection`, which virt-sysprep looks for; NetworkManager needs none
+/// in /etc. Every other connection for a card goes before it.
+const DHCP: &str = "\
+#!/bin/sh
+d=/etc/NetworkManager/system-connections
+[ -d $d ] || exit 0
+umask 077
+v6=auto
+for f in $d/*; do
+  [ -f \"$f\" ] || continue
+  m=$(sed -n '/^\\[ipv6\\]/,/^\\[/s/^method=//p' \"$f\")
+  case $m in disabled|ignore) v6=$m;; esac
+done
+cat > $d/vmpire-dhcp <<END
+[connection]
+id=DHCP (VMpire)
+uuid=6f1d0f5e-3c0b-4b57-9d0a-7a8c5b1e2d43
+type=ethernet
+autoconnect-priority=-900
+multi-connect=3
+
+[ipv4]
+method=auto
+
+[ipv6]
+method=$v6
+END
+chmod 600 $d/vmpire-dhcp
+chcon --reference=$d $d/vmpire-dhcp 2>/dev/null
+exit 0
+";
+
 /// Run in an imported image's system: is cloud-init there?
 const CLOUD_INIT_CHECK: &str = "#!/bin/sh\n\
 [ -d /etc/cloud ] && { [ -x /usr/bin/cloud-init ] || [ -x /bin/cloud-init ]; } || \
@@ -1194,6 +1232,34 @@ pub fn from_systemd() -> Option<UnixListener> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn templates_get_a_dhcp_connection() {
+        // run for real, in a folder that stands for the guest
+        let dir = std::env::temp_dir().join(format!("vmpire-dhcp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let run = || {
+            let t = DHCP.replace("/etc/", &format!("{}/", dir.display()));
+            assert!(std::process::Command::new("sh").arg("-c").arg(t).status().unwrap().success());
+        };
+        let d = dir.join("NetworkManager/system-connections");
+        run();
+        assert!(!dir.exists());
+        std::fs::create_dir_all(&d).unwrap();
+        let made = || std::fs::read_to_string(d.join("vmpire-dhcp")).unwrap();
+        run();
+        assert!(made().ends_with("[ipv4]\nmethod=auto\n\n[ipv6]\nmethod=auto\n"), "{}", made());
+        std::fs::write(d.join("my card.nmconnection"), "[ipv4]\nmethod=disabled\n\n[ipv6]\naddr-gen-mode=default\nmethod=auto\n\n[proxy]\n").unwrap();
+        run();
+        assert!(made().ends_with("[ipv6]\nmethod=auto\n"));
+        std::fs::write(d.join("my card.nmconnection"), "[ipv4]\nmethod=manual\n\n[ipv6]\naddr-gen-mode=default\nmethod=disabled\n\n[proxy]\n").unwrap();
+        run();
+        // (and it stays off in a template made from a copy)
+        std::fs::remove_file(d.join("my card.nmconnection")).unwrap();
+        run();
+        assert!(made().ends_with("[ipv4]\nmethod=auto\n\n[ipv6]\nmethod=disabled\n"), "{}", made());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn what_grows_a_guest() {
